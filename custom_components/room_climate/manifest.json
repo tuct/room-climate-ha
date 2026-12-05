@@ -1,8 +1,16 @@
 {
   "domain": "room_climate",
   "name": "Room Climate",
-  "categories": ["climate.air_purifiers_humidifiers"],
-  "codeowners": ["@tuct"],
+  "after_dependencies": [
+    "esphome",
+    "websocket_api"
+  ],
+  "categories": [
+    "climate.air_purifiers_humidifiers"
+  ],
+  "codeowners": [
+    "@tuct"
+  ],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/tuct/room-climate-ha",
