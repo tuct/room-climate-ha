@@ -15,7 +15,7 @@ from custom_components.room_climate.const import (
 )
 from custom_components.room_climate.devices import is_component_version
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .conftest import (
@@ -134,6 +134,32 @@ async def test_remembered_across_restart(
 
     (device,) = await subscribe(client)
     assert device["model"] == "VITAL200S"
+    assert device["online"] is False
+
+
+async def test_offline_known_to_levoit_esphome(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """Never seen online, but Levoit ESPHome knows its model from the config: listed, offline."""
+    add_esphome_device(hass, "bedroom", MAC, "Bedroom", None, model="CORE200S")
+    hass.states.async_set("sensor.bedroom_model", "unavailable")
+    add_esphome_device(hass, "hall", OTHER_MAC, "Hall", None, model="CORE400S")
+    hass.states.async_set("sensor.hall_model", "unavailable")
+    # Levoit ESPHome's model sensor of the bedroom unit only
+    levoit = er.async_get(hass).async_get_or_create(
+        "sensor", "levoit_esphome", f"{MAC}-model", suggested_object_id="bedroom_component_model"
+    )
+    hass.states.async_set(levoit.entity_id, "unknown")  # its config not read yet
+    await setup_room_climate(hass)
+    client = await hass_ws_client(hass)
+    assert await subscribe(client) == []
+
+    hass.states.async_set(levoit.entity_id, "CORE200S")
+    async_fire_time_changed(hass, dt_util.utcnow() + RESCAN_DELAY)
+    (device,) = (await client.receive_json())["event"]["devices"]
+    assert device["name"] == "bedroom"
+    assert device["model"] == "CORE200S"
+    assert device["kind"] == "purifier"
     assert device["online"] is False
 
 

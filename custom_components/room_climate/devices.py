@@ -13,8 +13,10 @@ service hands over the entity names from each device's Device Builder config,
 for entities renamed there.
 
 A device seen once is remembered, so it stays listed while it is offline
-(after a restart its sensors have no value). It is forgotten when its device
-is deleted from Home Assistant.
+(after a restart its sensors have no value). One never seen online is still
+listed when Levoit ESPHome knows it: its `model` sensor of the device (from
+the Device Builder config) names the model. A device is forgotten when it is
+deleted from Home Assistant.
 
 Besides its roles, each device has its filter life sensor (picked the way
 Levoit ESPHome picks it), its humidifier entity and Levoit ESPHome's firmware
@@ -317,9 +319,10 @@ class DeviceIndex:
                     continue
                 seen = self._seen(ent_reg, device.id)
                 remembered = self._known.get(device.id)
-                if not seen.detected and remembered is None:
+                levoit_model = self._levoit_model(ent_reg, mac)
+                if not seen.detected and remembered is None and levoit_model is None:
                     continue  # not one of ours
-                model = seen.model or (remembered or {}).get("model")
+                model = seen.model or (remembered or {}).get("model") or levoit_model
                 if model in PHILIPS_MODELS:
                     continue
                 names = levoit_names.get(mac.lower(), {})
@@ -350,6 +353,15 @@ class DeviceIndex:
                     ),
                 )
         return devices
+
+    @callback
+    def _levoit_model(self, ent_reg: er.EntityRegistry, mac: str) -> str | None:
+        """The model Levoit ESPHome knows for the device (from its config), if any."""
+        entity_id = ent_reg.async_get_entity_id(Platform.SENSOR, LEVOIT_DOMAIN, f"{mac}-model")
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None or state.state not in LEVOIT_MODELS | PHILIPS_MODELS:
+            return None
+        return state.state
 
     @callback
     def _seen(self, ent_reg: er.EntityRegistry, device_id: str) -> _Seen:
