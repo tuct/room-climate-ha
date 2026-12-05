@@ -1,9 +1,10 @@
 """Room Climate: purifiers and humidifiers of any brand, as one kind of device.
 
-It finds the devices (devices.py), hands them to the panel (websocket.py),
-gives each humidifier a humidifier entity (humidifier.py) and runs the
-purifier groups (groups.py). The device pages and cards move here from
-levoit_esphome in 0.1.0; see docs/design/devices.md.
+It finds the devices (devices.py), gives each humidifier a humidifier entity
+(humidifier.py) and runs the purifier groups (groups.py). The sidebar panel
+and the dashboard cards (panel.py, frontend/) show them, through the
+WebSocket commands (websocket.py, groups_websocket.py). All of it moved here
+from Levoit ESPHome; see docs/design/devices.md.
 """
 
 from __future__ import annotations
@@ -22,14 +23,22 @@ from . import groups_websocket, websocket
 from .const import DOMAIN, SIGNAL_INDEX
 from .devices import DeviceIndex
 from .groups import GroupManager
+from .panel import (
+    async_register_cards,
+    async_register_panel,
+    async_remove_cards,
+    async_remove_panel,
+)
+from .photos import Photos
 
 
 @dataclass
 class RoomClimateData:
-    """What the entry runs: the devices and the purifier groups."""
+    """What the entry runs: the devices, the purifier groups and the devices' photos."""
 
     index: DeviceIndex
     groups: GroupManager
+    photos: Photos
 
 
 type RoomClimateConfigEntry = ConfigEntry[RoomClimateData]
@@ -58,7 +67,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     await index.async_load()
     groups = GroupManager(hass, entry, index)
     await groups.async_load()
-    entry.runtime_data = RoomClimateData(index, groups)
+    photos = Photos(hass)
+    entry.runtime_data = RoomClimateData(index, groups, photos)
 
     async def _start(_hass: HomeAssistant) -> None:
         index.async_start()
@@ -66,15 +76,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
         # the groups need the purifiers: run them once those are found
         entry.async_on_unload(index.async_add_listener(groups.async_devices_changed))
         groups.async_start()
+        # the panel's group list shows the photos too
+        entry.async_on_unload(photos.async_add_listener(groups.async_notify))
+        entry.async_on_unload(photos.async_start())
+        entry.async_create_background_task(hass, photos.async_refresh(), f"{DOMAIN} photos")
 
     entry.async_on_unload(index.async_stop)
     entry.async_on_unload(groups.async_stop)
     entry.async_on_unload(groups.async_stop_with_hass())
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_at_started(hass, _start))
+    await async_register_cards(hass)
+    entry.async_on_unload(lambda: async_remove_cards(hass))
+    await async_register_panel(hass)
+    # kept for a reload: see async_remove_panel
+    entry.async_on_unload(lambda: async_remove_panel(hass, later=True))
     # open panels follow the new index and groups
     async_dispatcher_send(hass, SIGNAL_INDEX)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Deleted: the sidebar entry goes now, not after the grace of an unload."""
+    async_remove_panel(hass)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) -> bool:

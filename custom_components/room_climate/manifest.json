@@ -3,6 +3,9 @@
   "name": "Room Climate",
   "after_dependencies": [
     "esphome",
+    "frontend",
+    "http",
+    "panel_custom",
     "websocket_api"
   ],
   "categories": [

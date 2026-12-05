@@ -5,8 +5,10 @@ device: a device page with everything the unit can do, dashboard cards, and
 groups that run a room's devices together. Rooms, windows, heating and A/C
 come later.
 
-**Status: just started.** This version only sets up the integration. Nothing
-to see yet.
+**Status: moving in.** Levoit units running the
+[tuct/levoit](https://github.com/tuct/levoit) ESPHome component are found
+by themselves. They get a page each, dashboard cards, a humidifier entity for
+the humidifiers, and purifier groups. Other brands come after 0.1.0.
 
 ## Where it comes from
 
@@ -28,6 +30,67 @@ only it does: putting Levoit units on ESPHome and updating them.
 The plan is in [docs/design/devices.md](docs/design/devices.md). Ideas and
 questions go to the
 [discussion](https://github.com/tuct/levoit-esphome-ha/discussions/87).
+
+## Sidebar page
+
+**Room Climate** in the sidebar (admins only) has two tabs:
+
+- **Devices:** every purifier and humidifier as a card, with its photo, power,
+  mode and speed, PM2.5 or humidity, and the filter left. A card opens the
+  device's page: power, mode and speed on top, the history over 12 hours to
+  30 days, and all its settings grouped.
+- **Purifier groups:** the groups, each with its level and the reason for it, its sensors and
+  its purifiers; a page and an editor per group.
+
+Firmware updates and *Add device* stay in
+[Levoit ESPHome](https://github.com/tuct/levoit-esphome-ha). When a unit has
+an update, its card links there.
+
+## Dashboard cards
+
+Four cards for any dashboard and every user, not only admins. They load by
+themselves, with no resource to add. In the dashboard editor, *Add card*
+lists them as **Purifier**, **Purifier group**, **Humidifier** and
+**Room Climate list**.
+
+```yaml
+type: custom:room-climate-purifier-card
+entity: fan.bedroom_purifier_fan   # the purifier's fan
+show: [pm25, aqi, cadr, filter, group]   # no key: all
+controls: [speed, mode]
+```
+
+```yaml
+type: custom:room-climate-group-card
+entity: fan.living_room   # the group's fan
+show: [pm25, aqi, cadr, members]
+controls: [mode, level]
+```
+
+```yaml
+type: custom:room-climate-humidifier-card
+entity: humidifier.bedroom   # the humidifier entity
+show: [humidity, temperature, mist, water]
+controls: [target, mode, mist]
+```
+
+```yaml
+type: custom:room-climate-list-card
+title: Room Climate
+items: all            # purifiers / groups / devices / humidifiers /
+                      # a list of group ids, fans and humidifiers
+nest_members: true    # the purifiers under their group
+controls: [mode, speed, power]
+```
+
+Each card follows its size in a sections view: large (12 columns), medium and
+small (6), compact (3 columns or 1 row).
+
+**Dashboards from Levoit ESPHome keep working.** The old names
+`custom:levoit-purifier-card`, `custom:levoit-group-card`,
+`custom:levoit-humidifier-card` and `custom:levoit-list-card` are the same
+cards under another name. Nothing needs to change, but new cards get the
+`room-climate-` names.
 
 ## Install
 
