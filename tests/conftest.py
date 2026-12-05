@@ -11,8 +11,10 @@ from typing import Any
 
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.room_climate.const import DOMAIN
+from custom_components.room_climate.photos import CONTENT_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
@@ -29,6 +31,31 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
 def esphome_loaded(hass: HomeAssistant) -> None:
     """The esphome integration counts as set up."""
     hass.config.components.add("esphome")
+
+
+# tuct/levoit's devices/onboarding.json, as far as the photos need it
+ONBOARDING = {
+    "version": 1,
+    "devices": [
+        {
+            "id": "levoit-core300s",
+            "photo": "docs/images/devices/levoit-core300s.jpg",
+            "models": ["CORE300S"],
+        },
+        {
+            "id": "levoit-oasismist-450s",
+            "photo": "docs/images/devices/levoit-oasismist-450s.jpg",
+            "models": ["OASISMIST450S"],
+        },
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def photos(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """GitHub answers with the photos above; no test goes out to the network."""
+    aioclient_mock.get(CONTENT_URL, json=ONBOARDING)
+    return aioclient_mock
 
 
 def add_esphome_device(

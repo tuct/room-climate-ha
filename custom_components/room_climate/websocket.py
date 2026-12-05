@@ -1,7 +1,8 @@
 """WebSocket commands of the sidebar panel (admins only).
 
-* room_climate/devices: every purifier and humidifier with its roles; sent
-  again whenever that changes
+* room_climate/devices: every purifier and humidifier with its roles, its
+  filter, humidifier and update entities and its photo; sent again whenever
+  that changes. The device pages read their entities from it too.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .const import DOMAIN, SIGNAL_INDEX
 
 if TYPE_CHECKING:
-    from .devices import DeviceIndex
+    from . import RoomClimateData
 
 ERR_NOT_LOADED = "not_loaded"
 
@@ -29,20 +30,19 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_devices)
 
 
-def _index(hass: HomeAssistant) -> DeviceIndex | None:
-    """The entry's device index; also while it is being set up (it announces itself then)."""
+def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
+    """The entry's runtime data; also while it is being set up (it announces itself then)."""
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
-            data = getattr(entry, "runtime_data", None)
-            return data.index if data is not None else None
+            return getattr(entry, "runtime_data", None)
     return None
 
 
 @callback
-def snapshot(index: DeviceIndex) -> dict[str, Any]:
+def snapshot(data: RoomClimateData) -> dict[str, Any]:
     """What the panel shows of the devices."""
-    devices = sorted(index.devices.values(), key=lambda d: d.title.lower())
-    return {"devices": [d.as_dict() for d in devices]}
+    devices = sorted(data.index.devices.values(), key=lambda d: d.title.lower())
+    return {"devices": [{**d.as_dict(), "photo_url": data.photos.url(d.model)} for d in devices]}
 
 
 @websocket_api.require_admin
@@ -51,26 +51,29 @@ def snapshot(index: DeviceIndex) -> dict[str, Any]:
 def ws_devices(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Send the devices now and whenever they change, across a reload of the entry."""
+    """Send the devices now and whenever they or their photos change, across a reload."""
     msg_id = msg["id"]
-    unsub_index: CALLBACK_TYPE | None = None
+    unsubs: list[CALLBACK_TYPE] = []
 
     @callback
     def send() -> None:
-        if (index := _index(hass)) is not None:
-            connection.send_message(websocket_api.event_message(msg_id, snapshot(index)))
+        if (data := entry_data(hass)) is not None:
+            connection.send_message(websocket_api.event_message(msg_id, snapshot(data)))
+
+    @callback
+    def detach() -> None:
+        while unsubs:
+            unsubs.pop()()
 
     @callback
     def attach() -> None:
-        nonlocal unsub_index
-        if unsub_index is not None:
-            unsub_index()
-            unsub_index = None
-        if (index := _index(hass)) is not None:
-            unsub_index = index.async_add_listener(send)
+        detach()
+        if (data := entry_data(hass)) is not None:
+            unsubs.append(data.index.async_add_listener(send))
+            unsubs.append(data.photos.async_add_listener(send))
         send()
 
-    if _index(hass) is None:
+    if entry_data(hass) is None:
         connection.send_error(msg_id, ERR_NOT_LOADED, "Room Climate is not set up")
         return
 
@@ -79,8 +82,7 @@ def ws_devices(
     @callback
     def unsubscribe() -> None:
         unsub_signal()
-        if unsub_index is not None:
-            unsub_index()
+        detach()
 
     connection.subscriptions[msg_id] = unsubscribe
     connection.send_result(msg_id)

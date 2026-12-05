@@ -15,6 +15,10 @@ for entities renamed there.
 A device seen once is remembered, so it stays listed while it is offline
 (after a restart its sensors have no value). It is forgotten when its device
 is deleted from Home Assistant.
+
+Besides its roles, each device has its filter life sensor (picked the way
+Levoit ESPHome picks it), its humidifier entity and Levoit ESPHome's firmware
+update entity, when it has them.
 """
 
 from __future__ import annotations
@@ -27,7 +31,11 @@ import re
 from typing import Any
 
 from homeassistant.const import (
+    ATTR_FRIENDLY_NAME,
+    ATTR_ICON,
+    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_STATE_CHANGED,
+    PERCENTAGE,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     Platform,
@@ -37,6 +45,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
@@ -74,6 +83,36 @@ _VERSION = re.compile(
 
 OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
+_PRE_FILTER = re.compile(r"\bpre[- ]?filter")
+
+
+def filter_score(entity: er.RegistryEntry, state: State | None) -> int | None:
+    """How well a sensor fits as the device's filter life; None if it does not.
+
+    The levoit / philips filter sensors report `%` with the `mdi:air-filter`
+    icon by default; the name may be anything ("Filter %", "HEPA Filter" ...),
+    so "filter" in the name also counts. With several, the main filter wins:
+    HEPA over the pre-filter, the computed value over the MCU's.
+    """
+    attrs = state.attributes if state is not None else {}
+    unit = entity.unit_of_measurement or attrs.get(ATTR_UNIT_OF_MEASUREMENT)
+    if unit != PERCENTAGE:
+        return None
+    icon = entity.icon or entity.original_icon or attrs.get(ATTR_ICON)
+    name = " ".join(
+        str(n) for n in (entity.name, entity.original_name, attrs.get(ATTR_FRIENDLY_NAME)) if n
+    ).lower()
+    if icon != "mdi:air-filter" and "filter" not in name:
+        return None
+    score = 0
+    if "hepa" in name:
+        score += 2
+    if _PRE_FILTER.search(name):
+        score -= 2
+    if "mcu" in name:
+        score -= 1
+    return score
+
 
 def is_component_version(state: str | None) -> bool:
     """Whether a sensor state is the levoit component's version."""
@@ -97,6 +136,9 @@ class ClimateDevice:
     # role names came from its Device Builder config, through Levoit ESPHome
     names_from_config: bool = False
     supported: bool = False  # the device page has sections for it
+    filter: str | None = None  # its filter life sensor
+    humidifier: str | None = None  # Room Climate's humidifier entity of it
+    update: str | None = None  # Levoit ESPHome's firmware update entity of it
 
     def as_dict(self) -> dict[str, Any]:
         """For the panel."""
@@ -113,6 +155,9 @@ class ClimateDevice:
             "controls": dict(self.controls),
             "names_from_config": self.names_from_config,
             "supported": self.supported,
+            "filter": self.filter,
+            "humidifier": self.humidifier,
+            "update": self.update,
         }
 
 
@@ -123,6 +168,7 @@ class _Seen:
     model: str | None = None
     detected: bool = False  # a model or version sensor of the component
     online: bool = False
+    filter: str | None = None  # the best filter life sensor
 
 
 class DeviceIndex:
@@ -295,17 +341,29 @@ class DeviceIndex:
                     controls=controls,
                     names_from_config=bool(names),
                     supported=page_supported(model, (), controls),
+                    filter=seen.filter,
+                    humidifier=ent_reg.async_get_entity_id(
+                        Platform.HUMIDIFIER, DOMAIN, f"{mac}-humidifier"
+                    ),
+                    update=ent_reg.async_get_entity_id(
+                        Platform.UPDATE, LEVOIT_DOMAIN, f"{mac}-firmware"
+                    ),
                 )
         return devices
 
     @callback
     def _seen(self, ent_reg: er.EntityRegistry, device_id: str) -> _Seen:
-        """The component's model and version sensors of one ESPHome device."""
+        """The component's model and version sensors of one ESPHome device, and its filter."""
         seen = _Seen()
+        best_filter: int | None = None
         for entity in er.async_entries_for_device(ent_reg, device_id):
             if entity.domain != Platform.SENSOR or entity.platform != ESPHOME_DOMAIN:
                 continue
             state = self.hass.states.get(entity.entity_id)
+            score = filter_score(entity, state)
+            if score is not None and (best_filter is None or score > best_filter):
+                best_filter = score
+                seen.filter = entity.entity_id
             if state is None:
                 continue
             if state.state in LEVOIT_MODELS or state.state in PHILIPS_MODELS:

@@ -37,3 +37,11 @@ jobs:
 
       - name: pytest
         run: pytest -v
+
+      # the panel's and the cards' own tests (no dependencies, no build step)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+
+      - name: frontend
+        run: node --test tests/frontend_*.mjs

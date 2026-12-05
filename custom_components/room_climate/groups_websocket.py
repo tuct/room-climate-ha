@@ -10,7 +10,13 @@
   apply button): the sensors' level at once, purifiers changed by hand too
 * room_climate/groups/dismiss: hide the group suggestion for an area
 
-Moved from Levoit ESPHome's levoit_esphome/groups/*, with the same messages.
+And for the dashboard cards, any user (read only):
+
+* room_climate/cards: every purifier, group and humidifier with the entities a
+  card shows
+
+Moved from Levoit ESPHome's levoit_esphome/groups/* and levoit_esphome/cards,
+with the same messages.
 """
 
 from __future__ import annotations
@@ -20,16 +26,17 @@ from typing import TYPE_CHECKING, Any
 import probatio
 
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_INDEX
+from .const import DOMAIN, KIND_HUMIDIFIER, SIGNAL_INDEX
 from .groups import has_sleep, speeds_of
 from .groups_logic import GroupError
+from .websocket import entry_data
 
 if TYPE_CHECKING:
+    from . import RoomClimateData
     from .groups import GroupManager
 
 ERR_NOT_LOADED = "not_loaded"
@@ -45,15 +52,13 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_preview)
     websocket_api.async_register_command(hass, ws_apply)
     websocket_api.async_register_command(hass, ws_dismiss)
+    websocket_api.async_register_command(hass, ws_cards)
 
 
 def _manager(hass: HomeAssistant) -> GroupManager | None:
     """The entry's groups; also while it is being set up (it announces itself then)."""
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
-            data = getattr(entry, "runtime_data", None)
-            return data.groups if data is not None else None
-    return None
+    data = entry_data(hass)
+    return data.groups if data is not None else None
 
 
 def _manager_or_error(
@@ -94,6 +99,7 @@ def group_entities(hass: HomeAssistant, group_id: str) -> dict[str, str]:
 def groups_snapshot(manager: GroupManager) -> dict[str, Any]:
     """Groups with their state, and every purifier that can be in a group."""
     hass = manager.hass
+    data = entry_data(hass)
     return {
         "groups": [
             {
@@ -111,6 +117,7 @@ def groups_snapshot(manager: GroupManager) -> dict[str, Any]:
                 "name": fan.name,
                 "title": fan.title,
                 "model": fan.model,
+                "photo_url": data.photos.url(fan.model) if data else None,
                 "device_id": fan.device_id,
                 "area_id": fan.area_id,
                 "speeds": speeds_of(hass, fan.entity_id),
@@ -283,3 +290,82 @@ async def ws_dismiss(
         return
     await manager.async_dismiss_area(msg["area_id"])
     connection.send_result(msg["id"])
+
+
+# a humidifier's ESPHome entities on its card: card key -> controls.py key
+HUMIDIFIER_CARD_KEYS = {
+    "target": "number.humidity_target",
+    "humidity": "sensor.humidity",
+    "temperature": "sensor.temperature",
+    "mist_level": "sensor.mist_level",
+    "target_reached": "binary_sensor.target_reached",
+    "tank_empty": "binary_sensor.water_tank_empty",
+    "tank_removed": "binary_sensor.tank_removed",
+    "cleaning_due": "binary_sensor.cleaning_due",
+}
+
+
+@callback
+def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
+    """What the dashboard cards show: purifiers, groups and humidifiers with their entity ids.
+
+    Names and entity ids only: no configs, sensors' values come from the states.
+    """
+    manager, photos, devices = data.groups, data.photos, data.index.devices
+    purifiers = []
+    for fan in sorted(manager.purifiers().values(), key=lambda f: f.title.lower()):
+        sensors = {s.type: s.entity_id for s in fan.sensors}
+        device = devices.get(fan.device_id)
+        group = manager.group_of(fan.entity_id)
+        purifiers.append(
+            {
+                "entity_id": fan.entity_id,
+                "name": fan.name,
+                "title": fan.title,
+                "model": fan.model,
+                "photo_url": photos.url(fan.model),
+                "area_id": fan.area_id,
+                "pm25": sensors.get("pm25"),
+                "aqi": sensors.get("aqi"),
+                "cadr": fan.cadr,
+                "filter": device.filter if device else None,
+                "group_id": group.id if group else None,
+            }
+        )
+    groups = [
+        {
+            "id": group_id,
+            "name": config.name,
+            "area_id": config.area_id,
+            "members": list(config.members),
+            "entities": group_entities(manager.hass, group_id),
+        }
+        for group_id, config in sorted(manager.groups.items(), key=lambda i: i[1].name.lower())
+    ]
+    humidifiers = [
+        {
+            "entity_id": device.humidifier,
+            "name": device.name,
+            "title": device.title,
+            "model": device.model,
+            "photo_url": photos.url(device.model),
+            "area_id": device.area_id,
+            "fan": device.controls.get("fan.humidifier") or device.controls.get("fan.fan"),
+            **{key: device.controls.get(ref) for key, ref in HUMIDIFIER_CARD_KEYS.items()},
+        }
+        for device in sorted(devices.values(), key=lambda d: d.title.lower())
+        if device.kind == KIND_HUMIDIFIER and device.humidifier
+    ]
+    return {"purifiers": purifiers, "groups": groups, "humidifiers": humidifiers}
+
+
+@websocket_api.websocket_command({probatio.Required("type"): "room_climate/cards"})
+@callback
+def ws_cards(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The purifiers, groups and humidifiers for the dashboard cards (any user)."""
+    if (data := entry_data(hass)) is None:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
+        return
+    connection.send_result(msg["id"], cards_snapshot(data))
