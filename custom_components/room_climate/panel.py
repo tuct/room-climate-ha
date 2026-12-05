@@ -38,11 +38,11 @@ PANEL_GRACE = 60  # seconds
 
 
 async def _async_serve_frontend(hass: HomeAssistant) -> None:
-    """Serve the frontend folder (once per run)."""
+    """Serve the frontend folder (once per run), for the frontend only."""
     if hass.data.get(_STATIC_REGISTERED):
         return
-    if hass.http is None:  # no web server (tests)
-        _LOGGER.debug("No web server: frontend files not served")
+    if "frontend" not in hass.config.components or hass.http is None:  # tests
+        _LOGGER.debug("No frontend: frontend files not served")
         return
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(FRONTEND_DIR), cache_headers=False)]
@@ -52,9 +52,9 @@ async def _async_serve_frontend(hass: HomeAssistant) -> None:
 
 async def async_register_cards(hass: HomeAssistant) -> None:
     """Load the dashboard cards on every page (any user)."""
-    await _async_serve_frontend(hass)
     if hass.data.get(_CARDS_URL) or "frontend" not in hass.config.components:
         return
+    await _async_serve_frontend(hass)
     version = (await async_get_integration(hass, DOMAIN)).version
     # the version makes browsers load a new file after an update
     url = f"{STATIC_URL}/{CARDS_FILE}?v={version}"
