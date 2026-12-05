@@ -9,5 +9,10 @@
     "abort": {
       "single_instance_allowed": "Room Climate is already set up."
     }
+  },
+  "exceptions": {
+    "humidifier_entity_missing": {
+      "message": "The {entity} entity of this humidifier was not found on its ESPHome device."
+    }
   }
 }
