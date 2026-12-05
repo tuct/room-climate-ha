@@ -5,10 +5,10 @@ device: a device page with everything the unit can do, dashboard cards, and
 groups that run a room's devices together. Rooms, windows, heating and A/C
 come later.
 
-**Status: moving in.** Levoit units running the
+**Status: 0.1.0, the move.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component are found
 by themselves. They get a page each, dashboard cards, a humidifier entity for
-the humidifiers, and purifier groups. Other brands come after 0.1.0.
+the humidifiers, and purifier groups. Other brands come next.
 
 ## Where it comes from
 
@@ -111,4 +111,18 @@ From 0.14, Levoit ESPHome hands over as soon as Room Climate is set up:
 
 ## Install
 
-Not yet: wait for 0.1.0.
+[![Open your Home Assistant instance and open this repository in the Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tuct&repository=room-climate-ha&category=integration)
+
+Needs Home Assistant 2026.11 or newer. If Levoit ESPHome is installed, it
+needs to be 0.14 or newer.
+
+1. **Add the repository.** It is not in the default Marketplace catalog yet.
+   Use the button above, or go to **Settings → Marketplace → ⋮ → Custom
+   repositories**, enter `https://github.com/tuct/room-climate-ha` and pick
+   type *Integration*.
+2. **Install** *Room Climate* and restart Home Assistant.
+3. **Add the integration** under **Settings → Devices & services**, or here:
+
+   [![Add the Room Climate integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=room_climate)
+
+   *Room Climate* shows up in the sidebar.
