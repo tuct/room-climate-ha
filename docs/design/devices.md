@@ -464,13 +464,28 @@ Two integrations, each installed on its own:
     Climate is installed, and otherwise says to install it.
 - **Moving existing users over:**
   - **Levoit ESPHome 0.14** stops setting up the group and humidifier
-    entities, the cards and the device pages once Room Climate is set up.
-    Without Room Climate it works as before, with a repair issue pointing to
-    it.
+    entities, the cards and the device pages while a Room Climate entry
+    exists that is not disabled. It decides this at its setup, and reloads
+    itself when such an entry is deleted or disabled, so it takes over
+    again. Without Room Climate it works as before, with a repair issue
+    pointing to it.
   - **Room Climate's first start** imports the groups from
-    `levoit_esphome.groups`. It moves the group and humidifier entities over
-    with `entity_registry.async_update_entity_platform`, which keeps their
-    entity ids and so their history, automations and dashboards.
+    `levoit_esphome.groups` (`groups.py`).
+  - **Every Room Climate start** moves Levoit ESPHome's group and humidifier
+    entities over that are still there (`handover.py`), with
+    `entity_registry.async_update_entity_platform`. That keeps their entity
+    ids, and so their history, automations and dashboards.
+    - It moves only entities that are not loaded. When Levoit ESPHome still
+      has them loaded (Room Climate added while it runs), Room Climate
+      reloads Levoit ESPHome's entry first, so it steps aside.
+    - A group's device moves whole, keeping its area and name, once none of
+      Levoit ESPHome's entities are left on it.
+    - A humidifier entity goes to Room Climate's own device for that MAC,
+      which takes the area and name of Levoit ESPHome's device. That device
+      stays with Levoit ESPHome, since its firmware entities are on it.
+    - **Next to a Levoit ESPHome before 0.14,** which does not step aside,
+      Room Climate doesn't start: two integrations would run the same
+      groups. Its config flow aborts, and a repair issue says to update.
   - **Cards:** Room Climate answers to the old `custom:levoit-*-card` names
     too.
 - **Updates cross the line through Home Assistant only:** Room Climate shows

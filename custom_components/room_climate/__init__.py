@@ -4,7 +4,8 @@ It finds the devices (devices.py), gives each humidifier a humidifier entity
 (humidifier.py) and runs the purifier groups (groups.py). The sidebar panel
 and the dashboard cards (panel.py, frontend/) show them, through the
 WebSocket commands (websocket.py, groups_websocket.py). All of it moved here
-from Levoit ESPHome; see docs/design/devices.md.
+from Levoit ESPHome, which hands its entities over (handover.py); see
+docs/design/devices.md.
 """
 
 from __future__ import annotations
@@ -14,7 +15,8 @@ from dataclasses import dataclass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
@@ -23,6 +25,7 @@ from . import groups_websocket, websocket
 from .const import DOMAIN, SIGNAL_INDEX
 from .devices import DeviceIndex
 from .groups import GroupManager
+from .handover import ISSUE_LEVOIT_TOO_OLD, async_check_levoit, async_take_over
 from .panel import (
     async_register_cards,
     async_register_panel,
@@ -62,7 +65,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) -> bool:
-    """Set up Room Climate; once Home Assistant has started, find the devices, run the groups."""
+    """Set up Room Climate; once Home Assistant has started, find the devices, run the groups.
+
+    Not next to a Levoit ESPHome that still runs the same groups (before
+    0.14). Its group and humidifier entities are taken over first, so the
+    platforms below find them under their entity ids.
+    """
+    if (version := await async_check_levoit(hass)) is not None:
+        raise ConfigEntryError(
+            translation_domain=DOMAIN,
+            translation_key="levoit_too_old",
+            translation_placeholders={"version": version},
+        )
+    await async_take_over(hass, entry)
     index = DeviceIndex(hass)
     await index.async_load()
     groups = GroupManager(hass, entry, index)
@@ -99,6 +114,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Deleted: the sidebar entry goes now, not after the grace of an unload."""
     async_remove_panel(hass)
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_LEVOIT_TOO_OLD)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) -> bool:

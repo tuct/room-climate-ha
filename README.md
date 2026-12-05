@@ -92,6 +92,23 @@ small (6), compact (3 columns or 1 row).
 cards under another name. Nothing needs to change, but new cards get the
 `room-climate-` names.
 
+## Coming from Levoit ESPHome
+
+Update Levoit ESPHome to **0.14 or later** first. Older versions run the
+purifier groups and humidifiers themselves, and Room Climate won't start next
+to them: the setup stops and a repair issue says to update.
+
+From 0.14, Levoit ESPHome hands over as soon as Room Climate is set up:
+
+- **Purifier groups:** their settings, entities and devices move to Room
+  Climate, keeping their entity ids, areas and names.
+- **Humidifier entities** move with their entity ids. They get a Room
+  Climate device in the same area, under the same name.
+- **History, automations and dashboards** keep working, the old
+  `levoit-*-card` cards included.
+- **Levoit ESPHome keeps the rest:** *Add device*, the Device Builder and
+  firmware updates.
+
 ## Install
 
 Not yet: wait for 0.1.0.

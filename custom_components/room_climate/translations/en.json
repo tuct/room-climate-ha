@@ -3,16 +3,20 @@
     "step": {
       "user": {
         "title": "Room Climate",
-        "description": "Purifiers and humidifiers of any brand as one kind of device, with a device page, dashboard cards and groups. This first version only sets up the integration: the pages, cards and groups come with 0.1.0."
+        "description": "Purifiers and humidifiers as one kind of device: a page each, dashboard cards, a humidifier entity for the humidifiers, and purifier groups. Levoit units running the tuct/levoit ESPHome component are found by themselves. Purifier groups and humidifiers from Levoit ESPHome come along, with their entity ids."
       }
     },
     "abort": {
-      "single_instance_allowed": "Room Climate is already set up."
+      "single_instance_allowed": "Room Climate is already set up.",
+      "levoit_too_old": "Levoit ESPHome {version} still runs the purifier groups and humidifiers. Update it to 0.14 or later and restart Home Assistant first: it then hands them over to Room Climate."
     }
   },
   "exceptions": {
     "humidifier_entity_missing": {
       "message": "The {entity} entity of this humidifier was not found on its ESPHome device."
+    },
+    "levoit_too_old": {
+      "message": "Levoit ESPHome {version} still runs the purifier groups and humidifiers. Update it to 0.14 or later, then restart Home Assistant."
     }
   },
   "entity": {
@@ -48,6 +52,12 @@
       "group_control": {
         "name": "Control"
       }
+    }
+  },
+  "issues": {
+    "levoit_too_old": {
+      "title": "Update Levoit ESPHome for Room Climate",
+      "description": "Room Climate did not start: Levoit ESPHome {version} still runs the purifier groups and humidifiers, and two integrations would run the same groups. Update Levoit ESPHome to 0.14 or later in HACS and restart Home Assistant. Levoit ESPHome then hands the groups and humidifiers over to Room Climate, with their entity ids, history and dashboards."
     }
   }
 }
