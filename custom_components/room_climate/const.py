@@ -56,3 +56,6 @@ HUMIDIFIER_MODELS: Final = frozenset({"CLASSIC300S", "LV600S", "OASISMIST450S", 
 RESCAN_DELAY: Final = timedelta(seconds=2)
 # and this often anyway (Levoit ESPHome's names can change without one)
 RESCAN_INTERVAL: Final = timedelta(minutes=5)
+
+# the entry was set up again: panel subscriptions follow its new index and groups
+SIGNAL_INDEX: Final = f"{DOMAIN}_index"
