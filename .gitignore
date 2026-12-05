@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv*/
+.coverage
+htmlcov/
+
+# Home Assistant token for scripts/screenshots.py
+ha_token

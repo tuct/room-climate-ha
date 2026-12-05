@@ -1,0 +1,15 @@
+{
+  "domain": "room_climate",
+  "name": "Room Climate",
+  "categories": ["climate.air_purifiers_humidifiers"],
+  "codeowners": ["@tuct"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/tuct/room-climate-ha",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/tuct/room-climate-ha/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.0.1"
+}

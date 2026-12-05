@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Room Climate",
+        "description": "Purifiers and humidifiers of any brand as one kind of device, with a device page, dashboard cards and groups. This first version only sets up the integration: the pages, cards and groups come with 0.1.0."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Room Climate is already set up."
+    }
+  }
+}
