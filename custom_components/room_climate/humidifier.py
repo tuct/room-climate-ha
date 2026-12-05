@@ -121,7 +121,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up a humidifier per humidifier the index finds, now and later."""
-    index = entry.runtime_data
+    index = entry.runtime_data.index
     added: set[str] = set()
 
     @callback

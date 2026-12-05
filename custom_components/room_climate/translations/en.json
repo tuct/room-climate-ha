@@ -14,5 +14,40 @@
     "humidifier_entity_missing": {
       "message": "The {entity} entity of this humidifier was not found on its ESPHome device."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "group_active": {
+        "name": "Active"
+      }
+    },
+    "sensor": {
+      "group_level": {
+        "name": "Level"
+      },
+      "group_air_quality": {
+        "name": "Air quality"
+      },
+      "group_pm1": {
+        "name": "PM1"
+      },
+      "group_pm25": {
+        "name": "PM2.5"
+      },
+      "group_pm10": {
+        "name": "PM10"
+      },
+      "group_aqi": {
+        "name": "AQI index"
+      },
+      "group_cadr": {
+        "name": "CADR"
+      }
+    },
+    "switch": {
+      "group_control": {
+        "name": "Control"
+      }
+    }
   }
 }

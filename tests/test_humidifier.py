@@ -127,7 +127,7 @@ async def test_oasismist_not_a_group_fan(hass: HomeAssistant) -> None:
     """The humidifier's fan is not fan.fan, which purifier groups use."""
     ids = await _oasismist(hass)
     (entry,) = hass.config_entries.async_entries(DOMAIN)
-    (device,) = entry.runtime_data.devices.values()
+    (device,) = entry.runtime_data.index.devices.values()
     assert "fan.fan" not in device.controls
     assert device.controls["fan.humidifier"] == ids["fan.humidifier"]
 

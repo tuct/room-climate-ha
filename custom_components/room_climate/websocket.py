@@ -15,15 +15,12 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN
+from .const import DOMAIN, SIGNAL_INDEX
 
 if TYPE_CHECKING:
     from .devices import DeviceIndex
 
 ERR_NOT_LOADED = "not_loaded"
-
-# the entry was set up again: subscriptions follow the new device index
-SIGNAL_INDEX = f"{DOMAIN}_index"
 
 
 @callback
@@ -36,7 +33,8 @@ def _index(hass: HomeAssistant) -> DeviceIndex | None:
     """The entry's device index; also while it is being set up (it announces itself then)."""
     for entry in hass.config_entries.async_entries(DOMAIN):
         if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
-            return getattr(entry, "runtime_data", None)
+            data = getattr(entry, "runtime_data", None)
+            return data.index if data is not None else None
     return None
 
 
