@@ -261,7 +261,7 @@ def test_parse_earlier_version() -> None:
 
 
 def test_parse_room_before_hazardous() -> None:
-    """A room saved before 0.4.0 has 3 thresholds: hazardous is added, above them."""
+    """A room saved by 0.1.1 has 3 thresholds: hazardous is added, above them."""
     config = _config(thresholds={PM25: [10, 30, 50], PM10: [55, 155, 400]})
     assert config.thresholds[PM25] == (10, 30, 50, 125)
     assert config.thresholds[PM10] == (55, 155, 400, 400)  # never below bad

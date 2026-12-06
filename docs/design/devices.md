@@ -1,6 +1,6 @@
 # Design: our purifier and humidifier, and mapping any device onto them
 
-Status: built, in Room Climate 0.3.0. Discussed in
+Status: built, in Room Climate 0.2.0. Discussed in
 [#87](https://github.com/tuct/levoit-esphome-ha/discussions/87), written in
 [levoit-esphome-ha#122](https://github.com/tuct/levoit-esphome-ha/pull/122).
 
@@ -392,7 +392,7 @@ its status and offers its action.
     a context, so a group would mistake its own calls for a person's change.
 - **Rooms as Home Assistant areas,** with the temperature and humidity
   sensors each area already has assigned. Designed in
-  [rooms.md](rooms.md); they come first, in 0.2.0, and replace the
+  [rooms.md](rooms.md); they come first, in 0.1.1, and replace the
   purifier groups.
 - **Rules across devices:** windows, heating, A/C, as ordinary Home
   Assistant automations that Room Climate helps to set up.
@@ -507,7 +507,7 @@ Two integrations, each installed on its own:
 ## PRs, in order
 
 In [tuct/room-climate-ha](https://github.com/tuct/room-climate-ha), after
-its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
+its 0.1.0 and the rooms of 0.1.1 ([rooms.md](rooms.md)):
 
 1. The contract table, the feature table and required-role checks in code,
    with no behaviour change.

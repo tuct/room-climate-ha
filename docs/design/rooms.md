@@ -1,6 +1,6 @@
 # Design: rooms
 
-Status: decided, being built for Room Climate 0.2.0. Ideas and questions go
+Status: built, in Room Climate 0.1.1. Ideas and questions go
 to the [discussion](https://github.com/tuct/levoit-esphome-ha/discussions/87).
 
 ## Why
@@ -132,7 +132,7 @@ revised in May 2024), from the room's combined PM2.5 and PM10:
   | Air quality | Very good | Good | Moderate | Bad | Hazardous |
 
   With PM2.5 that means thresholds of 9.1, 35.5, 55.5 and 125.5 (9.0 is
-  still Good); with PM10 55, 155, 255 and 355. Rooms saved before 0.4.0 had
+  still Good); with PM10 55, 155, 255 and 355. Rooms saved by 0.1.1 had
   3 thresholds: hazardous is added at the default, never below bad.
 
 ### Humidity
@@ -201,7 +201,7 @@ humidifiers off, as switching a group off does today.
 
 ## Moving groups over
 
-On the first start of 0.2.0:
+On the first start of 0.1.1:
 - the stored groups (`room_climate.groups`) become rooms
   (`room_climate.rooms`); the old file stays as it is;
 - Auto becomes Normal, and Manual becomes Manual: hands off now, where it
@@ -275,7 +275,7 @@ A dashboard card, `room-climate-room-card`, shows one room's tiles (with
 - **Temperature control:** heating and A/C, windows.
 
 Thermostats (heating shown, A/C controlled), and windows and presence as
-sensors, are planned in [heating.md](heating.md), for 0.3.0.
+sensors, are in [heating.md](heating.md), built in 0.2.0.
 
 These only call the room's entities. Until they exist, Home Assistant
 automations can do the same with `fan.set_preset_mode` and
@@ -290,4 +290,4 @@ automations can do the same with `fan.set_preset_mode` and
 3. Humidity: Auto on the room's humidity (levels, start and stop, mist
    ranges and warm mist, on/off units), and the room's humidifier entity.
 4. The panel: the Rooms tab, a room's page, the editor and suggestions.
-5. The room card, the list card, the docs, and Room Climate 0.2.0.
+5. The room card, the list card, the docs, and the release (0.1.1).

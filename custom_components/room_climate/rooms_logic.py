@@ -345,7 +345,7 @@ def _choice(data: Mapping[str, Any], key: str, default: str, choices: Iterable[s
 def _thresholds(data: Any, *, group: bool = False) -> dict[str, tuple[float, ...]]:
     """Where good, moderate, bad and hazardous air start per PM type.
 
-    Rooms before 0.4.0 kept 3 values (no hazardous): the default hazardous is
+    Rooms saved by 0.1.1 kept 3 values (no hazardous): the default hazardous is
     added, above the last. A purifier group (before rooms) kept 4, the first
     where it started at all: that one is dropped first.
     """
