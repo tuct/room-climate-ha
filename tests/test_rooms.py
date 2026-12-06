@@ -1,4 +1,4 @@
-"""Purifier groups in Home Assistant: the loop, entities and panel commands."""
+"""Rooms in Home Assistant: the loop, entities and panel commands (through the groups' too)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.room_climate.const import DOMAIN, RESCAN_DELAY
-from custom_components.room_climate.rooms import LEVOIT_STORAGE_KEY, STORAGE_KEY
+from custom_components.room_climate.rooms import (
+    GROUPS_STORAGE_KEY,
+    LEVOIT_STORAGE_KEY,
+    STORAGE_KEY,
+)
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -182,7 +186,7 @@ async def test_group_takes_over_and_steps_down(
         ("sensor.bedroom_pm25", "pm25", "auto"),
         ("sensor.living_pm25", "pm25", "auto"),
     ]
-    assert hass_storage[STORAGE_KEY]["data"]["groups"][0]["name"] == "Living room"
+    assert hass_storage[STORAGE_KEY]["data"]["rooms"][0]["name"] == "Living room"
     await _settle(hass)
     # very good air is level 1: speed 1, the bedroom out of Auto, the living room on
     assert calls == [
@@ -301,9 +305,9 @@ async def test_manual_change_pauses_that_member(
 
 
 async def test_control_switch_and_manual_mode(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
 ) -> None:
-    """The switch off turns the purifiers off; Manual mode runs one level, sensors ignored."""
+    """The switch off turns the purifiers off; Manual lets go; a fan speed runs for a hold."""
     calls = await _fake_fans(hass)
     _purifiers(hass)
     await _setup(hass)
@@ -329,14 +333,33 @@ async def test_control_switch_and_manual_mode(
     assert hass.states.get(LEVEL).state == "4"
     calls.clear()
 
+    # Manual is hands off: nothing is sent, the purifiers run as they are
     await _save(client, id=group["id"], members=MEMBERS, mode="manual", manual_level=2)
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "2"
+    assert hass.states.get(LEVEL).state == "0"
     assert hass.states.get(LEVEL).attributes["status"] == "manual"
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == []
+    assert hass.states.get(GROUP_FAN).attributes["preset_mode"] == "Manual"
+    assert hass.states.get(GROUP_FAN).attributes["percentage"] is None
+    assert calls == []
+
+    # a speed on the room's fan runs that level for one hold time (2 minutes)
+    await hass.services.async_call(
+        "fan", "set_percentage", {"entity_id": GROUP_FAN, "percentage": 50}, blocking=True
+    )
+    await _settle(hass)
+    assert hass.states.get(LEVEL).state == "2"
+    assert hass.states.get(LEVEL).attributes["status"] == "override"
+    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 50
     assert calls == [
         ("turn_on", "fan.bedroom", {"percentage": 50}),
         ("turn_on", "fan.living", {"percentage": 66}),
     ]
+    calls.clear()
+    await _later(hass, freezer, 3)
+    assert hass.states.get(LEVEL).state == "0"  # Manual again: let go
+    assert hass.states.get(LEVEL).attributes["status"] == "manual"
+    assert calls == []
 
 
 async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
@@ -361,9 +384,9 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
 
     msg = await _call(
         client,
-        {"type": "room_climate/groups/save", "group": {"name": "x", "members": ["fan.bedroom"]}},
+        {"type": "room_climate/groups/save", "group": {"members": ["fan.bedroom"]}},
     )
-    assert msg["error"]["code"] == "members"
+    assert msg["error"]["code"] == "area"  # a room needs an area (or a group's name)
     msg = await _call(
         client,
         {
@@ -396,7 +419,15 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
         }
     ]
     assert preview["types"] == [
-        {"type": "pm25", "value": 40.0, "level": 3, "sensors": ["sensor.living_pm25"]}
+        {
+            "type": "pm25",
+            "value": 40.0,
+            "level": 3,
+            "sensors": ["sensor.living_pm25"],
+            "min": 40.0,
+            "max": 40.0,
+            "avg": 40.0,
+        }
     ]
     assert preview["members"] == [
         {"entity_id": "fan.bedroom", "speeds": 4, "speed": 3},
@@ -434,7 +465,7 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
     assert hass.states.get(LEVEL) is None
     assert (
         dr.async_get(hass).async_get_device_by_identifier(
-            (DOMAIN, f"group_{group['id']}"), entry.entry_id
+            (DOMAIN, f"room_{group['id']}"), entry.entry_id
         )
         is None
     )
@@ -479,10 +510,10 @@ async def test_old_runtime_is_ignored(hass: HomeAssistant, hass_storage: dict[st
 
 
 async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
-    """The group as one fan: on / off is its control, Auto / Manual, speeds set the manual level.
+    """The room as one fan: on / off is its control, its modes are presets, a speed a level.
 
-    The fan services are the real ones here (the group's own fan has to take
-    them); turning the group off turns its purifiers off as the switch does
+    The fan services are the real ones here (the room's own fan has to take
+    them); turning the room off turns its purifiers off as the switch does
     (test_control_switch_and_manual_mode).
     """
     _purifiers(hass)
@@ -494,8 +525,8 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 
     fan = hass.states.get(GROUP_FAN)
     assert fan.state == "on"
-    assert fan.attributes["preset_modes"] == ["Auto", "Manual"]
-    assert fan.attributes["preset_mode"] == "Auto"
+    assert fan.attributes["preset_modes"] == ["Manual", "Quiet", "Normal", "Fast"]
+    assert fan.attributes["preset_mode"] == "Normal"
     assert fan.attributes["percentage"] == 25  # very good air: level 1
     assert fan.attributes["percentage_step"] == 25
 
@@ -508,15 +539,25 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     )
     await _settle(hass)
     fan = hass.states.get(GROUP_FAN)
-    assert fan.attributes["preset_mode"] == "Manual"
+    assert fan.attributes["preset_mode"] == "Normal"  # for one hold time, then on as before
     assert fan.attributes["percentage"] == 50
     assert hass.states.get(LEVEL).state == "2"
 
+    # Quiet: one level lower (3 -> 2); a new mode ends the speed set on the fan
     await hass.services.async_call(
-        "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Auto"}, blocking=True
+        "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Fast"}, blocking=True
     )
     await _settle(hass)
-    assert hass.states.get(GROUP_FAN).attributes["preset_mode"] == "Auto"
+    assert hass.states.get(GROUP_FAN).attributes["preset_mode"] == "Fast"
+    assert hass.states.get(LEVEL).state == "4"
+    await hass.services.async_call(
+        "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Quiet"}, blocking=True
+    )
+    await _settle(hass)
+    assert hass.states.get(LEVEL).state == "4"  # down one level per hold time
+    assert hass.states.get(LEVEL).attributes["sensor_level"] == 3
+    assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
+    assert hass.states.get(LEVEL).attributes["reason"].endswith(" · Quiet")
 
     await hass.services.async_call("fan", "turn_off", {"entity_id": GROUP_FAN}, blocking=True)
     await _settle(hass)
@@ -529,13 +570,17 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     await _settle(hass)
     fan = hass.states.get(GROUP_FAN)
     assert fan.state == "on"
-    assert fan.attributes["preset_mode"] == "Manual"
+    assert fan.attributes["preset_mode"] == "Quiet"
     assert fan.attributes["percentage"] == 100
     assert hass.states.get(CONTROL).state == "on"
 
-    msg = await _call(client, {"type": "room_climate/groups/list"})
-    (group,) = msg["result"]["groups"]
-    assert (group["mode"], group["manual_level"], group["enabled"]) == ("manual", 4, True)
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (room,) = msg["result"]["rooms"]
+    assert (room["aq_mode"], room["enabled"], room["state"]["status"]) == (
+        "quiet",
+        True,
+        "override",
+    )
 
 
 async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
@@ -557,7 +602,7 @@ async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketG
     quality = hass.states.get(AIR_QUALITY)
     assert quality.state == "3"
     assert quality.attributes["worst_sensor"] == "sensor.living_pm25"
-    assert hass.states.get(LEVEL).state == "2"  # Manual: the group runs at its level
+    assert hass.states.get(LEVEL).state == "0"  # Manual: hands off
 
     await _save(client, id=group["id"], members=MEMBERS, enabled=False)
     _pm(hass, 160)
@@ -1002,10 +1047,10 @@ async def test_groups_taken_over_from_levoit_esphome(
     assert msg["result"]["dismissed_areas"] == ["hall"]
     assert hass.states.get(LEVEL) is not None
     assert hass.states.get(GROUP_FAN) is not None
-    # stored as Room Climate's at once; Levoit ESPHome's file is left as it was
-    assert hass_storage[STORAGE_KEY]["data"]["groups"][0]["id"] == "g1"
+    # stored as Room Climate's rooms at once; Levoit ESPHome's file is left as it was
+    assert hass_storage[STORAGE_KEY]["data"]["rooms"][0]["id"] == "g1"
     assert hass_storage[LEVOIT_STORAGE_KEY] is levoit
-    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "group_g1"), entry.entry_id)
+    device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "room_g1"), entry.entry_id)
     assert device is not None
     assert device.manufacturer == "Room Climate"
 
@@ -1015,7 +1060,11 @@ async def test_taken_over_only_once(
 ) -> None:
     """Once Room Climate has groups of its own (none, too), Levoit ESPHome's are not read."""
     _purifiers(hass)
-    hass_storage[STORAGE_KEY] = {"version": 1, "key": STORAGE_KEY, "data": {"groups": []}}
+    hass_storage[GROUPS_STORAGE_KEY] = {
+        "version": 1,
+        "key": GROUPS_STORAGE_KEY,
+        "data": {"groups": []},
+    }
     hass_storage[LEVOIT_STORAGE_KEY] = {
         "version": 1,
         "key": LEVOIT_STORAGE_KEY,
@@ -1033,7 +1082,7 @@ async def test_first_start_without_levoit_esphome(
     """Without Levoit ESPHome's groups, the first start stores none of its own."""
     await _setup(hass)
     await _settle(hass)
-    assert hass_storage[STORAGE_KEY]["data"] == {"groups": [], "dismissed_areas": []}
+    assert hass_storage[STORAGE_KEY]["data"] == {"rooms": [], "dismissed_areas": []}
 
 
 async def test_cadr_sensor_found_later(

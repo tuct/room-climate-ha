@@ -1,15 +1,15 @@
-"""Sensors of each purifier group: its level and air quality, and its values.
+"""Sensors of each room: its level and air quality, its values and its AQI.
 
-Its combined value of each sensor type it has (PM1, PM2.5, PM10, AQI index)
-and its purifiers' total CADR, so Home Assistant keeps their history. Those
-are added when the group gets a sensor of that type and removed when it has
-none any more.
+Its combined value of each sensor type it has (PM1, PM2.5, PM10, AQI index,
+temperature, humidity, pressure, CO2, VOC), its purifiers' total CADR, and
+its own AQI (0-500, from PM2.5 and PM10), so Home Assistant keeps their
+history. Those are added when the room gets a sensor of that type and
+removed when it has none any more. The level and air quality exist while the
+room has a purifier.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import (
@@ -18,17 +18,24 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import CONCENTRATION_MICROGRAMS_PER_CUBIC_METER, UnitOfVolumeFlowRate
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.const import (
+    ATTR_UNIT_OF_MEASUREMENT,
+    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
+    CONCENTRATION_PARTS_PER_BILLION,
+    CONCENTRATION_PARTS_PER_MILLION,
+    PERCENTAGE,
+    UnitOfVolumeFlowRate,
+)
+from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
-from .room_entity import RoomEntity, async_add_per_room
-from .rooms import CADR, SIGNAL_ROOMS, signal_room
-from .rooms_logic import AQI, PM1, PM10, PM25
+from .room_entity import RoomEntity, async_sync_per_room, has_purifier
+from .rooms import CADR, ROOM_AQI
+from .rooms_logic import AQI, CO2, HUMIDITY, PM1, PM10, PM25, PRESSURE, TEMPERATURE, VOC
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from homeassistant.helpers.entity import Entity
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from . import RoomClimateConfigEntry
@@ -42,46 +49,42 @@ async def async_setup_entry(
     entry: RoomClimateConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up level and air quality per group, and its values as it gets them."""
-    manager = entry.runtime_data.rooms
+    """Set up the level and air quality per room, and its values as it gets them."""
     entry.async_on_unload(
-        async_add_per_room(
-            manager,
-            async_add_entities,
-            lambda manager, group_id: [
-                RoomLevelSensor(manager, group_id),
-                RoomAirQualitySensor(manager, group_id),
-            ],
-        )
+        async_sync_per_room(entry.runtime_data.rooms, async_add_entities, "sensor", _wanted)
     )
-    entry.async_on_unload(_async_add_group_values(hass, manager, async_add_entities))
 
 
-GROUP_VALUES: dict[str, SensorEntityDescription] = {
-    PM1: SensorEntityDescription(
-        key=PM1,
-        translation_key="group_pm1",
-        device_class=SensorDeviceClass.PM1,
+def _wanted(manager: RoomManager, room_id: str) -> dict[str, Callable[[], Entity]]:
+    """A room's sensors as it should have them now."""
+    wanted: dict[str, Callable[[], Entity]] = {}
+    if has_purifier(manager, room_id):
+        wanted["level"] = lambda: RoomLevelSensor(manager, room_id)
+        wanted["air_quality"] = lambda: RoomAirQualitySensor(manager, room_id)
+    for key in manager.value_types(room_id):
+        if key == ROOM_AQI:
+            wanted[key] = lambda: RoomAqiSensor(manager, room_id)
+        elif key in ROOM_VALUES:
+            wanted[key] = lambda key=key: RoomValueSensor(manager, room_id, key)
+    return wanted
+
+
+def _pm(key: str, device_class: SensorDeviceClass) -> SensorEntityDescription:
+    return SensorEntityDescription(
+        key=key,
+        translation_key=f"group_{key}",
+        device_class=device_class,
         native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
-    ),
-    PM25: SensorEntityDescription(
-        key=PM25,
-        translation_key="group_pm25",
-        device_class=SensorDeviceClass.PM25,
-        native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-    ),
-    PM10: SensorEntityDescription(
-        key=PM10,
-        translation_key="group_pm10",
-        device_class=SensorDeviceClass.PM10,
-        native_unit_of_measurement=CONCENTRATION_MICROGRAMS_PER_CUBIC_METER,
-        state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-    ),
+    )
+
+
+# the unit of temperature, pressure and VOC is their sensors'
+ROOM_VALUES: dict[str, SensorEntityDescription] = {
+    PM1: _pm(PM1, SensorDeviceClass.PM1),
+    PM25: _pm(PM25, SensorDeviceClass.PM25),
+    PM10: _pm(PM10, SensorDeviceClass.PM10),
     # the Levoit level 1-4, not the 0-500 AQI device class
     AQI: SensorEntityDescription(
         key=AQI,
@@ -89,6 +92,42 @@ GROUP_VALUES: dict[str, SensorEntityDescription] = {
         icon="mdi:air-filter",
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+    ),
+    TEMPERATURE: SensorEntityDescription(
+        key=TEMPERATURE,
+        translation_key="room_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    HUMIDITY: SensorEntityDescription(
+        key=HUMIDITY,
+        translation_key="room_humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    PRESSURE: SensorEntityDescription(
+        key=PRESSURE,
+        translation_key="room_pressure",
+        device_class=SensorDeviceClass.PRESSURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    CO2: SensorEntityDescription(
+        key=CO2,
+        translation_key="room_co2",
+        device_class=SensorDeviceClass.CO2,
+        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    VOC: SensorEntityDescription(
+        key=VOC,
+        translation_key="room_voc",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
     ),
     CADR: SensorEntityDescription(
         key=CADR,
@@ -99,72 +138,25 @@ GROUP_VALUES: dict[str, SensorEntityDescription] = {
         suggested_display_precision=0,
     ),
 }
-
-
-@callback
-def _async_add_group_values(
-    hass: HomeAssistant,
-    manager: RoomManager,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-) -> Callable[[], None]:
-    """Per group, one sensor per value it has; added and removed as that changes."""
-    added: dict[str, set[str]] = {}  # group id -> value keys with an entity
-    unsubs: dict[str, CALLBACK_TYPE] = {}
-
-    @callback
-    def _sync(group_id: str) -> None:
-        wanted = set(manager.value_types(group_id))
-        have = added.setdefault(group_id, set())
-        if new := [k for k in GROUP_VALUES if k in wanted and k not in have]:
-            have.update(new)
-            async_add_entities(RoomValueSensor(manager, group_id, k) for k in new)
-        if gone := have - wanted:
-            have.difference_update(gone)
-            ent_reg = er.async_get(hass)
-            for key in gone:
-                if entity_id := ent_reg.async_get_entity_id(
-                    "sensor", DOMAIN, f"group_{group_id}_{key}"
-                ):
-                    ent_reg.async_remove(entity_id)
-
-    @callback
-    def _groups_changed() -> None:
-        for group_id in manager.rooms:
-            if group_id not in unsubs:
-                unsubs[group_id] = async_dispatcher_connect(
-                    hass, signal_room(group_id), partial(_sync, group_id)
-                )
-                _sync(group_id)
-        # a deleted group's entities go with its device
-        for group_id in [g for g in unsubs if g not in manager.rooms]:
-            unsubs.pop(group_id)()
-            added.pop(group_id, None)
-
-    _groups_changed()
-    unsub_added = async_dispatcher_connect(hass, SIGNAL_ROOMS, _groups_changed)
-    unsub_list = manager.async_add_listener(_groups_changed)
-
-    @callback
-    def _unsub() -> None:
-        unsub_added()
-        unsub_list()
-        for unsub in unsubs.values():
-            unsub()
-        unsubs.clear()
-
-    return _unsub
+# types that take their unit from their sensors
+UNIT_FROM_SENSORS = (TEMPERATURE, PRESSURE, VOC)
+VOC_DEVICE_CLASSES = {
+    CONCENTRATION_MICROGRAMS_PER_CUBIC_METER: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
+    CONCENTRATION_PARTS_PER_BILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+    CONCENTRATION_PARTS_PER_MILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+}
 
 
 class RoomLevelSensor(RoomEntity, SensorEntity):
-    """A purifier group's level: 1-4, or 0 while it lets go (no sensor value, paused)."""
+    """A room's level: 1-4, or 0 while it lets go (no sensor value, Manual, off)."""
 
     _attr_translation_key = "group_level"
     _attr_icon = "mdi:air-purifier"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, manager: RoomManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
         """Initialize."""
-        super().__init__(manager, group_id, "level")
+        super().__init__(manager, room_id, "level")
 
     @property
     def native_value(self) -> int | None:
@@ -173,12 +165,14 @@ class RoomLevelSensor(RoomEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Status, why, the worst sensor and the members in control."""
+        """Status, mode, why, the worst sensor and the purifiers in control."""
         if self.room is None:
             return None
         state = self.room_state
         return {
             "status": state["status"],
+            "mode": state["aq_mode"],
+            "sensor_level": state["sensor_level"],
             "reason": state["reason"],
             "worst_sensor": state["worst"],
             "members_in_control": [m["entity_id"] for m in state["members"] if m["in_control"]],
@@ -186,19 +180,19 @@ class RoomLevelSensor(RoomEntity, SensorEntity):
 
 
 class RoomAirQualitySensor(RoomEntity, SensorEntity):
-    """A purifier group's air quality, 1-4: its worst sensor type on the group's thresholds.
+    """A room's air quality, 1-4: its worst sensor type on the room's thresholds.
 
-    Unlike the level, no hold time and no rising-fast jump, and it reads the
-    same in Manual or with the group off.
+    Unlike the level, no hold time, no rising-fast jump and no profile, and it
+    reads the same in Manual or with the room off.
     """
 
     _attr_translation_key = "group_air_quality"
     _attr_icon = "mdi:air-filter"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, manager: RoomManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
         """Initialize."""
-        super().__init__(manager, group_id, "air_quality")
+        super().__init__(manager, room_id, "air_quality")
 
     @property
     def native_value(self) -> int | None:
@@ -218,16 +212,17 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
 
 
 class RoomValueSensor(RoomEntity, SensorEntity):
-    """A purifier group's combined value of one sensor type, or its total CADR.
+    """A room's combined value of one sensor type, or its total CADR.
 
-    The type's sensors combined as the group says (highest, average, median or
-    lowest): the value its level comes from. CADR is the sum of its purifiers'.
+    The type's sensors combined as the room says (highest, average, median or
+    lowest), with their min, max and average. CADR is the sum of its
+    purifiers'.
     """
 
-    def __init__(self, manager: RoomManager, group_id: str, key: str) -> None:
+    def __init__(self, manager: RoomManager, room_id: str, key: str) -> None:
         """Initialize."""
-        super().__init__(manager, group_id, key)
-        self.entity_description = GROUP_VALUES[key]
+        super().__init__(manager, room_id, key)
+        self.entity_description = ROOM_VALUES[key]
 
     @property
     def _value(self) -> dict[str, Any] | None:
@@ -237,6 +232,34 @@ class RoomValueSensor(RoomEntity, SensorEntity):
         if self.entity_description.key == CADR:
             return state["cadr"]
         return state["values"].get(self.entity_description.key)
+
+    @property
+    def _source_unit(self) -> str | None:
+        """The unit of the type's first sensor that has one."""
+        config = self.room
+        if config is None:
+            return None
+        for sensor in config.sensors:
+            if sensor.type == self.entity_description.key and (
+                (state := self.hass.states.get(sensor.entity_id))
+                and (unit := state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+            ):
+                return unit
+        return None
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        """The description's unit, or its sensors' (temperature, pressure, VOC)."""
+        if self.entity_description.key in UNIT_FROM_SENSORS:
+            return self._source_unit
+        return self.entity_description.native_unit_of_measurement
+
+    @property
+    def device_class(self) -> SensorDeviceClass | None:
+        """VOC: by its unit (a VOC index has none)."""
+        if self.entity_description.key == VOC:
+            return VOC_DEVICE_CLASSES.get(self._source_unit or "")
+        return self.entity_description.device_class
 
     @property
     def available(self) -> bool:
@@ -252,10 +275,52 @@ class RoomValueSensor(RoomEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """How it is combined, from which sensors, and the level it gives."""
+        """How it is combined, from which sensors, their spread, and the level it gives."""
         value = self._value
         if value is None:
             return None
         if self.entity_description.key == CADR:
             return {"sensors": value["sensors"]}
-        return {"combine": value["how"], "sensors": value["sensors"], "level": value["level"]}
+        attributes = {
+            "combine": value["how"],
+            "sensors": value["sensors"],
+            "min": round(value["min"], 2),
+            "max": round(value["max"], 2),
+            "avg": round(value["avg"], 2),
+        }
+        if value["level"] is not None:
+            attributes["level"] = value["level"]
+        return attributes
+
+
+class RoomAqiSensor(RoomEntity, SensorEntity):
+    """A room's US AQI, 0-500, from its PM2.5 and PM10 over the last 10 minutes."""
+
+    _attr_translation_key = "room_aqi"
+    _attr_device_class = SensorDeviceClass.AQI
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
+        """Initialize."""
+        super().__init__(manager, room_id, ROOM_AQI)
+
+    @property
+    def _aqi(self) -> dict[str, Any] | None:
+        return self.room_state["aqi"] if self.room is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Available while the room has a PM2.5 or PM10 value."""
+        return super().available and self._aqi is not None
+
+    @property
+    def native_value(self) -> int | None:
+        """The AQI."""
+        return aqi["value"] if (aqi := self._aqi) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Its category, main pollutant and each pollutant's own AQI."""
+        if (aqi := self._aqi) is None:
+            return None
+        return {key: value for key, value in aqi.items() if key != "value"}

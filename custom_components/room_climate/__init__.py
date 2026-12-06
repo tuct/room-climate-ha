@@ -32,7 +32,7 @@ from .panel import (
     async_remove_panel,
 )
 from .photos import Photos
-from .rooms import RoomManager
+from .rooms import RoomManager, async_migrate_ids
 
 
 @dataclass
@@ -78,6 +78,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
             translation_placeholders={"version": version},
         )
     await async_take_over(hass, entry)
+    # the purifier groups' entities are the rooms' now (same entity ids)
+    async_migrate_ids(hass, entry)
     index = DeviceIndex(hass)
     await index.async_load()
     rooms = RoomManager(hass, entry, index)
@@ -99,6 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     entry.async_on_unload(index.async_stop)
     entry.async_on_unload(rooms.async_stop)
     entry.async_on_unload(rooms.async_stop_with_hass())
+    entry.async_on_unload(rooms.async_follow_areas())
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_at_started(hass, _start))
     await async_register_cards(hass)

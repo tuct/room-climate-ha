@@ -1,8 +1,9 @@
-"""Fans: each purifier group as one fan, to run a whole room like one purifier.
+"""Fans: each room's air quality as one fan, to run a room like one purifier.
 
-On / off is the group's control. Preset Auto lets the sensors pick the level;
-Manual runs all members at one level, set with the fan's 4 speeds. Setting a
-speed switches the group to Manual.
+On / off is the room's air control. The presets are the room's modes:
+Manual (hands off: each purifier runs as it is set), and Auto in Quiet,
+Normal or Fast. The percentage shows the level the purifiers run at; setting
+one runs them at that level for one hold time, then the mode goes on.
 """
 
 from __future__ import annotations
@@ -18,8 +19,8 @@ from homeassistant.util.percentage import (
     ranged_value_to_percentage,
 )
 
-from .room_entity import RoomEntity, async_add_per_room
-from .rooms_logic import MAX_LEVEL, MODE_AUTO, MODE_MANUAL, RoomError
+from .room_entity import RoomEntity, async_sync_per_room, has_purifier
+from .rooms_logic import AQ_FAST, AQ_MANUAL, AQ_NORMAL, AQ_QUIET, MAX_LEVEL, RoomError
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -29,8 +30,8 @@ if TYPE_CHECKING:
 
 PARALLEL_UPDATES = 0
 
-PRESET_AUTO = "Auto"
-PRESET_MANUAL = "Manual"
+PRESETS = {AQ_MANUAL: "Manual", AQ_QUIET: "Quiet", AQ_NORMAL: "Normal", AQ_FAST: "Fast"}
+MODES = {preset: mode for mode, preset in PRESETS.items()}
 SPEED_RANGE = (1, MAX_LEVEL)
 
 
@@ -39,21 +40,24 @@ async def async_setup_entry(
     entry: RoomClimateConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the fan per purifier group."""
+    """Set up the fan of each room with a purifier."""
     entry.async_on_unload(
-        async_add_per_room(
+        async_sync_per_room(
             entry.runtime_data.rooms,
             async_add_entities,
-            lambda manager, group_id: [RoomFan(manager, group_id)],
+            "fan",
+            lambda manager, room_id: (
+                {"fan": lambda: RoomFan(manager, room_id)} if has_purifier(manager, room_id) else {}
+            ),
         )
     )
 
 
 class RoomFan(RoomEntity, FanEntity):
-    """A purifier group as one fan: on / off, Auto / Manual and 4 speeds."""
+    """A room's air quality as one fan: on / off, its mode, and its level as speed."""
 
-    _attr_name = None  # the group's name
-    _attr_preset_modes: ClassVar[list[str]] = [PRESET_AUTO, PRESET_MANUAL]
+    _attr_name = None  # the room's name
+    _attr_preset_modes: ClassVar[list[str]] = list(PRESETS.values())
     _attr_speed_count = MAX_LEVEL
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED
@@ -62,38 +66,39 @@ class RoomFan(RoomEntity, FanEntity):
         | FanEntityFeature.TURN_OFF
     )
 
-    def __init__(self, manager: RoomManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
         """Initialize."""
-        super().__init__(manager, group_id, "fan")
+        super().__init__(manager, room_id, "fan")
 
     @property
     def is_on(self) -> bool | None:
-        """On while the group controls its purifiers."""
-        group = self.room
-        return group.enabled if group else None
+        """On while the room controls its purifiers' air quality."""
+        room = self.room
+        return room.enabled if room else None
 
     @property
     def preset_mode(self) -> str | None:
-        """Auto (the sensors pick the level) or Manual."""
-        group = self.room
-        if group is None:
-            return None
-        return PRESET_MANUAL if group.mode == MODE_MANUAL else PRESET_AUTO
+        """Manual, Quiet, Normal or Fast."""
+        room = self.room
+        return PRESETS[room.aq_mode] if room else None
 
     @property
     def percentage(self) -> int | None:
-        """The level the purifiers run at: the manual level, or the sensors' level in Auto."""
-        group = self.room
-        if group is None:
+        """The level the purifiers run at; none in Manual, where they run as set."""
+        room = self.room
+        if room is None:
             return None
-        if not group.enabled:
+        if not room.enabled:
             return 0
-        level = group.manual_level if group.mode == MODE_MANUAL else self.room_state["level"]
+        state = self.room_state
+        if room.aq_mode == AQ_MANUAL and not state["override_until"]:
+            return None
+        level = state["level"]
         return ranged_value_to_percentage(SPEED_RANGE, level) if level else 0
 
     async def _async_change(self, **changes: Any) -> None:
         try:
-            await self._manager.async_change(self._group_id, **changes)
+            await self._manager.async_change(self._room_id, **changes)
         except RoomError as err:
             raise HomeAssistantError(str(err)) from err
 
@@ -101,33 +106,35 @@ class RoomFan(RoomEntity, FanEntity):
     def _level(percentage: int) -> int:
         return max(1, math.ceil(percentage_to_ranged_value(SPEED_RANGE, percentage)))
 
+    @staticmethod
+    def _mode(preset_mode: str) -> str:
+        return MODES.get(preset_mode, AQ_NORMAL)
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Manual, Quiet, Normal or Fast; turns the room's air control on."""
+        await self._async_change(enabled=True, aq_mode=self._mode(preset_mode))
+
     async def async_turn_on(
         self, percentage: int | None = None, preset_mode: str | None = None, **kwargs: Any
     ) -> None:
-        """Let the group run its purifiers; a speed switches it to Manual at that level."""
+        """Turn the air control on; with a mode or a speed, as those set it."""
         changes: dict[str, Any] = {"enabled": True}
         if preset_mode is not None:
-            changes["mode"] = MODE_MANUAL if preset_mode == PRESET_MANUAL else MODE_AUTO
-        if percentage:
-            changes["mode"] = MODE_MANUAL
-            changes["manual_level"] = self._level(percentage)
+            changes["aq_mode"] = self._mode(preset_mode)
         await self._async_change(**changes)
+        if percentage:
+            await self.async_set_percentage(percentage)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Turn the group and its purifiers off."""
+        """Turn the room's air control and its purifiers off."""
         await self._async_change(enabled=False)
 
     async def async_set_percentage(self, percentage: int) -> None:
-        """Run every purifier at this level (Manual); 0 turns the group off."""
+        """Run every purifier at this level for one hold time; 0 turns the room off."""
         if percentage == 0:
             await self.async_turn_off()
             return
-        await self._async_change(
-            enabled=True, mode=MODE_MANUAL, manual_level=self._level(percentage)
-        )
-
-    async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Auto or Manual; turns the group on."""
-        await self._async_change(
-            enabled=True, mode=MODE_MANUAL if preset_mode == PRESET_MANUAL else MODE_AUTO
-        )
+        try:
+            await self._manager.async_set_level(self._room_id, self._level(percentage))
+        except RoomError as err:
+            raise HomeAssistantError(str(err)) from err
