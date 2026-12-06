@@ -130,7 +130,9 @@ The problems:
 
 ## The contract
 
-One table per kind, generated from `DEFAULT_NAMES`.
+One table per kind, generated from `DEFAULT_NAMES`. In code:
+`custom_components/room_climate/contract.py`; the tables:
+[docs/contract.md](../contract.md).
 - **Columns:** role key, HA domain, required or optional, meaning (unit,
   which states count as on, accepted units such as timer in h, min or s,
   filter in %), and the page section that uses it.
