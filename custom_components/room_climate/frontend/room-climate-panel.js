@@ -108,7 +108,10 @@ const HVAC_ACTIONS = {
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
 // a thermostat's drawing: an A/C unit or a valve
-const thermoShape = (d) => (d?.options?.type === "ac" ? "ac" : "thermostat");
+const thermoShape = (d) => (d?.options?.type === "ac" || d?.type === "ac" ? "ac" : "thermostat");
+// a room's heating (sensor.<room>_heating), in words
+const HEAT_WORDS = { heating: "Heating", cooling: "Cooling", idle: "Idle", off: "Off" };
+const lowerFirst = (text) => (text ? text[0].toLowerCase() + text.slice(1) : "");
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
 // The product photo of tuct/levoit over the drawing: the drawing shows while
@@ -248,6 +251,8 @@ const ROOM_DEFAULTS = {
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
   presence_hold_min: 10,
+  thermostat: null,
+  ac_units: [],
 };
 const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
 // the room's level: what its purifiers do, 1 (lowest) to 5 (highest)
@@ -1009,6 +1014,19 @@ class RoomClimatePanel extends HTMLElement {
           this._setDraft(field, t.checked ? [...d[field], entity] : d[field].filter((m) => m !== entity));
           return;
         }
+      // one main thermostat: ticking one replaces the other
+      if (t.matches?.("input[data-thermostat]")) {
+        t.blur();
+        this._setDraft("thermostat", t.checked ? t.dataset.thermostat : null);
+        return;
+      }
+      if (t.matches?.("input[data-ac]")) {
+        const id = t.dataset.ac;
+        const units = d.ac_units || [];
+        t.blur();
+        this._setDraft("ac_units", t.checked ? [...units, id] : units.filter((a) => a !== id));
+        return;
+      }
       // a purifier's speeds or a humidifier's mist: its lowest and highest step
       for (const [lo, hi, field, of] of [
         ["memberLo", "memberHi", "member_speeds", (e) => this._purifier(e)],
@@ -1696,6 +1714,64 @@ class RoomClimatePanel extends HTMLElement {
     return (this._rooms?.humidifiers || []).find((h) => h.entity_id === entityId) || null;
   }
 
+  // a thermostat or A/C unit that can be in a room, by device id
+  _thermoInfo(deviceId) {
+    return (this._rooms?.thermostats || []).find((t) => t.device_id === deviceId) || null;
+  }
+
+  _degrees(value) {
+    const unit = this._hass?.config?.unit_system?.temperature || "°C";
+    return value == null ? "" : `${formatNumber(Math.round(value * 10) / 10)} ${unit}`;
+  }
+
+  // a room's main thermostat or A/C unit in a few words: "Heating · to 21 °C"
+  _thermoUnitState(u) {
+    if (!u.online) return "Offline";
+    if (u.mode === "off") return "Off";
+    const target =
+      u.target_low != null && u.target_high != null
+        ? `${formatNumber(u.target_low)}–${this._degrees(u.target_high)}`
+        : this._degrees(u.target);
+    return [hvacAction(u.action) || hvacMode(u.mode), target ? `to ${target}` : ""].filter(Boolean).join(" · ");
+  }
+
+  // the room's heating in a line: its reading and target, a change by hand, the A/C units
+  _heatLine(heat) {
+    const main = heat.thermostat;
+    const parts = [];
+    if (heat.current != null) parts.push(`${this._degrees(heat.current)} now`);
+    if (main && heat.state !== "off") {
+      const target =
+        heat.target_low != null && heat.target_high != null
+          ? `${formatNumber(heat.target_low)}–${this._degrees(heat.target_high)}`
+          : this._degrees(heat.target);
+      if (target) parts.push(`set to ${target}`);
+    }
+    if (heat.override)
+      parts.push(heat.override_until ? `changed by hand until ${this._time(heat.override_until)}` : "changed by hand");
+    const acs = heat.ac_units || [];
+    if (acs.length)
+      parts.push(
+        acs.length === 1
+          ? `A/C ${lowerFirst(this._thermoUnitState(acs[0]))}`
+          : `${acs.filter((u) => u.online && u.mode !== "off").length} of ${acs.length} A/C units on`,
+      );
+    if (!main && !acs.length) parts.push("Its thermostats are gone");
+    return parts.join(" · ");
+  }
+
+  // the room's thermostat and A/C units: [title, state, active, device page name]
+  _thermoMembers(r) {
+    const heat = r.state?.heating;
+    const units = heat ? [heat.thermostat, ...(heat.ac_units || [])].filter(Boolean) : [];
+    return units.map((u) => [
+      u.title,
+      this._thermoUnitState(u),
+      u.online && ["heating", "preheating", "cooling"].includes(u.action),
+      this._thermoInfo(u.device_id)?.name,
+    ]);
+  }
+
   _areaName(areaId) {
     return (areaId && this._hass?.areas?.[areaId]?.name) || "";
   }
@@ -2044,9 +2120,12 @@ class RoomClimatePanel extends HTMLElement {
     const id = esc(r.id);
     const path = this._roomsPath(encodeURIComponent(r.id));
     const humidifiers = r.humidifiers || [];
+    const acCount = (r.ac_units || []).length;
     const counts = [
       r.purifiers.length ? `${r.purifiers.length} purifier${r.purifiers.length > 1 ? "s" : ""}` : "",
       humidifiers.length ? `${humidifiers.length} humidifier${humidifiers.length > 1 ? "s" : ""}` : "",
+      r.thermostat ? "a thermostat" : "",
+      acCount ? `${acCount} A/C unit${acCount > 1 ? "s" : ""}` : "",
       `${r.sensors.length} sensor${r.sensors.length === 1 ? "" : "s"}`,
     ].filter(Boolean);
     const tiles = ["temperature", "humidity", "pm25", "pressure", "co2", "pm10"]
@@ -2079,6 +2158,15 @@ class RoomClimatePanel extends HTMLElement {
           <div class="rc-why">${this._humPill(r)}<span>${esc(this._humReason(r))}</span></div>
         </div>`
       : "";
+    const heat = st.heating;
+    const heating = heat
+      ? `<div class="rc-sec rc-line">
+          <div class="rc-sh"><span>Heating</span><span class="${heat.state === "heating" || heat.state === "cooling" ? "accent" : "muted"}">${esc(
+            HEAT_WORDS[heat.state] || "No reading",
+          )}</span></div>
+          <div class="rc-why"><span>${esc(this._heatLine(heat))}</span></div>
+        </div>`
+      : "";
     const devices = [
       ...(st.members || r.purifiers.map((m) => ({ entity_id: m }))).map((m) => {
         const p = this._purifier(m.entity_id);
@@ -2088,6 +2176,7 @@ class RoomClimatePanel extends HTMLElement {
         const info = this._humidifierInfo(u.entity_id);
         return [info?.title || this._friendly(u.entity_id), this._unitState(u.entity_id, u), u.in_control && r.hum_enabled, info?.name];
       }),
+      ...this._thermoMembers(r),
     ]
       .map(
         ([name, state, active, device]) => `<div class="gc-member">${
@@ -2112,7 +2201,7 @@ class RoomClimatePanel extends HTMLElement {
       ${noArea}
       ${this._roomFlags(r)}
       ${tiles ? `<div class="rc-tiles">${tiles}</div>` : ""}
-      ${air}${humidity}
+      ${air}${humidity}${heating}
       ${devices ? `<div class="gc-members">${devices}</div>` : ""}
       <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
         this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
@@ -2264,7 +2353,28 @@ class RoomClimatePanel extends HTMLElement {
           )} %, off at the target.</div>
         </div>`
       : "";
-    const modes = air || humidity ? `<div class="rd-modes">${air}${humidity}</div>` : "";
+    const heat = st.heating;
+    const heatUnits = this._thermoMembers(r)
+      .map(
+        ([name, state, active, device]) => `<div class="gc-member">${
+          device
+            ? `<a class="gc-mname" href="${esc(this._devicePath(device))}" data-action="navigate" data-path="${esc(
+                this._devicePath(device),
+              )}">${esc(name)}</a>`
+            : `<span class="gc-mname">${esc(name)}</span>`
+        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>`,
+      )
+      .join("");
+    const heating = heat
+      ? `<div class="card rd-mode">
+          <div class="rc-sh"><h2>Heating</h2></div>
+          <div class="rd-title">${esc(HEAT_WORDS[heat.state] || "No reading")}</div>
+          <div class="hint">${esc(this._heatLine(heat))}</div>
+          ${heatUnits ? `<div class="gc-members">${heatUnits}</div>` : ""}
+          <div class="hint">Shown here: set the thermostats on their own pages for now.</div>
+        </div>`
+      : "";
+    const modes = air || humidity || heating ? `<div class="rd-modes">${air}${humidity}${heating}</div>` : "";
 
     // tiles: the room's value of each type, and the total CADR
     const values = st.values || {};
@@ -2319,7 +2429,7 @@ class RoomClimatePanel extends HTMLElement {
       const lvl = levelOf[s.entity_id];
       return `<span class="chip gd-chip">${lvl != null ? `<i class="gd-dot q${lvl}"></i>` : ""}${esc(
         SENSOR_TYPE_INFO[s.type]?.label || s.type,
-      )} <b>${esc(this._sensorValue(s.entity_id, s.type))}</b></span>`;
+      )} <b>${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</b></span>`;
     };
     const row = ({ entity, info, live, state, active, kind, filter }) => {
       const offline = this._offline(live);
@@ -2406,7 +2516,7 @@ class RoomClimatePanel extends HTMLElement {
               const source = own.has(s.entity_id) ? "Device" : "Added";
               return `<div class="rd-sensor${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
                 s.entity_id,
-              )}</span></span><span class="tag">${source}</span><b>${esc(counts ? this._sensorValue(s.entity_id, s.type) : "no value")}</b></div>`;
+              )}</span></span><span class="tag">${source}</span><b>${esc(counts ? this._sensorValue(s.entity_id, s.type, s.attribute) : "no value")}</b></div>`;
             })
             .join("")}</div>
         </div>`;
@@ -2456,6 +2566,8 @@ class RoomClimatePanel extends HTMLElement {
     const free = (list) => list.filter((p) => p.area_id === area && !p.room_id).map((p) => p.entity_id);
     d.purifiers = free(this._rooms.purifiers || []);
     d.humidifiers = free(this._rooms.humidifiers || []);
+    d.thermostat = null;
+    d.ac_units = [];
     d.sensors = [];
     d.removed_sensors = [];
     this._loadSuggest(area, true);
@@ -2471,6 +2583,9 @@ class RoomClimatePanel extends HTMLElement {
       if (this._edit !== e || e.draft.area_id !== area) return;
       e.suggested = result.sensors || [];
       if (pick) {
+        // the main thermostat (room-level, a wrapper, or the only one) and the A/C units
+        e.draft.thermostat = result.thermostat || null;
+        e.draft.ac_units = result.ac_units || [];
         const have = new Set(e.draft.sensors.map((s) => s.entity_id));
         for (const s of e.suggested)
           if (s.picked && !have.has(s.entity_id))
@@ -2516,6 +2631,21 @@ class RoomClimatePanel extends HTMLElement {
     });
   }
 
+  // the main thermostat and A/C units that can be saved: in no other room
+  _draftThermostat() {
+    const d = this._edit.draft;
+    const t = d.thermostat ? this._thermoInfo(d.thermostat) : null;
+    return t && t.type === "heating" && (!t.room_id || t.room_id === d.id) ? t.device_id : null;
+  }
+
+  _draftAcUnits() {
+    const d = this._edit.draft;
+    return (d.ac_units || []).filter((id) => {
+      const t = this._thermoInfo(id);
+      return t && t.type === "ac" && (!t.room_id || t.room_id === d.id);
+    });
+  }
+
   // the sensors as the backend will pick them: the devices' (minus removed
   // ones), then the user's own
   _draftSensors() {
@@ -2526,6 +2656,7 @@ class RoomClimatePanel extends HTMLElement {
     const devices = [
       ...this._draftPurifiers().map((m) => this._purifier(m)),
       ...this._draftHumidifiers().map((h) => this._humidifierInfo(h)),
+      ...[this._draftThermostat(), ...this._draftAcUnits()].map((id) => id && this._thermoInfo(id)),
     ].filter(Boolean);
     for (const p of devices)
       for (const s of p.sensors) {
@@ -2541,9 +2672,14 @@ class RoomClimatePanel extends HTMLElement {
     return out;
   }
 
-  _sensorValue(entityId, type) {
+  _sensorValue(entityId, type, attribute) {
     const st = this._hass?.states?.[entityId];
     if (!this._usable(st)) return "offline";
+    // a climate entity's reading: its attribute, in Home Assistant's unit
+    if (attribute) {
+      const v = Number(st.attributes?.[attribute]);
+      return Number.isFinite(v) ? this._degrees(v) : "no value";
+    }
     if (type === "window") return st.state === "on" ? "Open" : st.state === "off" ? "Closed" : st.state;
     if (type === "presence") return st.state === "on" ? "Detected" : st.state === "off" ? "Clear" : st.state;
     const v = parseFloat(st.state);
@@ -2588,6 +2724,8 @@ class RoomClimatePanel extends HTMLElement {
       id: d.id || undefined,
       purifiers: this._draftPurifiers(),
       humidifiers: this._draftHumidifiers(),
+      thermostat: this._draftThermostat(),
+      ac_units: this._draftAcUnits(),
       sensors: d.sensors.filter((s) => s.source === "manual"),
     };
   }
@@ -2713,6 +2851,32 @@ class RoomClimatePanel extends HTMLElement {
     </label>`;
   }
 
+  // an editor row of a thermostat (one main one: picking another replaces it) or an A/C unit
+  _edThermo(t, chosen) {
+    const d = this._edit.draft;
+    const other = t.room_id && t.room_id !== d.id;
+    const ac = t.type === "ac";
+    const tags = [];
+    if (other) tags.push(["", `In ${(this._rooms.rooms || []).find((r) => r.id === t.room_id)?.name || "a room"}`]);
+    else if (d.area_id && t.area_id === d.area_id) tags.push(["sug", "In this area"]);
+    if (t.climate && this._offline(t.climate)) tags.push(["err", "Offline"]);
+    const reading = t.sensors?.[0];
+    const value = reading ? this._sensorValue(reading.entity_id, "temperature", reading.attribute) : "";
+    const what = ac
+      ? "A/C unit"
+      : `Main thermostat${t.room_level ? " · the whole room" : t.wrapper ? " · regulates a valve" : ""}`;
+    return `<label class="mem${other ? " dis" : ""}">
+      <input type="checkbox" data-${ac ? "ac" : "thermostat"}="${esc(t.device_id)}" ${chosen ? "checked" : ""} ${
+        other ? "disabled" : ""
+      } aria-label="${esc(t.title)}">
+      ${deviceTile(thermoShape(t), null)}
+      <span class="mem-text"><span class="mem-name">${esc(t.title)}</span><span class="hint">${esc(
+        [what, value && value !== "offline" ? value : ""].filter(Boolean).join(" · "),
+      )}</span></span>
+      <span class="tags">${tags.map(([k, label]) => `<span class="tag ${k}">${esc(label)}</span>`).join("")}</span>
+    </label>`;
+  }
+
   _roomEditor() {
     const status = this._roomsStatus();
     if (status) return status;
@@ -2772,6 +2936,15 @@ class RoomClimatePanel extends HTMLElement {
         }),
       ),
     ];
+    // thermostats: one main (heating) thermostat, and A/C units; the area's,
+    // those in no area and the chosen ones (a home has many valves)
+    const thermostat = this._draftThermostat();
+    const acUnits = new Set(this._draftAcUnits());
+    for (const t of this._rooms.thermostats || []) {
+      const chosen = t.type === "ac" ? acUnits.has(t.device_id) : t.device_id === thermostat;
+      if (!chosen && t.area_id && t.area_id !== d.area_id) continue;
+      deviceRows.push(this._edThermo(t, chosen));
+    }
     // on/off humidifiers: any switch, humidifier or fan entity
     const onOff = [...humidifiers].filter((h) => !this._humidifierInfo(h));
     for (const h of onOff)
@@ -2810,11 +2983,11 @@ class RoomClimatePanel extends HTMLElement {
               : `<div class="hint menu-empty">No other switch or humidifier entity</div>`
           }</div>`
         : "";
-    const count = purifiers.size + humidifiers.size;
+    const count = purifiers.size + humidifiers.size + (thermostat ? 1 : 0) + acUnits.size;
     const devices = `<div class="card section">
-      <div class="sec-head"><div><h2>Devices</h2><div class="hint">Purifiers and humidifiers in ${esc(
+      <div class="sec-head"><div><h2>Devices</h2><div class="hint">Purifiers, humidifiers, its thermostat and A/C units in ${esc(
         areaName,
-      )} are suggested; you can add any. Each brings its own sensors.</div></div>
+      )} are suggested; you can add any. Each brings its own sensors. Thermostats are shown only.</div></div>
         <span class="tag sug">${count} selected</span></div>
       ${deviceRows.join("")}
       <div class="mem"><span></span><span class="dev-tile">${icon("power")}</span><span class="mem-text"><span class="mem-name">On/off humidifier</span><span class="hint">A humidifier on a smart plug, or any switch or humidifier entity</span></span>
@@ -2847,7 +3020,7 @@ class RoomClimatePanel extends HTMLElement {
         const list = shown.filter((s) => s.type === t);
         const chips = list
           .map(
-            (s) => `<span class="schip"><span>${esc(s.label)}</span><b>${esc(this._sensorValue(s.entity_id, t))}</b>${
+            (s) => `<span class="schip"><span>${esc(s.label)}</span><b>${esc(this._sensorValue(s.entity_id, t, s.attribute))}</b>${
               s.source === "manual" && fromArea.has(s.entity_id) ? `<span class="tag">Area</span>` : ""
             }
             <button data-action="ed-remove-sensor" data-entity="${esc(s.entity_id)}" aria-label="Remove ${esc(s.label)} ${esc(
@@ -2919,7 +3092,7 @@ class RoomClimatePanel extends HTMLElement {
             removed.length
               ? `<div class="mh">From this room's devices</div>${removed
                   .map((s) =>
-                    item("ed-restore-sensor", s, s.label, `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type))}</span>`),
+                    item("ed-restore-sensor", s, s.label, `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</span>`),
                   )
                   .join("")}`
               : ""
@@ -2927,7 +3100,7 @@ class RoomClimatePanel extends HTMLElement {
             area.length
               ? `<div class="mh">In ${esc(this._areaName(d.area_id) || "the area")}</div>${area
                   .map((s) =>
-                    item("ed-add-sensor", s, this._friendly(s.entity_id), `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type))}</span>`),
+                    item("ed-add-sensor", s, this._friendly(s.entity_id), `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</span>`),
                   )
                   .join("")}`
               : ""
@@ -3326,7 +3499,7 @@ class RoomClimatePanel extends HTMLElement {
         const name = this._sensorOwner(s.entity_id);
         const lvl = s.value == null ? "skipped" : s.level != null ? airWord(s.level).toLowerCase() : "";
         return `<div class="now-row"><span>${esc(name)} ${esc(SENSOR_TYPE_INFO[s.type]?.label || s.type)}</span><span><b>${esc(
-          s.value == null ? "—" : this._sensorValue(s.entity_id, s.type),
+          s.value == null ? "—" : this._sensorValue(s.entity_id, s.type, s.attribute),
         )}</b>${lvl ? ` <span class="hint">→ ${esc(lvl)}</span>` : ""}</span></div>`;
       })
       .join("");

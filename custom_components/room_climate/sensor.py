@@ -5,7 +5,8 @@ temperature, humidity, pressure, CO2, VOC), its purifiers' total CADR, and
 its own AQI (0-500, from PM2.5 and PM10), so Home Assistant keeps their
 history. Those are added when the room gets a sensor of that type and
 removed when it has none any more. The level and air quality exist while the
-room has a purifier.
+room has a purifier; its heating (heating, cooling, idle or off) while it
+has a thermostat or an A/C unit.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from .rooms_logic import (
     AIR_QUALITY_NAMES,
     AQI,
     CO2,
+    HEATING_STATES,
     HUMIDITY,
     PM1,
     PM10,
@@ -54,6 +56,8 @@ if TYPE_CHECKING:
 
 PARALLEL_UPDATES = 0
 
+HEATING = "heating"  # the room's heating sensor
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -72,6 +76,8 @@ def _wanted(manager: RoomManager, room_id: str) -> dict[str, Callable[[], Entity
     if has_purifier(manager, room_id):
         wanted["level"] = lambda: RoomLevelSensor(manager, room_id)
         wanted["air_quality"] = lambda: RoomAirQualitySensor(manager, room_id)
+    if manager.has_heating(room_id):
+        wanted[HEATING] = lambda: RoomHeatingSensor(manager, room_id)
     for key in manager.value_types(room_id):
         if key == ROOM_AQI:
             wanted[key] = lambda: RoomAqiSensor(manager, room_id)
@@ -264,9 +270,15 @@ class RoomValueSensor(RoomEntity, SensorEntity):
         if config is None:
             return None
         for sensor in config.sensors:
-            if sensor.type == self.entity_description.key and (
-                (state := self.hass.states.get(sensor.entity_id))
-                and (unit := state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+            if sensor.type != self.entity_description.key:
+                continue
+            if sensor.attribute:
+                # a climate entity's reading is in Home Assistant's unit
+                if self.entity_description.key == TEMPERATURE:
+                    return self.hass.config.units.temperature_unit
+                continue
+            if (state := self.hass.states.get(sensor.entity_id)) and (
+                unit := state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
             ):
                 return unit
         return None
@@ -350,3 +362,63 @@ class RoomAqiSensor(RoomEntity, SensorEntity):
         if (aqi := self._aqi) is None:
             return None
         return {key: value for key, value in aqi.items() if key != "value"}
+
+
+class RoomHeatingSensor(RoomEntity, SensorEntity):
+    """A room's heating, shown only: heating, cooling, idle or off.
+
+    Heating while its main thermostat heats, cooling while an A/C unit cools.
+    Its attributes: the main thermostat's target and reading, its override,
+    and each A/C unit's mode and target.
+    """
+
+    _platform_domain = "sensor"
+
+    _attr_translation_key = "room_heating"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
+        """Initialize."""
+        super().__init__(manager, room_id, HEATING)
+        self._attr_options = list(HEATING_STATES)
+
+    @property
+    def _heating(self) -> dict[str, Any] | None:
+        return self.room_state.get("heating") if self.room is not None else None
+
+    @property
+    def available(self) -> bool:
+        """Available while one of its thermostats reports."""
+        heating = self._heating
+        return super().available and heating is not None and heating["state"] is not None
+
+    @property
+    def native_value(self) -> str | None:
+        """Heating, cooling, idle or off."""
+        return heating["state"] if (heating := self._heating) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """The target, reading and override of the main thermostat, and the A/C units."""
+        if (heating := self._heating) is None:
+            return None
+        main = heating["thermostat"]
+        return {
+            "target": heating["target"],
+            "target_low": heating["target_low"],
+            "target_high": heating["target_high"],
+            "current": heating["current"],
+            "override": heating["override"],
+            "override_until": heating["override_until"],
+            "thermostat": main["device_id"] if main else None,
+            "ac_units": [
+                {
+                    "device_id": unit["device_id"],
+                    "name": unit["title"],
+                    "mode": unit["mode"],
+                    "action": unit["action"],
+                    "target": unit["target"],
+                }
+                for unit in heating["ac_units"]
+            ],
+        }

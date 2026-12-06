@@ -1,0 +1,123 @@
+// A room's thermostat and A/C units: the card, the room's page, the editor. Shown only.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+let Panel;
+globalThis.HTMLElement = class {};
+globalThis.customElements = { get: () => null, define: (_name, value) => { Panel = value; } };
+await import("../custom_components/room_climate/frontend/room-climate-panel.js");
+
+const VT = {
+  device_id: "t1", name: "office-vt", title: "Office VT", area_id: "office", type: "heating",
+  room_level: false, wrapper: true, climate: "climate.office_vt",
+  sensors: [{ entity_id: "climate.office_vt", type: "temperature", source: "auto", attribute: "current_temperature" }],
+  room_id: "r1",
+};
+const VALVE = { ...VT, device_id: "t2", name: "office-valve", title: "Office valve", wrapper: false,
+  climate: "climate.office_valve", sensors: [], room_id: null };
+const HALL_VALVE = { ...VALVE, device_id: "t4", title: "Hall valve", area_id: "hall" };
+const AC = { ...VT, device_id: "t3", name: "office-ac", title: "Office AC", type: "ac", wrapper: false,
+  climate: "climate.office_ac", sensors: [], room_id: "r1" };
+
+const HEATING = {
+  state: "heating", target: 21, target_low: null, target_high: null, current: 20.5,
+  override: true, override_until: null,
+  thermostat: { device_id: "t1", title: "Office VT", type: "heating", online: true, mode: "heat",
+    action: "heating", current: 20.5, target: 21, target_low: null, target_high: null },
+  ac_units: [{ device_id: "t3", title: "Office AC", type: "ac", online: true, mode: "cool", action: "idle",
+    current: 24, target: 23, target_low: null, target_high: null }],
+};
+const ROOM = {
+  id: "r1", name: "Office", area_id: "office", enabled: true, purifiers: [], humidifiers: [],
+  thermostat: "t1", ac_units: ["t3"], sensors: [VT.sensors[0]], removed_sensors: [],
+  state: { values: {}, heating: HEATING, window: { open: null }, presence: { occupied: null } },
+  entities: { heating: "sensor.office_heating" },
+};
+
+function panel(rooms = [ROOM]) {
+  const p = Object.create(Panel.prototype);
+  p._data = { devices: [] };
+  p._rooms = { rooms, purifiers: [], humidifiers: [], thermostats: [VT, VALVE, HALL_VALVE, AC], dismissed_areas: [] };
+  p._route = { prefix: "/room-climate", path: "" };
+  p._hass = {
+    states: {
+      "climate.office_vt": { entity_id: "climate.office_vt", state: "heat", attributes: { current_temperature: 20.5 } },
+      "climate.office_valve": { entity_id: "climate.office_valve", state: "unavailable", attributes: {} },
+      "climate.office_ac": { entity_id: "climate.office_ac", state: "cool", attributes: { current_temperature: 24 } },
+    },
+    config: { unit_system: { temperature: "°C" } },
+    areas: { office: { area_id: "office", name: "Office" }, hall: { area_id: "hall", name: "Hall" } },
+  };
+  p._histHidden = new Set();
+  return p;
+}
+
+test("a room's card: its heating, and its thermostat and A/C among its devices", () => {
+  const html = panel()._roomCard(ROOM);
+  assert.match(html, /a thermostat · 1 A\/C unit/);
+  assert.match(html, /<span>Heating<\/span><span class="accent">Heating<\/span>/);
+  assert.match(html, /20\.5 °C now · set to 21 °C · changed by hand · A\/C idle · to 23 °C/);
+  assert.match(html, /data-path="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a><span class="accent">Heating · to 21 °C/);
+  assert.match(html, /Office AC<\/a><span class="muted">Idle · to 23 °C/);
+});
+
+test("a room's page: a heating card, shown only", () => {
+  const p = panel();
+  p._detailRoom = () => ROOM;
+  p._history = { name: "x" };
+  const html = p._roomDetail();
+  assert.match(html, /<h2>Heating<\/h2>/);
+  assert.match(html, /<div class="rd-title">Heating<\/div>/);
+  assert.match(html, /set the thermostats on their own pages/);
+});
+
+test("the room's heating, in words", () => {
+  const p = panel();
+  const off = { ...HEATING, state: "off", override: null, ac_units: [] };
+  assert.equal(p._heatLine(off), "20.5 °C now");
+  const range = { ...HEATING, override: false, target_low: 20, target_high: 24, ac_units: [] };
+  assert.equal(p._heatLine(range), "20.5 °C now · set to 20–24 °C");
+  assert.equal(p._thermoUnitState({ online: false }), "Offline");
+  const two = { ...HEATING, override: null, ac_units: [HEATING.ac_units[0], { ...HEATING.ac_units[0], mode: "off" }] };
+  assert.match(p._heatLine(two), /1 of 2 A\/C units on/);
+});
+
+test("the editor: the area's thermostats, one main one, and its A/C units", () => {
+  const p = panel();
+  p._edit = { draft: { ...ROOM, area_id: "office" } };
+  const vt = p._edThermo(VT, true);
+  assert.match(vt, /data-thermostat="t1" checked/);
+  assert.match(vt, /Main thermostat · regulates a valve · 20\.5 °C/);
+  assert.match(vt, /In this area/);
+  const valve = p._edThermo(VALVE, false);
+  assert.match(valve, /data-thermostat="t2"  /);
+  assert.match(valve, /Offline/);
+  assert.match(p._edThermo(AC, true), /data-ac="t3" checked/);
+  assert.match(p._edThermo(AC, true), /A\/C unit/);
+  // in another room: not to be picked
+  p._edit.draft.id = "r2";
+  assert.match(p._edThermo(VT, false), /class="mem dis"/);
+});
+
+test("the editor saves the main thermostat and A/C units, and brings their readings", () => {
+  const p = panel();
+  p._edit = { draft: { ...ROOM, sensors: [], area_id: "office" } };
+  const payload = p._draftPayload();
+  assert.equal(payload.thermostat, "t1");
+  assert.deepEqual(payload.ac_units, ["t3"]);
+  const sensors = p._draftSensors();
+  assert.deepEqual(
+    sensors.map((s) => [s.entity_id, s.attribute, s.label]),
+    [["climate.office_vt", "current_temperature", "Office VT"]],
+  );
+  // an A/C unit as the main thermostat, or a heating one as an A/C unit, is left out
+  p._edit.draft = { ...ROOM, thermostat: "t3", ac_units: ["t1"] };
+  assert.equal(p._draftPayload().thermostat, null);
+  assert.deepEqual(p._draftPayload().ac_units, []);
+});
+
+test("a climate entity's reading as a sensor value", () => {
+  const p = panel();
+  assert.equal(p._sensorValue("climate.office_vt", "temperature", "current_temperature"), "20.5 °C");
+  assert.equal(p._sensorValue("climate.office_valve", "temperature", "current_temperature"), "offline");
+});

@@ -56,6 +56,15 @@
       "room_temperature": {
         "name": "Temperature"
       },
+      "room_heating": {
+        "name": "Heating",
+        "state": {
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "idle": "Idle",
+          "off": "Off"
+        }
+      },
       "room_humidity": {
         "name": "Humidity"
       },
