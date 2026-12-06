@@ -181,7 +181,11 @@ class LevoitEsphome(Profile):
         }
 
     @callback
-    def scan(self, known: Mapping[str, Mapping[str, Any]]) -> dict[str, ClimateDevice]:
+    def scan(
+        self,
+        known: Mapping[str, Mapping[str, Any]],
+        found: Mapping[str, ClimateDevice] | None = None,
+    ) -> dict[str, ClimateDevice]:
         """The ESPHome devices that run the levoit component, by device id."""
         levoit_names = self._names
         dev_reg = dr.async_get(self.hass)

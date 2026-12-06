@@ -784,6 +784,9 @@ class RoomClimatePanel extends HTMLElement {
           }),
         );
         break;
+      case "ignore-device":
+        await this._ignoreDevice();
+        break;
       case "sec-new":
         this._secEdit = { device: this._page.id, id: null, title: "", rows: [], error: null, saving: false };
         this._render();
@@ -3208,6 +3211,7 @@ class RoomClimatePanel extends HTMLElement {
         ${haLink}
       </div>`;
     return `${this._alerts()}
+      ${this._profileNotice()}
       ${this._hero()}
       ${this._roomBanner()}
       ${this._historyCard()}
@@ -3482,6 +3486,39 @@ class RoomClimatePanel extends HTMLElement {
         ${modes ? `<div class="hero-segs"><div class="segs" role="group" aria-label="Mode">${modes}</div></div>` : ""}
       </div>
     </div>`;
+  }
+
+  // a device one of our shipped profiles maps: which, and the way out; and
+  // maybe the old record of a unit that runs ESPHome now
+  _profileNotice() {
+    const page = this._page;
+    if (!page?.source || page.source === "levoit_esphome" || page.source === "mapped") return "";
+    const twin = page.superseded_by ? this._data?.devices.find((d) => d.id === page.superseded_by) : null;
+    const old = twin
+      ? `<div class="notice warn">All its entities are unavailable: this may be the old record of <b>${esc(
+          twin.title,
+        )}</b>, from before it ran ESPHome. If so, delete it on its Home Assistant device page.
+          <button class="btn text" data-action="navigate" data-path="/config/devices/device/${esc(page.id)}">Open it</button></div>`
+      : "";
+    return `${old}<div class="notice">Found by the <b>${esc(page.source)}</b> profile.
+      <button class="btn text" data-action="ignore-device">Don't map this device</button></div>`;
+  }
+
+  // leave a device to Home Assistant: the profile no longer maps it
+  async _ignoreDevice() {
+    const page = this._page;
+    if (!confirm(`Stop showing ${page.title} here? Its entities stay as they are in Home Assistant.`)) return;
+    try {
+      const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: page.id });
+      await this._hass.callWS({
+        type: "room_climate/device_store/save",
+        device_id: page.id,
+        record: { ...current, ignored: true },
+      });
+      this._navigate(this._devicesPath);
+    } catch (err) {
+      this._toast(`${err.message || err}`);
+    }
   }
 
   _alerts() {

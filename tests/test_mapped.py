@@ -40,7 +40,7 @@ def other_device(hass: HomeAssistant, title: str = "Office purifier") -> tuple[s
 @pytest.mark.parametrize(
     ("data", "code"),
     [
-        ({"roles": {"fan.fan": "fan.a"}}, "invalid"),  # roles need a kind
+        ({"roles": {"fan.nope": "fan.a"}}, "invalid"),  # no such role
         ({"kind": "toaster"}, "invalid"),
         ({"kind": "purifier", "roles": {"sensor.pm25": "sensor.a"}}, "required"),
         ({"kind": "humidifier", "roles": {"fan.humidifier": "fan.a"}}, "required"),

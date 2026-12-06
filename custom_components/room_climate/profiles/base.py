@@ -39,6 +39,8 @@ class ClimateDevice:
     update: str | None = None  # Levoit ESPHome's firmware update entity of it
     # model behaviour that is no role (contract.OPTIONS): option -> on
     options: Mapping[str, bool] = field(default_factory=dict)
+    # maybe the old record of one of our ESPHome devices (that device's id), flashed
+    superseded_by: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """For the panel."""
@@ -59,6 +61,7 @@ class ClimateDevice:
             "humidifier": self.humidifier,
             "update": self.update,
             "options": dict(self.options),
+            "superseded_by": self.superseded_by,
         }
 
 
@@ -76,11 +79,16 @@ class Profile(ABC):
         """Fetch what the scan needs that takes a call; nothing by default."""
 
     @abstractmethod
-    def scan(self, known: Mapping[str, Mapping[str, Any]]) -> dict[str, ClimateDevice]:
+    def scan(
+        self,
+        known: Mapping[str, Mapping[str, Any]],
+        found: Mapping[str, ClimateDevice] | None = None,
+    ) -> dict[str, ClimateDevice]:
         """Its devices now, by device id.
 
         `known` is what the index remembers of devices seen before ({"source",
-        "model"}), so a device can stay listed while it is offline.
+        "model"}), so a device can stay listed while it is offline. `found`:
+        the devices the profiles before it mapped.
         """
 
     def may_detect(self, new: State | None, old: State | None) -> bool:

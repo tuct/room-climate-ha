@@ -85,7 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     store = DeviceStore(hass)
     await store.async_load()
     entry.async_on_unload(store.async_follow_devices())
-    index = DeviceIndex(hass, store)
+    index = DeviceIndex(hass, store, frozenset(entry.options.get("disabled_profiles", ())))
     await index.async_load()
     # a mapping saved or gone: the device list follows
     entry.async_on_unload(store.async_add_listener(index.async_schedule_refresh))

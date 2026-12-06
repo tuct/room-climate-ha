@@ -8,6 +8,9 @@
 * **A mapping:** a kind, its roles (role key -> entity id, see contract.py)
   and options. A device no profile maps becomes a mapped device with it
   (profiles/mapped.py). Its required roles must be filled.
+* **Corrections** to a profile's mapping: roles and options without a kind,
+  laid over what the profile finds (profiles/rules.py).
+* **Ignored:** the user does not want the device mapped by a profile.
 
 Records belong to Levoit devices and mapped devices alike. A record goes
 when its device is deleted from Home Assistant.
@@ -88,10 +91,12 @@ class DeviceRecord:
     kind: str | None = None  # set: the device is mapped by hand
     roles: Mapping[str, str] = field(default_factory=dict)  # role key -> entity id
     options: Mapping[str, bool] = field(default_factory=dict)
+    ignored: bool = False  # no profile maps it
 
     def as_dict(self) -> dict[str, Any]:
         """For storage and the panel."""
         return {
+            "ignored": self.ignored,
             "kind": self.kind,
             "roles": dict(self.roles),
             "options": dict(self.options),
@@ -107,7 +112,7 @@ class DeviceRecord:
     @property
     def empty(self) -> bool:
         """Nothing stored: no sections, no mapping."""
-        return not (self.sections or self.kind or self.roles or self.options)
+        return not (self.sections or self.kind or self.roles or self.options or self.ignored)
 
 
 def _text(item: Mapping[str, Any], key: str, limit: int, *, required: bool = False) -> str | None:
@@ -158,12 +163,11 @@ def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[
     options = data.get("options") or {}
     if not isinstance(roles, Mapping) or not isinstance(options, Mapping):
         raise StoreError(ERR_INVALID, "roles and options must be objects")
-    if roles and kind is None:
-        raise StoreError(ERR_INVALID, "roles need a kind")
     for key, entity_id in roles.items():
         role = ROLES.get(key)
-        if role is None or kind not in role.kinds:
-            raise StoreError(ERR_INVALID, f"{key} is no role of a {kind}")
+        # without a kind: corrections to a profile's roles, of either kind
+        if role is None or (kind is not None and kind not in role.kinds):
+            raise StoreError(ERR_INVALID, f"{key} is no role of a {kind or 'device'}")
         if not role.mappable:
             raise StoreError(ERR_INVALID, f"{key} is a Levoit firmware setting, not mappable")
         if not isinstance(entity_id, str) or not valid_entity_id(entity_id):
@@ -201,7 +205,10 @@ def parse_record(data: Any) -> DeviceRecord:
     if len(set(entities)) != len(entities):
         raise StoreError(ERR_INVALID, "an entity can be in one row only")
     kind, roles, options = _mapping(data)
-    return DeviceRecord(parsed, kind, roles, options)
+    ignored = data.get("ignored", False)
+    if not isinstance(ignored, bool):
+        raise StoreError(ERR_INVALID, "ignored must be true or false")
+    return DeviceRecord(parsed, kind, roles, options, ignored)
 
 
 class DeviceStore:
