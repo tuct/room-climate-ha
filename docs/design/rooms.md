@@ -264,6 +264,9 @@ A dashboard card, `room-climate-room-card`, shows one room's tiles (with
   occupancy sensor of the area, or from Magic Areas where it is installed.
 - **Temperature control:** heating and A/C, windows.
 
+Thermostats (heating shown, A/C controlled), and windows and presence as
+sensors, are planned in [heating.md](heating.md), for 0.3.0.
+
 These only call the room's entities. Until they exist, Home Assistant
 automations can do the same with `fan.set_preset_mode` and
 `humidifier.set_humidity`.
