@@ -538,7 +538,11 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     Done with rooms: a VeSync and a hand-mapped purifier in one room; the
     room matches Sleep and Turbo presets with case ignored, as VeSync spells
     them in lower case.
-12. Mapping by hand: suggestion rules, features included.
+12. Mapping by hand: suggestion rules, features included (`suggest.py`, a
+    `Rule` per role: device classes, words, unit; the best pairs are picked,
+    each entity once), and the websocket commands `room_climate/mapping/
+    contract | devices | suggest`. A buzzer switch is never suggested as
+    mute: it is the opposite.
 13. Mapping by hand: the panel flow.
 14. The `xiaomi` profile.
 15. User docs (`docs/entities.md` and a new page).
