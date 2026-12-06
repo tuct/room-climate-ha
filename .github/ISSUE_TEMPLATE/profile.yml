@@ -1,0 +1,39 @@
+name: A profile for my device
+description: You mapped a device by hand; share the mapping, so the next release maps that model for everyone.
+labels: [enhancement, profile]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Map the device by hand first (Devices → Add a device), check that its
+        page works, then press *Copy for a profile* in the mapping editor and
+        paste the result below. See
+        [Other devices](https://github.com/tuct/room-climate-ha/blob/main/docs/mapping.md#copy-for-a-profile).
+  - type: input
+    id: integration
+    attributes:
+      label: Integration
+      description: The Home Assistant integration the device is in.
+      placeholder: xiaomi_miot, tuya, philips_airpurifier …
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Brand and model
+      description: As Home Assistant's device page shows them.
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Copy for a profile
+      description: What *Copy for a profile* copied.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Entities that are left over, a role that was hard to pick, other models it fits.
