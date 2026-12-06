@@ -152,10 +152,12 @@ class ClimateProfile(Profile):
         return found
 
     def may_detect(self, new: State | None, old: State | None) -> bool:
-        """A climate entity that went offline or came back: look again."""
+        """A climate entity that is new, gone, offline or back: look again."""
         state = new or old
         if state is None or state.domain != CLIMATE:
             return False
+        if new is None or old is None:
+            return True
         value = new.state if new is not None else None
         was = old.state if old is not None else None
         return (value in OFFLINE) != (was in OFFLINE)
