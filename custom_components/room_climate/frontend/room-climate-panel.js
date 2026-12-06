@@ -229,15 +229,26 @@ const THERMO_HISTORY_SERIES = [
   { key: "sensor.target_temperature", title: "Target", color: "cadr", axis: "left" },
   { key: "sensor.humidity", title: "Humidity", color: "hum", axis: "right" },
 ];
-// a room's page: its combined PM values on one left axis, its humidity (or,
-// without one, its total CADR) on the right, and its level as the band (keys
-// of the room's entities)
-const ROOM_HISTORY_SERIES = [
+// a room's page, two charts (keys of the room's entities). Air quality: its
+// combined PM values on the left axis, its CO2 (or, without one, its total
+// CADR) on the right, its VOC index on a scale of its own, and its air
+// quality as the band. Temperature and humidity: the temperature on the left,
+// the humidity on the right, with the humidifiers' target in Auto
+const ROOM_AIR_SERIES = [
   { key: "pm1", title: "PM1", color: "pm1", axis: "left" },
   { key: "pm25", title: "PM2.5", color: "pm", axis: "left", area: true },
   { key: "pm10", title: "PM10", color: "pm10", axis: "left" },
-  { key: "humidity", title: "Humidity", color: "hum", axis: "right" },
+  { key: "voc", title: "VOC", color: "voc", axis: "voc" },
+  { key: "co2", title: "CO₂", color: "co2", axis: "right", dashed: false },
   { key: "cadr", title: "CADR", color: "cadr", axis: "right" },
+];
+const ROOM_CLIMATE_SERIES = [
+  { key: "temperature", title: "Temperature", color: "temp", axis: "left", span: 6 },
+  { key: "humidity", title: "Humidity", color: "hum", axis: "right", area: true, dashed: false, span: 30 },
+];
+const HISTORY_GROUPS = [
+  ["air", "Air quality"],
+  ["climate", "Temperature and humidity"],
 ];
 
 // the air quality, 0 (very good) to 4 (hazardous): what the air is like, and
@@ -825,6 +836,12 @@ class RoomClimatePanel extends HTMLElement {
     switch (action) {
       case "none":
         // a control inside an overview card (the mode dropdown): not the card's link
+        break;
+      case "fold":
+        this._folded ||= new Set();
+        if (this._folded.has(target.dataset.key)) this._folded.delete(target.dataset.key);
+        else this._folded.add(target.dataset.key);
+        this._render();
         break;
       case "toggle-series":
         if (this._histHidden.has(target.dataset.key)) this._histHidden.delete(target.dataset.key);
@@ -2367,7 +2384,7 @@ class RoomClimatePanel extends HTMLElement {
       .slice(0, 3)
       .map(
         ([t, x]) => `<div class="rc-tile"><div class="gd-tv"><b>${esc(x.value)}</b><span>${esc(x.unit)}</span></div>
-          <div class="rc-tl">${esc(SENSOR_TYPE_INFO[t].label)}</div>${x.range ? `<div class="rc-tl">${esc(x.range)}</div>` : ""}</div>`,
+          <div class="rc-tl">${esc([SENSOR_TYPE_INFO[t].label, x.range].filter(Boolean).join(" · "))}</div></div>`,
       )
       .join("");
     const air = r.purifiers.length
@@ -2378,7 +2395,6 @@ class RoomClimatePanel extends HTMLElement {
               : ""
           }</span>${this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL)}</div>
           ${this._aqSegs(r, true)}
-          <div class="rc-why">${this._aqPill(r)}<span>${esc(this._aqReason(r))}</span></div>
         </div>`
       : "";
     const hum = st.humidity || {};
@@ -2388,7 +2404,6 @@ class RoomClimatePanel extends HTMLElement {
           <div class="rc-row">${this._humSegs(r, true)}${
             this._humMode(r) === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${id}"`) : ""
           }</div>
-          <div class="rc-why">${this._humPill(r)}<span>${esc(this._humReason(r))}</span></div>
         </div>`
       : "";
     const heat = st.heating;
@@ -2489,41 +2504,137 @@ class RoomClimatePanel extends HTMLElement {
     return owner ? owner.title : this._friendly(entityId);
   }
 
-  // the room page's AQI card: the number, its category on the 0-500 scale and
-  // the PM2.5 and PM10 sub-indices
-  _aqiCard(r) {
-    const aqi = r.state?.aqi;
-    if (!aqi) return "";
-    const cat = AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good;
-    const pos = Math.min(100, (aqi.value / 500) * 100);
-    const bands = Object.values(AQI_CATEGORIES)
-      .map((c) => `<i style="background: ${c.color}; flex: ${c.span}"></i>`)
-      .join("");
-    const subs = [
-      ["PM2.5", aqi.pm25_aqi, "pm25"],
-      ["PM10", aqi.pm10_aqi, "pm10"],
-    ]
-      .filter(([, v]) => v != null)
-      .map(([label, v, type]) => {
-        const x = this._roomValue(r, type);
-        return `<div class="aq-sub"><span>${label}${x ? ` <span class="hint">${esc(x.value)} ${esc(x.unit)}</span>` : ""}</span><b>${esc(v)}</b></div>`;
-      })
-      .join("");
-    return `<div class="card aq-card">
-      <div class="aq-big">
-        <div class="aq-num">${esc(aqi.value)}</div>
-        <div><div class="aq-cat"><i style="background: ${cat.color}"></i>${esc(cat.label)}</div>
-          <div class="hint">Room AQI · mostly ${esc(POLLUTANTS[aqi.main_pollutant] || "PM2.5")} · 10-minute average</div></div>
-      </div>
-      <div class="aq-scale-wrap">
-        <div class="aq-mark" style="left: ${pos.toFixed(1)}%">▼</div>
-        <div class="aq-scale" role="img" aria-label="AQI ${esc(aqi.value)} on the scale from 0 to 500">${bands}</div>
-        <div class="aq-ticks" aria-hidden="true">${[0, 50, 100, 150, 200, 300, 500]
-          .map((v) => `<span style="left: ${v / 5}%">${v}</span>`)
-          .join("")}</div>
-      </div>
-      <div class="aq-subs">${subs}${r.entities?.room_aqi ? `<div class="mono-id">${esc(r.entities.room_aqi)}</div>` : ""}</div>
-    </div>`;
+  // the room page's top: a card for the temperature (with the heating), the
+  // humidity (with the humidifiers) and the air quality (with the purifiers)
+  _roomTop(r) {
+    const st = r.state || {};
+    const humidifiers = r.humidifiers || [];
+    const big = (x) =>
+      `<span class="rt-val"><b>${esc(x ? x.value : "—")}</b>${x?.unit ? `<span>${esc(x.unit)}</span>` : ""}</span>`;
+    // where a value comes from: 21.9–24 · 2 sensors, or the one sensor's device
+    const from = (type) => {
+      const v = st.values?.[type];
+      if (!v?.sensors?.length) return "No sensor value";
+      const n = v.sensors.length;
+      return [this._roomValue(r, type)?.range, n > 1 ? `${n} sensors` : this._sensorOwner(v.sensors[0])]
+        .filter(Boolean)
+        .join(" · ");
+    };
+    const row = (ico, color, title, sub, why = "") =>
+      `<div class="rt-row"><span class="rt-ico c-${color}" aria-hidden="true">${icon(ico)}</span><span class="rt-state"${
+        why ? ` title="${esc(why)}"` : ""
+      }>${esc(title)}<span class="rt-sub">${sub}</span></span></div>`;
+    const card = (label, value, body, ctl) => `<section class="card rt-card" aria-label="${esc(label)}">
+        <h2>${esc(label)}</h2>${value}
+        ${body}
+        ${ctl ? `<div class="rt-ctl">${ctl}</div>` : ""}
+      </section>`;
+    const cards = [];
+
+    const temp = this._roomValue(r, "temperature");
+    const heat = st.heating;
+    const pressure = this._roomValue(r, "pressure");
+    const pressureText = pressure
+      ? `<span class="muted">Pressure <b>${esc(pressure.value)}</b> ${esc(pressure.unit)}</span>`
+      : "";
+    if (temp || heat) {
+      const main = heat?.thermostat;
+      const acs = heat?.ac_units || [];
+      const ctl = [];
+      if (main) {
+        const name = this._thermoInfo(main.device_id)?.name;
+        const link = name
+          ? `<a href="${esc(this._devicePath(name))}" data-action="navigate" data-path="${esc(this._devicePath(name))}">${esc(main.title)}</a>`
+          : esc(main.title);
+        const target =
+          heat.target_low != null && heat.target_high != null
+            ? `${formatNumber(heat.target_low)}–${this._degrees(heat.target_high)}`
+            : this._degrees(heat.target);
+        const hand = heat.override
+          ? ` · changed by hand${heat.override_until ? ` until ${esc(this._time(heat.override_until))}` : ""}`
+          : "";
+        ctl.push(
+          heat.state === "off" || !target
+            ? `<span>${link} is off</span>`
+            : `<span>Set to <b>${esc(target)}</b> on ${link}${hand}</span>`,
+        );
+      }
+      if (acs.length)
+        ctl.push(
+          `<span class="muted">${esc(
+            acs.length === 1
+              ? `A/C ${lowerFirst(this._thermoUnitState(acs[0]))}`
+              : `${acs.filter((u) => u.online && u.mode !== "off").length} of ${acs.length} A/C units on`,
+          )}</span>`,
+        );
+      if (pressureText) ctl.push(pressureText);
+      const body = heat
+        ? row(
+            "thermometer",
+            "temp",
+            main && acs.length ? "Heating / A/C" : main ? "Heating" : "A/C",
+            esc(HEAT_WORDS[heat.state] || "No reading"),
+            this._heatLine(heat),
+          )
+        : row("thermometer", "temp", "Sensors", esc(from("temperature")));
+      cards.push(card("Temperature", big(temp), body, ctl.join("")));
+    }
+
+    const humidity = this._roomValue(r, "humidity");
+    if (humidity || humidifiers.length) {
+      const mode = this._humMode(r);
+      const level = r.hum_enabled ? st.humidity?.level || 0 : 0;
+      const body = humidifiers.length
+        ? row(
+            "water",
+            "hum",
+            humidifiers.length > 1 ? "Humidifiers" : "Humidifier",
+            this._levelBars(level, 4, "h"),
+            mode === "off" ? "Humidity control is off · its humidifiers are off" : this._humReason(r),
+          )
+        : row("water", "hum", "Sensors", esc(from("humidity")));
+      const ctl = humidifiers.length
+        ? `${this._humSegs(r, true)}${mode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""}`
+        : "";
+      cards.push(card("Humidity", big(humidity), body, ctl));
+    }
+
+    const quality = st.air_quality;
+    if (r.purifiers.length || quality != null) {
+      // the air quality, 0-4: a segment each, lit up to it, and its word
+      const segs = AIR_QUALITIES.map(
+        (q) => `<i class="q${q}${quality == null || q > quality ? " dim" : ""}"></i>`,
+      ).join("");
+      const word = quality != null ? airWord(quality) : "No air value";
+      const value = `<span class="rt-aq"><span class="rt-segs" role="img" aria-label="${esc(
+        quality != null ? `Air quality ${word}, ${quality + 1} of 5` : word,
+      )}">${segs}</span><span class="rt-word">${
+        quality != null ? `<i class="gd-dot q${quality}"></i>` : ""
+      }${esc(word)}</span></span>`;
+      const mode = this._aqMode(r);
+      const body = r.purifiers.length
+        ? row(
+            "purifier",
+            "air",
+            r.purifiers.length > 1 ? "Purifiers" : "Purifier",
+            this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL),
+            mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
+          )
+        : row("purifier", "air", "Sensors", "No purifier in this room");
+      cards.push(card("Air quality", value, body, r.purifiers.length ? this._aqSegs(r, true) : ""));
+    }
+    return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
+  }
+
+  // a card that folds: Devices and Sensors on the room page
+  _foldCard(key, title, hint, body) {
+    const open = !this._folded?.has(key);
+    return `<section class="card gd-card gd-wide" aria-label="${esc(title)}">
+      <button class="fold-head" aria-expanded="${open}" data-action="fold" data-key="${esc(key)}">
+        <h2>${esc(title)}</h2>${hint ? `<span class="hint">${esc(hint)}</span>` : ""}<span class="fold-chev">${icon("chevron")}</span>
+      </button>
+      ${open ? body : ""}
+    </section>`;
   }
 
   _roomDetail() {
@@ -2538,129 +2649,17 @@ class RoomClimatePanel extends HTMLElement {
     const st = r.state || {};
     const hum = st.humidity || {};
     const humidifiers = r.humidifiers || [];
-
-    // air quality and humidity: mode, level and why
-    const aqMode = this._aqMode(r);
-    const level = st.level || 0;
-    // the air quality is what the air is like; the mode and level what the purifiers do
-    const quality = st.air_quality;
-    const aqTitle = quality != null ? AIR_WORDS[quality] : "No air value";
-    const aqRun =
-      aqMode === "off"
-        ? "Off"
-        : aqMode === "manual"
-          ? "Manual"
-          : level
-            ? `${AQ_WORDS[aqMode]} · purifiers at level ${level} of ${MAX_LEVEL}`
-            : `${AQ_WORDS[aqMode]} · not controlling`;
-    const aqSub = aqMode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r);
-    const air = r.purifiers.length
-      ? `<div class="card rd-mode">
-          <div class="rc-sh"><h2>Air quality</h2>${this._levelBars(r.enabled ? level : 0, MAX_LEVEL)}</div>
-          <div class="rd-title">${quality != null ? `<i class="gd-dot q${quality}"></i> ` : ""}${esc(aqTitle)}</div>
-          <div class="hint">${esc(aqRun)}</div><div class="hint">${esc(aqSub)}</div>
-          ${this._aqSegs(r)}
-          <div class="hint">Quiet runs one level lower, Fast one higher. Manual leaves each purifier as you set it.</div>
-        </div>`
-      : "";
-    const humMode = this._humMode(r);
-    const humTitle =
-      humMode === "off"
-        ? "Off"
-        : humMode === "manual"
-          ? "Manual"
-          : hum.level
-            ? `Auto · Level ${hum.level}`
-            : "Auto · target reached";
-    const humidity = humidifiers.length
-      ? `<div class="card rd-mode">
-          <div class="rc-sh"><h2>Humidity</h2>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
-          <div class="rd-title">${esc(humTitle)}</div><div class="hint">${esc(
-            humMode === "off" ? "Humidity control is off · its humidifiers are off" : this._humReason(r),
-          )}</div>
-          <div class="rc-row">${this._humSegs(r)}${
-            humMode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""
-          }</div>
-          <div class="hint">Auto runs the humidifiers in their manual mode on the room's humidity: on below ${esc(
-            r.hum_target - HUM_START,
-          )} %, off at the target.</div>
-        </div>`
-      : "";
-    const heat = st.heating;
-    const heatUnits = this._thermoMembers(r)
-      .map(([name, state, active, device, unit]) => {
-        const info = unit ? this._thermoInfo(unit.device_id) : null;
-        const controls = info?.type === "ac" && info.climate ? this._acControls(info.climate, { step: info.target_step }) : "";
-        return `<div class="gc-member">${
-          device
-            ? `<a class="gc-mname" href="${esc(this._devicePath(device))}" data-action="navigate" data-path="${esc(
-                this._devicePath(device),
-              )}">${esc(name)}</a>`
-            : `<span class="gc-mname">${esc(name)}</span>`
-        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>${controls}`;
-      })
-      .join("");
-    const heating = heat
-      ? `<div class="card rd-mode">
-          <div class="rc-sh"><h2>Heating</h2></div>
-          <div class="rd-title">${esc(HEAT_WORDS[heat.state] || "No reading")}</div>
-          <div class="hint">${esc(this._heatLine(heat))}</div>
-          ${heatUnits ? `<div class="gc-members">${heatUnits}</div>` : ""}
-          <div class="hint">${
-            (r.ac_units || []).length
-              ? "Set the A/C units here; the heating on its thermostat's page for now."
-              : "Shown here: set the thermostat on its own page for now."
-          }</div>
-        </div>`
-      : "";
-    const modes = air || humidity || heating ? `<div class="rd-modes">${air}${humidity}${heating}</div>` : "";
-
-    // tiles: the room's value of each type, and the total CADR
     const values = st.values || {};
-    const tiles = SENSOR_TYPES.filter((t) => values[t]).map((t) => {
-      const x = this._roomValue(r, t);
-      const v = values[t];
-      const n = v.sensors.length;
-      return {
-        label: SENSOR_TYPE_INFO[t].label,
-        value: x ? x.value : "—",
-        unit: x?.unit || "",
-        note: n > 1 ? `${cap(COMBINE_WORDS[v.how] || "highest")} of ${n}` : this._sensorOwner(v.sensors[0]),
-        range: x?.range ? `min ${x.range.replace("–", " · max ")}` : "",
-        dot: AIR_TYPES.includes(t) && v.level != null ? `q${v.level}` : "",
-      };
-    });
-    if (st.cadr?.sensors?.length)
-      tiles.push({
-        label: "CADR now",
-        value: st.cadr.value == null ? "—" : formatNumber(Math.round(st.cadr.value)),
-        unit: "m³/h",
-        note: `Total of ${st.cadr.sensors.length}`,
-        range: "",
-        dot: "cadr",
-      });
-    for (const t of BINARY_TYPES) {
-      const b = this._binaryState(r, t);
-      if (b) tiles.push({ label: SENSOR_TYPE_INFO[t].label, value: b.value, unit: "", note: b.note, range: "", dot: "" });
-    }
-    const tileHtml = tiles.length
-      ? `<div class="gd-tiles rd-tiles">${tiles
-          .map(
-            (t) => `<div class="gd-tile"><div class="gd-tl">${esc(t.label)}</div>
-              <div class="gd-tv"><b>${esc(t.value)}</b><span>${esc(t.unit)}</span></div>
-              <div class="gd-tn">${t.dot ? `<i class="gd-dot ${t.dot}"></i>` : ""}${esc(t.note)}</div>${
-                t.range ? `<div class="gd-tn">${esc(t.range)}</div>` : ""
-              }</div>`,
-          )
-          .join("")}</div>`
-      : `<div class="card empty"><p class="muted">No sensor values yet</p></div>`;
+
+    const top = this._roomTop(r) || `<div class="card empty"><p class="muted">No sensor values yet</p></div>`;
+    const flags = this._roomFlags(r);
 
     const history = this._historyCard();
     const historyNote = history
-      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality level.</div>`
+      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality.</div>`
       : "";
 
-    // the devices
+    // the devices, by kind
     const levelOf = st.air_quality_levels || {};
     let online = 0;
     let running = 0;
@@ -2670,12 +2669,11 @@ class RoomClimatePanel extends HTMLElement {
         SENSOR_TYPE_INFO[s.type]?.label || s.type,
       )} <b>${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</b></span>`;
     };
-    const row = ({ entity, info, live, state, active, kind, filter }) => {
+    const row = ({ entity, info, tile, live, state, active, on, kind, filter = "", extra = "" }) => {
       const offline = this._offline(live);
-      const isOn = this._hass?.states?.[live]?.state === "on";
       if (!offline) online += 1;
-      if (isOn) running += 1;
-      const pill = offline ? "warn" : active ? "act" : isOn ? "watch" : "paused";
+      if (on) running += 1;
+      const pill = offline ? "warn" : active ? "act" : on ? "watch" : "paused";
       const name = info?.title || this._friendly(entity);
       const link = info?.name
         ? `<a class="gd-name" href="${esc(this._devicePath(info.name))}" data-action="navigate" data-path="${esc(
@@ -2683,48 +2681,78 @@ class RoomClimatePanel extends HTMLElement {
           )}">${esc(name)}</a>`
         : `<span class="gd-name">${esc(name)}</span>`;
       return `<div class="gd-row">
-        ${info ? deviceTile(info.model, info.photo_url) : `<span class="dev-tile">${icon("power")}</span>`}
+        ${tile}
         <div class="gd-who">${link}<div class="gd-meta"><span class="pill ${pill}"><i></i>${esc(state)}</span><span class="hint">${esc(
           kind,
         )}</span></div></div>
         <div class="gd-chips">${(info?.sensors || []).map(chip).join("")}</div>
         <div class="gd-filter">${filter}</div>
+        ${extra ? `<div class="gd-extra">${extra}</div>` : ""}
       </div>`;
     };
-    const rows = [
-      ...r.purifiers.map((m) => {
-        const p = this._purifier(m);
-        const member = (st.members || []).find((x) => x.entity_id === m);
-        const d = p ? this._device(p.name) : null;
-        return row({
-          entity: m,
-          info: p,
-          live: m,
-          state: this._memberState(m, member),
-          active: r.enabled && member?.in_control,
-          kind: `Purifier${p?.model ? ` · ${p.model}` : ""}`,
-          filter: d ? this._filter(d) : "",
-        });
-      }),
-      ...humidifiers.map((h) => {
-        const info = this._humidifierInfo(h);
-        const unit = (hum.units || []).find((x) => x.entity_id === h);
-        return row({
-          entity: h,
-          info,
-          live: info?.fan || h,
-          state: this._unitState(h, unit),
-          active: r.hum_enabled && unit?.in_control,
-          kind: info ? `Humidifier${info.model ? ` · ${info.model}` : ""}` : "On/off humidifier",
-          filter: "",
-        });
-      }),
-    ].join("");
-    const devices = rows
-      ? `<div class="card gd-card gd-wide">
-          <div class="gd-head"><h2>Devices</h2><span class="hint">${online} online · ${running} running</span></div>
-          ${rows}
-        </div>`
+    const purifierRows = r.purifiers.map((m) => {
+      const p = this._purifier(m);
+      const member = (st.members || []).find((x) => x.entity_id === m);
+      const d = p ? this._device(p.name) : null;
+      return row({
+        entity: m,
+        info: p,
+        tile: p ? deviceTile(p.model, p.photo_url) : `<span class="dev-tile">${icon("power")}</span>`,
+        live: m,
+        state: this._memberState(m, member),
+        active: r.enabled && member?.in_control,
+        on: this._hass?.states?.[m]?.state === "on",
+        kind: `Purifier${p?.model ? ` · ${p.model}` : ""}`,
+        filter: d ? this._filter(d) : "",
+      });
+    });
+    const humRows = humidifiers.map((h) => {
+      const info = this._humidifierInfo(h);
+      const unit = (hum.units || []).find((x) => x.entity_id === h);
+      const live = info?.fan || h;
+      return row({
+        entity: h,
+        info,
+        tile: info ? deviceTile(info.model, info.photo_url) : `<span class="dev-tile">${icon("power")}</span>`,
+        live,
+        state: this._unitState(h, unit),
+        active: r.hum_enabled && unit?.in_control,
+        on: this._hass?.states?.[live]?.state === "on",
+        kind: info ? `Humidifier${info.model ? ` · ${info.model}` : ""}` : "On/off humidifier",
+      });
+    });
+    // the main thermostat and the A/C units; an A/C unit is set here
+    const thermoRows = this._thermoMembers(r).map(([name, state, active, , unit]) => {
+      const info = this._thermoInfo(unit.device_id);
+      const ac = info?.type === "ac";
+      const climate = info?.climate;
+      return row({
+        entity: climate || name,
+        info: info ? { ...info, title: name } : { title: name },
+        tile: deviceTile(thermoShape(info || {}), null),
+        live: climate,
+        state,
+        active,
+        on: unit.online && unit.mode !== "off",
+        kind: `${ac ? "A/C unit" : "Thermostat"}${climate ? ` · ${climate}` : ""}`,
+        extra: ac && climate ? this._acControls(climate, { step: info.target_step }) : "",
+      });
+    });
+    const groups = [
+      ["Air purifiers", purifierRows],
+      ["Humidifiers", humRows],
+      ["Heating / A/C", thermoRows],
+    ].filter(([, rows]) => rows.length);
+    const cadr = st.cadr?.sensors?.length && st.cadr.value != null ? ` · CADR ${formatNumber(Math.round(st.cadr.value))} m³/h` : "";
+    const devices = groups.length
+      ? this._foldCard(
+          "devices",
+          "Devices",
+          `${online} online · ${running} running${cadr}`,
+          groups
+            .map(([label, rows]) => `<div class="gd-grp">${esc(label)} <span>${rows.length}</span></div>${rows.join("")}`)
+            .join(""),
+        )
       : "";
 
     // every sensor by type: which count, and the value picked
@@ -2762,12 +2790,14 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const sensors = types
-      ? `<div class="card gd-card gd-wide">
-          <div class="gd-head"><div><h2>Sensors</h2><div class="hint">Only sensors with a value count. The value shown is the one picked for each type.</div></div></div>
-          ${types}
-        </div>`
+      ? this._foldCard(
+          "sensors",
+          "Sensors",
+          "Only sensors with a value count; the value shown is the one picked for each type",
+          types,
+        )
       : "";
-    return `<div class="gd">${modes}${this._aqiCard(r)}${tileHtml}${history}${historyNote}${devices}${sensors}</div>`;
+    return `<div class="gd">${flags}${top}${history}${historyNote}${devices}${sensors}</div>`;
   }
 
   // --- room editor -------------------------------------------------------------------
@@ -5582,15 +5612,27 @@ class RoomClimatePanel extends HTMLElement {
   // the air quality sensors this device has, one chart each (and the level band)
   _historySeries() {
     if (this._view === "roomdetail") {
-      const entities = this._detailRoom()?.entities || {};
-      // one right axis: the humidity, or without it the CADR
-      const right = entities.humidity ? "humidity" : "cadr";
-      const series = ROOM_HISTORY_SERIES.filter((s) => entities[s.key] && (s.axis === "left" || s.key === right)).map(
-        (s) => ({ ...s, entity: entities[s.key] }),
-      );
+      const r = this._detailRoom();
+      const entities = r?.entities || {};
+      // one right axis: the CO2, or without it the CADR
+      const air = ROOM_AIR_SERIES.filter((s) => entities[s.key] && (s.key !== "cadr" || !entities.co2));
+      // the VOC index on the left without a PM value there
+      const pmLeft = air.some((s) => s.axis === "left");
+      const series = air.map((s) => ({
+        ...s,
+        ...(s.axis === "voc" && !pmLeft ? { axis: "left" } : {}),
+        group: "air",
+        entity: entities[s.key],
+      }));
       // the band is the air quality (0-4), not the level the purifiers ran at
       if (entities.air_quality)
-        series.push({ key: "band", title: "Air quality", band: true, entity: entities.air_quality, quality: true });
+        series.push({ key: "band", title: "Air quality", band: true, entity: entities.air_quality, quality: true, group: "air" });
+      series.push(
+        ...ROOM_CLIMATE_SERIES.filter((s) => entities[s.key]).map((s) => ({ ...s, group: "climate", entity: entities[s.key] })),
+      );
+      // the target as it is now: a target has no history of its own
+      if (entities.humidity && (r.humidifiers || []).length && this._humMode(r) === "auto")
+        series.push({ key: "target", title: "Target", color: "hum", axis: "right", group: "climate", constant: r.hum_target, unit: "%" });
       return series;
     }
     const controls = this._page?.controls || {};
@@ -5624,7 +5666,8 @@ class RoomClimatePanel extends HTMLElement {
     const st = this._hass?.states?.[s.entity];
     const ok = this._usable(st);
     let now = "—";
-    if (ok && s.band) {
+    if (s.constant != null) now = `${formatNumber(s.constant)} ${s.unit || ""}`.trim();
+    else if (ok && s.band) {
       // the level and its word, "4 Bad" (the index without a level sensor: "232 Bad");
       // the room's air quality as its word only
       const shownValue = formatNumber(Math.round(parseFloat(st.state)));
@@ -5637,7 +5680,7 @@ class RoomClimatePanel extends HTMLElement {
     const shown = !this._histHidden.has(s.key);
     const swatch = s.band
       ? `<span class="sw band"></span>`
-      : `<span class="sw c-${s.color}${s.axis === "right" ? " line" : ""}"></span>`;
+      : `<span class="sw c-${s.color}${s.axis === "right" ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
     return `<button class="lg${shown ? "" : " off"}" data-action="toggle-series" data-key="${esc(s.key)}" aria-pressed="${shown}" title="${
       shown ? "Hide" : "Show"
     } ${esc(s.title)}">${swatch}<span>${esc(s.title)}</span><b>${esc(now)}</b></button>`;
@@ -5694,6 +5737,7 @@ class RoomClimatePanel extends HTMLElement {
     if (this._historyError && !h)
       body = `<div class="muted pad">History not available: ${esc(this._historyError)}</div>`;
     else if (!h) body = `<div class="muted pad"><span class="spinner"></span> Loading…</div>`;
+    else if (series.some((s) => s.group)) body = this._historyGroups(series, shown, h);
     else if (!shown.length) body = `<div class="muted pad">Pick a reading above to see its history.</div>`;
     else {
       const stale = this._historyLoading || h.range !== this._historyRange;
@@ -5707,14 +5751,51 @@ class RoomClimatePanel extends HTMLElement {
         <div class="hist-tip" hidden></div>
       </div>`;
     }
+    const grouped = series.some((s) => s.group);
+    if (grouped && !h) {
+      // the legends while it loads
+      const status = body;
+      body = `${this._historyGroups(series, shown, null)}${status}`;
+    }
     return `<div class="card history">
       <div class="hist-head">
         <h2>History</h2>
-        <div class="legend">${series.map((s) => this._legendChip(s)).join("")}</div>
+        ${grouped ? "" : `<div class="legend">${series.map((s) => this._legendChip(s)).join("")}</div>`}
         <div class="segs" role="group" aria-label="Range">${ranges}</div>
       </div>
       ${body}
     </div>`;
+  }
+
+  // the room page's charts, each with its legend: the air quality, and the
+  // temperature and humidity (without the history yet: the legends only)
+  _historyGroups(series, shown, h) {
+    const sections = HISTORY_GROUPS.filter(([g]) => series.some((s) => s.group === g))
+      .map(([g, title]) => {
+        const on = shown.filter((s) => s.group === g);
+        const band = on.find((s) => s.band);
+        const lines = on.filter((s) => !s.band);
+        let chart = "";
+        if (h)
+          chart = on.length
+            ? `${lines.length ? this._plot(lines, h) : ""}${
+                band ? `<div class="hist-row band-row"><div></div>${this._bandStrip(band, h)}<div></div></div>` : ""
+              }${this._timeAxis(h)}`
+            : `<div class="hist-empty muted">Pick a reading to see its history.</div>`;
+        return `<div class="hist-sec">
+          <div class="hist-sub"><h3>${esc(title)}</h3><div class="legend">${series
+            .filter((s) => s.group === g)
+            .map((s) => this._legendChip(s))
+            .join("")}</div></div>
+          ${chart}
+        </div>`;
+      })
+      .join("");
+    if (!h) return `<div class="hist-groups">${sections}</div>`;
+    const stale = this._historyLoading || h.range !== this._historyRange;
+    return `<div class="hist hist-groups${stale ? " stale" : ""}" tabindex="0" aria-label="${esc(
+      `History, ${HISTORY_RANGES[h.range].label}`,
+    )}; arrow keys move through the readings">${sections}<div class="hist-tip" hidden></div></div>`;
   }
 
   // the air quality over time: a strip coloured by it (words in the tooltip)
@@ -5750,7 +5831,7 @@ class RoomClimatePanel extends HTMLElement {
   // PM2.5 (area, left axis) and CADR (dashed line, right axis) in one chart
   _plot(series, h) {
     const { width, height, top, bottom } = CHART;
-    const y = (max) => (v) => top + (1 - v / max) * (height - top - bottom);
+    const y = ([lo, hi]) => (v) => top + (1 - (v - lo) / (hi - lo)) * (height - top - bottom);
     // a gap of more than two periods (device offline) breaks a line
     const gap = HISTORY_RANGES[h.range].step * 2.5;
     const runsOf = (points) => {
@@ -5765,17 +5846,42 @@ class RoomClimatePanel extends HTMLElement {
     const axes = { left: "", right: "" };
     const paths = [];
     let any = false;
-    // series on one axis share its scale (a room's PM1, PM2.5 and PM10)
-    const peak = { left: 0, right: 0 };
-    for (const s of series)
-      for (const [, v] of h.data[s.entity] || []) peak[s.axis] = Math.max(peak[s.axis], v);
+    // series on one axis share its scale (a room's PM1, PM2.5 and PM10): from 0,
+    // or around the readings for a series with a span (the temperature)
+    const seen = {};
+    for (const s of series) {
+      const values = [...(h.data[s.entity] || []).map(([, v]) => v), ...(s.constant != null ? [s.constant] : [])];
+      if (!values.length) continue;
+      const a = (seen[s.axis] ||= { min: Infinity, max: -Infinity, span: 0 });
+      a.min = Math.min(a.min, ...values);
+      a.max = Math.max(a.max, ...values);
+      a.span = Math.max(a.span, s.span || 0);
+    }
+    const scales = {};
+    for (const [axis, a] of Object.entries(seen)) {
+      if (!a.span) {
+        scales[axis] = [0, niceMax(a.max)];
+        continue;
+      }
+      const pad = Math.max(0, a.span - (a.max - a.min)) / 2;
+      const lo = Math.floor(a.min - pad);
+      scales[axis] = [lo, Math.max(lo + 1, Math.ceil(a.max + pad))];
+    }
     for (const s of series) {
       const points = h.data[s.entity] || [];
+      const scale = scales[s.axis];
+      if (!scale) continue;
+      const yOf = y(scale);
+      const base = yOf(scale[0]);
+      const dashed = s.dashed ?? s.axis === "right";
+      if (s.constant != null) {
+        paths.push(
+          `<path class="line dashed c-${s.color}" d="M0,${yOf(s.constant).toFixed(1)}H${width}"></path>`,
+        );
+        continue;
+      }
       if (!points.length) continue;
       any = true;
-      const max = niceMax(peak[s.axis]);
-      const yOf = y(max);
-      const base = yOf(0);
       const line = (run) =>
         run.map(([t, v], i) => `${i ? "L" : "M"}${this._x(t, h).toFixed(1)},${yOf(v).toFixed(1)}`).join("");
       const runs = runsOf(points);
@@ -5790,11 +5896,12 @@ class RoomClimatePanel extends HTMLElement {
       paths.push(
         ...runs.map((run) =>
           run.length > 1
-            ? `<path class="line c-${s.color}${s.axis === "right" ? " dashed" : ""}" d="${line(run)}"></path>`
+            ? `<path class="line c-${s.color}${dashed ? " dashed" : ""}" d="${line(run)}"></path>`
             : `<path class="line dot c-${s.color}" d="${line(run)}h0.01"></path>`,
         ),
       );
-      axes[s.axis] = [max, max / 2, 0]
+      if (!(s.axis in axes)) continue;
+      axes[s.axis] = [scale[1], (scale[0] + scale[1]) / 2, scale[0]]
         .map(
           (v) =>
             `<span class="ytick c-${s.color}" style="top:${((yOf(v) / height) * 100).toFixed(1)}%">${esc(formatNumber(v))}</span>`,
@@ -5806,8 +5913,8 @@ class RoomClimatePanel extends HTMLElement {
       .map((v) => `<line class="grid" x1="0" x2="${width}" y1="${v}" y2="${v}"></line>`)
       .join("");
     const label = series.map((s) => `${s.title}${s.axis === "right" ? " (right axis)" : ""}`).join(" and ");
-    // PM2.5 underneath: its area must not cover the CADR line
-    const order = (path) => (path.includes("c-pm") ? 0 : 1);
+    // the areas underneath, then PM2.5: they must not cover the other lines
+    const order = (path) => (path.startsWith('<path class="area') ? 0 : path.includes("c-pm") ? 1 : 2);
     paths.sort((a, b) => order(a) - order(b));
     return `<div class="hist-row"><div class="hist-y left" aria-hidden="true">${axes.left}</div>
       <svg class="hist-plot" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(
@@ -5921,7 +6028,8 @@ class RoomClimatePanel extends HTMLElement {
       const row = document.createElement("div");
       row.className = "tip-row";
       const value = document.createElement("strong");
-      if (s.band) {
+      if (s.constant != null) value.textContent = `${formatNumber(s.constant)} ${s.unit || ""}`.trim();
+      else if (s.band) {
         const index = s.index ? (h.data[s.index] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance) : null;
         const word = hit ? airWord(this._bandLevel(s, hit[1])) || "—" : "—";
         value.textContent = index ? `${formatNumber(Math.round(index[1]))} · ${word}` : word;
@@ -5983,6 +6091,9 @@ const STYLE = `
   --lv-pm10: #1a4f8b;
   --lv-cadr: #e65100;
   --lv-hum: #0288d1;
+  --lv-temp: #d84315;
+  --lv-voc: #8e5bb5;
+  --lv-co2: #2e8b57;
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
   /* air quality 0-4, very good to hazardous: green to red, then purple */
@@ -5993,6 +6104,9 @@ const STYLE = `
 }
 :host([dark]) {
   --lv-cadr: #ffa726;
+  --lv-temp: #ff8a65;
+  --lv-voc: #c7a3e6;
+  --lv-co2: #7fd1a1;
   --lv-log-ok: #81c784; --lv-log-warn: #ffb74d;
   --lv-pm1: #8fd3f7;
   --lv-pm10: #5b8fd6;
@@ -6445,23 +6559,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rc-row .stepper .val { min-width: 96px; }
 .rc-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--secondary-text-color); }
-.rd-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
-.rd-mode { margin: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
-.rd-title { font-size: 18px; font-weight: 500; }
-.gd > .rd-tiles, .gd > .gd-wide { flex: none; }
-.aq-card { margin: 0; padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; }
-.aq-big { display: flex; align-items: center; gap: 14px; }
-.aq-num { font-size: 40px; font-weight: 500; line-height: 1; }
-.aq-cat { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500; }
-.aq-cat i { width: 10px; height: 10px; border-radius: 50%; }
-.aq-scale-wrap { position: relative; flex: 1 1 280px; padding-top: 14px; }
-.aq-mark { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; line-height: 1; }
-.aq-scale { display: flex; height: 8px; border-radius: 4px; overflow: hidden; }
-.aq-ticks { position: relative; height: 14px; font-size: 10px; color: var(--secondary-text-color); margin-top: 4px; }
-.aq-ticks span { position: absolute; transform: translateX(-50%); }
-.aq-ticks span:first-child { transform: none; } .aq-ticks span:last-child { transform: translateX(-100%); }
-.aq-subs { display: flex; flex-direction: column; gap: 4px; min-width: 160px; font-size: 13px; }
-.aq-sub { display: flex; justify-content: space-between; gap: 12px; }
 .rd-type { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 20px; border-top: 1px solid var(--divider-color); }
 .rd-tl { width: 200px; flex: none; font-weight: 500; }
 .rd-sensors { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
@@ -6639,20 +6736,71 @@ details.section[open] > summary { padding-bottom: 8px; }
 .gd-state .hint { margin: 0; }
 .gd-title { font-size: 22px; font-weight: 500; }
 .gd-segs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
-.gd-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; flex: 1 1 520px; }
-.gd-tile { background: var(--lv-track); border-radius: 10px; padding: 12px 14px; min-width: 0; }
-.gd-tl { font-size: 12px; color: var(--secondary-text-color); }
 .gd-tv { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; }
 .gd-tv b { font-size: 24px; font-weight: 500; }
 .gd-tv span { font-size: 12px; color: var(--secondary-text-color); }
-.gd-tn { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--secondary-text-color);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gd-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--divider-color); display: inline-block; }
 .gd-dot.q0 { background: var(--lv-q0); } .gd-dot.q1 { background: var(--lv-q1); }
 .gd-dot.q2 { background: var(--lv-q2); } .gd-dot.q3 { background: var(--lv-q3); }
 .gd-dot.q4 { background: var(--lv-q4); }
 .gd-dot.cadr { background: var(--lv-cadr); }
 .gd-note { margin: -8px 4px 0; }
+.gd > .gd-wide { flex: none; }
+/* the room page's top: temperature, humidity, air quality */
+.rt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 16px; }
+.rt-card { position: relative; margin: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.rt-card h2 { font-size: 14px; line-height: 20px; }
+.rt-val { position: absolute; top: 14px; right: 20px; display: flex; align-items: flex-start; gap: 3px; line-height: 1; }
+.rt-val b { font-size: 46px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.rt-val span { font-size: 18px; font-weight: 500; color: var(--secondary-text-color); margin-top: 5px; }
+.rt-aq { position: absolute; top: 16px; right: 20px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.rt-segs { display: flex; gap: 3px; }
+.rt-segs i { width: 18px; height: 6px; border-radius: 2px; }
+.rt-segs i.q0 { background: var(--lv-q0); } .rt-segs i.q1 { background: var(--lv-q1); }
+.rt-segs i.q2 { background: var(--lv-q2); } .rt-segs i.q3 { background: var(--lv-q3); }
+.rt-segs i.q4 { background: var(--lv-q4); }
+.rt-segs i.dim { opacity: 0.22; }
+.rt-word { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+.rt-row { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.rt-ico { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;
+  justify-content: center; background: color-mix(in srgb, currentColor 14%, transparent); }
+.rt-ico svg { width: 22px; height: 22px; }
+.rt-ico.c-temp { color: var(--lv-temp); } .rt-ico.c-hum { color: var(--lv-hum); } .rt-ico.c-air { color: var(--lv-accent-text); }
+.rt-state { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 14px; font-weight: 500; }
+.rt-sub { display: flex; align-items: center; min-height: 12px; font-size: 12px; font-weight: 400; color: var(--secondary-text-color); }
+.rt-sub .lvl i { width: 16px; height: 6px; }
+.rt-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 32px; margin-top: auto; font-size: 13px; }
+.rt-ctl b { font-weight: 500; }
+.rt-ctl .muted b { color: var(--primary-text-color); }
+.rt-ctl .segs { display: flex; flex: 1 1 auto; flex-wrap: nowrap; }
+.rt-ctl .seg { flex: 1; padding: 0 8px; }
+.rt-ctl .stepper .val { min-width: 80px; }
+/* cards that fold, and the devices by kind */
+.fold-head { width: 100%; display: flex; align-items: center; gap: 12px; padding: 16px 20px 12px; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fold-head h2 { margin-right: auto; }
+.fold-head .hint { margin: 0; }
+.fold-chev { display: inline-flex; color: var(--secondary-text-color); transition: transform 0.2s; }
+.fold-chev svg { width: 20px; height: 20px; }
+.fold-head[aria-expanded="false"] .fold-chev { transform: rotate(-90deg); }
+.gd-grp { padding: 10px 20px 4px; border-top: 1px solid var(--divider-color); font-size: 11px; font-weight: 500;
+  color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
+.gd-grp span { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; margin-left: 6px;
+  padding: 0 5px; border-radius: 8px; background: var(--lv-track); font-size: 10px; letter-spacing: 0; }
+.gd-grp + .gd-row { border-top: 0; }
+.gd-extra { flex: 1 1 100%; }
+/* the room page's two charts */
+.hist-sec + .hist-sec { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
+.hist-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.hist-sub h3 { margin: 0 auto 0 0; font-size: 13px; font-weight: 500; color: var(--secondary-text-color); }
+.hist-groups:not(.hist) { margin: 0 20px 8px; }
+.sw.c-temp, .sw.c-voc, .sw.c-co2 { height: 0; border-radius: 0; width: 14px; background: none; border-top: 2px solid; }
+.sw.c-temp { border-color: var(--lv-temp); } .sw.c-voc { border-color: var(--lv-voc); } .sw.c-co2 { border-color: var(--lv-co2); }
+.sw.solid { border-top-style: solid; }
+.hist-plot .line.c-temp { stroke: var(--lv-temp); } .hist-plot .line.c-voc { stroke: var(--lv-voc); }
+.hist-plot .line.c-co2 { stroke: var(--lv-co2); }
+.hist-plot .area.c-hum { fill: var(--lv-hum); fill-opacity: 0.08; }
+.ytick.c-temp { color: var(--lv-temp); } .ytick.c-co2 { color: var(--lv-co2); } .ytick.c-voc { color: var(--lv-voc); }
 .gd .history { margin: 0; }
 .gd-cols { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 .gd-card { margin: 0; overflow: hidden; min-width: 0; }
