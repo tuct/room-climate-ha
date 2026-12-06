@@ -6796,7 +6796,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-groups:not(.hist) { margin: 0 20px 8px; }
 .sw.c-temp, .sw.c-voc, .sw.c-co2 { height: 0; border-radius: 0; width: 14px; background: none; border-top: 2px solid; }
 .sw.c-temp { border-color: var(--lv-temp); } .sw.c-voc { border-color: var(--lv-voc); } .sw.c-co2 { border-color: var(--lv-co2); }
-.sw.solid { border-top-style: solid; }
+.legend .sw.solid { border-top-style: solid; }
 .hist-plot .line.c-temp { stroke: var(--lv-temp); } .hist-plot .line.c-voc { stroke: var(--lv-voc); }
 .hist-plot .line.c-co2 { stroke: var(--lv-co2); }
 .hist-plot .area.c-hum { fill: var(--lv-hum); fill-opacity: 0.08; }
