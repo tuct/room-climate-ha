@@ -1,4 +1,4 @@
-# Design: thermostats, windows and presence
+# Design: thermostats, A/C, windows and presence
 
 Status: draft for Room Climate 0.3.0. Builds on [devices](devices.md) (the
 contract, profiles and mapping by hand) and [rooms](rooms.md). Ideas and
@@ -11,15 +11,13 @@ A room shows its temperature, but not what the heating or the A/C is
 doing about it. Windows and presence are not in a room at all.
 
 - **Heating is already scheduled,** by the boiler, the heat pump or the
-  thermostats themselves. Room Climate doesn't need a second schedule.
-- **What's missing is the view:** is it heating, to what, and why is the
-  room cold?
-- **And a manual override,** as on the thermostat: set 22 °C, and the system
-  keeps it for a while, then goes back to its schedule.
+  thermostats themselves. Room Climate doesn't need a second schedule; it
+  needs to show what the heating does.
+- **A/C is usually switched by hand:** power, mode, and the target in Auto.
 - **Adding a thermostat should be as easy as adding a purifier:** the
   common ones work without a step, the rest are mapped in a few clicks.
 - **Some heating systems can only be read** from Home Assistant, or only
-  give sensors. A room has to be useful with those too.
+  give sensors. Showing them has to work anyway.
 - **Windows and presence** belong to the room as well. This step adds them
   as sensors to show. What they do (pause the purifiers, Quiet while
   someone is in) comes later.
@@ -28,29 +26,32 @@ doing about it. Windows and presence are not in a room at all.
 
 - **A thermostat is a third kind of device,** next to purifier and
   humidifier. It gets the same treatment: the device list, a device page,
-  profiles, mapping by hand, and a place in a room.
+  profiles, mapping by hand, and a place in a room. A/C units are
+  thermostats too.
 - **Every `climate` entity works out of the box.** A generic profile maps
   it with no step by the user. That covers radiator valves, room
   thermostats, heating circuits and A/C units of any integration that has
   a `climate` entity.
 - **Profiles add what an entity doesn't say,** per integration:
+  - whether it is a room-level thermostat;
   - whether an override is running;
-  - the way back to the schedule;
   - the device's extras: boost, eco, valve position, window detection.
 - **The first profile is `bosch_shc`,** because we can test it on a real
   system. Others follow one at a time, each with a fixture from a real
   device, as in [Profiles](devices.md#profiles).
 - **Mapping by hand** covers systems without a `climate` entity: a target
   and a temperature as sensors or numbers, a heating-on binary sensor.
-- **Room Climate never schedules or regulates temperature.** It shows what
-  the heating and the A/C do, and sets a target only when a person asks.
-- **Reading always works, writing only where possible.** The override is
-  offered only when something takes the target. Otherwise the same view
-  shows, marked *read only*.
-- **The override is one action: set the target.** How long it holds is up
-  to the system, as on its own thermostat. Where Room Climate knows the way
-  back to the schedule, it also offers a duration and *Back to schedule*.
-- **A/C is a thermostat too,** with cooling shown like heating.
+- **Heating is shown, not set.** Room Climate shows what the heating does
+  and never schedules, regulates or overrides it. Setting a target by
+  hand is [later](#later).
+- **A room has one heating thermostat,** its main one: a room-level
+  thermostat where the system has one (a Bosch room climate control, a
+  wall thermostat), else one of the room's radiator valves. Its state is
+  the room's heating.
+- **A/C is controlled:** power, mode, and the target while the A/C is in
+  Auto.
+- **A thermostat's reading is a room temperature sensor,** brought along
+  like a purifier's PM2.5: picked already, and removable.
 - **Windows and presence are new sensor types** in a room, with one binary
   sensor each. Nothing acts on them yet.
 
@@ -64,13 +65,13 @@ Added to [the contract](devices.md#the-contract):
 |---|---|---|---|
 | `climate.climate` | `climate` | one of the two ways | mode, action, target, its own reading, presets |
 | `sensor.current_temperature` | `sensor` (temperature) | with a target, the other way | the thermostat's own reading |
-| `sensor.target_temperature` or `number.target_temperature` | `sensor`, `number` | with a reading, the other way | the target; a `number` makes it writable |
+| `sensor.target_temperature` or `number.target_temperature` | `sensor`, `number` | with a reading, the other way | the target |
 | `binary_sensor.heating` | `binary_sensor` | no | on while it heats (calls for heat) |
 | `sensor.hvac_action` | `sensor` | no | `heating`, `cooling`, `idle` or `off`, for systems without a `climate` entity |
-| `select.mode` or `sensor.mode` | `select`, `sensor` | no | the system's own modes (schedule, manual, …); a `select` makes it writable |
+| `sensor.mode` | `sensor` | no | the system's own mode (schedule, manual, …) |
 | `binary_sensor.override` | `binary_sensor` | no | on while a manual target overrides the schedule |
 | `sensor.override_until` | `sensor` (timestamp) | no | when the system goes back to its schedule |
-| `sensor.valve_position` | `sensor` (%) | no | how far the valve is open |
+| `sensor.valve_position` | `sensor` (%) | no | how far the valve is open; a room-level thermostat can have one per valve |
 | `sensor.humidity` | `sensor` (humidity) | no | the thermostat's own humidity reading |
 | `sensor.battery` | `sensor` (battery) | no | |
 
@@ -86,15 +87,18 @@ target role.
 | Window detection | `binary_sensor.window_open` (the device's own) | `switch.window_detection` |
 | Child lock | `switch.child_lock` | |
 
+Shown on the device page. Boost and Eco stay as the device or its app sets
+them.
+
 ### Options
 
 Per device, from the profile, and changeable on the device page:
 
 | Option | Values | Means |
 |---|---|---|
-| `back_to_schedule` | `auto_mode`, `preset:<name>`, `select:<option>`, `none` | how to end an override: `hvac_mode` auto, a preset, an option of `select.mode`, or no known way |
-| `override_keeps_mode` | yes / no | a new target keeps the thermostat in its schedule mode, and the system ends the override itself |
-| `target_step` | 0.1, 0.5, 1 | the step of − and + (default: the entity's own, else 0.5) |
+| `type` | `heating`, `ac` | how a room uses it; `ac` when its `hvac_modes` has `cool`, `dry` or `fan_only`, or it has fan modes; else `heating` |
+| `room_level` | yes / no | it stands for a whole room (a Bosch room climate control, a wall thermostat), not one radiator |
+| `target_step` | 0.1, 0.5, 1 | the step of the A/C's − and + (default: the entity's own, else 0.5) |
 
 ## Profiles
 
@@ -111,10 +115,7 @@ Per device, from the profile, and changeable on the device page:
   - `climate.climate`;
   - from the same device, by device_class: battery, humidity, a `window`
     binary sensor (as `binary_sensor.window_open`).
-- **Options, from the entity:**
-  - `back_to_schedule`: `auto_mode` when its `hvac_modes` has both `auto`
-    and `heat` or `cool`, else `none`;
-  - `override_keeps_mode`: no, as that is unknown.
+- **Options, from the entity:** `type` from its modes; `room_level` no.
 
 **`bosch_shc`,** as the core integration documents it, to be confirmed
 against a fixture from a real system:
@@ -127,11 +128,10 @@ against a fixture from a real system:
   - the valve position of each of its radiator thermostats;
   - Boost and Eco from its presets.
 - **Options:**
-  - `back_to_schedule`: `auto_mode`, since Auto follows the schedule in the
-    Bosch app;
-  - `override_keeps_mode`: to be checked on the fixture: does a target set
-    in Auto stay in Auto until the next switching point?
-- **Not used:** Heat, Off and Cool are left to the user and the Bosch app.
+  - `type` heating, even in a room that supports Cool (floor cooling is not
+    an A/C);
+  - `room_level` yes for the room climate control, no for the heating
+    circuit.
 
 ## Mapping by hand
 
@@ -144,68 +144,69 @@ the suggested roles. Roles are suggested as in
 - a `number` or `sensor` with a temperature unit and "target", "setpoint"
   or "set" in its name as the target;
 - a `heat` or `running` binary sensor as `binary_sensor.heating`;
-- a `select` with schedule-like options as `select.mode`.
-
-Without a `number` or `climate` for the target, the device is read only.
+- a mode-like `sensor` as `sensor.mode`.
 
 ## What a thermostat gets
 
-- **The device list:** a card with its state (heating, cooling, idle or
-  off), its reading and target, and *read only* where it applies.
+- **The device list:** a section *Thermostats* after the humidifiers, a
+  card each with its state (heating, cooling, idle or off), its reading
+  and target.
 - **A device page:**
   - its state, mode and reading on top;
-  - the override (see below);
+  - the target, and *Override until 18:00* while `binary_sensor.override`
+    or `sensor.override_until` says so;
   - its features: boost, eco, window detection, child lock;
-  - its valve position and battery;
+  - its valve positions and battery;
   - the history: its reading and target as lines, heating and cooling as a
-    band.
+    band;
+  - for an A/C, its [controls](#ac).
 - **No dashboard card of its own:** Home Assistant's thermostat card works
   on its `climate` entity, and the room card shows it within the room.
-- **Rooms:** an area's thermostats are suggested for its room, like its
-  purifiers and humidifiers.
 
-## The override
+### A/C
 
-- **Set:**
-  - On the device page, or the room's page or card: − and + around the
-    target, then *Set*.
-  - It calls `climate.set_temperature`, or `number.set_value` for a mapped
-    target, without a mode.
-  - In a room, it goes to every writable thermostat. With a range
-    (`heat_cool`), it moves both ends by the same amount.
-- **How long:**
-  - **By default, the system decides.** Most scheduled thermostats keep a
-    manual target until their next switching point. The page shows
-    *Set to 22 °C*, *Override* while `binary_sensor.override` is on, and
-    *until 18:00* where `sensor.override_until` says so.
-  - **For 1 h, 3 h or until midnight,** offered only where
-    `back_to_schedule` is known. When the time is up, Room Climate takes
-    that way back, unless someone changed the target since.
-- ***Back to schedule*** shows wherever `back_to_schedule` is known.
-- **Nothing else is changed:** no mode (except for the way back), and no
-  presets. A/C power and fan stay as they are.
+On the A/C's device page, and in its room:
+- **Power:** `climate.turn_on` and `climate.turn_off`.
+- **Mode:** the A/C's own `hvac_modes` (cool, heat, dry, fan, auto,
+  heat_cool), with `climate.set_hvac_mode`.
+- **Target:** − and + while the mode is `auto` (or `heat_cool`, as a range),
+  with `climate.set_temperature`. In the other modes the target is shown
+  only.
 - **Writes may go through a cloud:**
-  - the page shows *Setting 22 °C…* until the entity reports it;
+  - the page shows the new value as *sending…* until the entity reports
+    it;
   - after 2 minutes without that, it shows *not confirmed* and leaves it;
   - a failed call shows its error;
   - no retries.
-- **Read only:** the target shows without − and +, and the device page
-  says why (no target role, or the entity doesn't take a target).
+- **Fan and swing** stay as the A/C or its remote sets them.
 
 ## In a room
 
-- **The room is *heating*** while any of its thermostats heats, *cooling*
-  while any cools, else *idle* or *off*.
-- **The room's temperature stays its own,** from its temperature sensors.
-  The thermostats' readings show next to it: a valve on the radiator often
-  reads warmer than the room.
-- **History:** the room's chart gets the target as a line, and heating and
-  cooling as a band, like the air level's.
-- **`sensor.<room>_heating`:** `heating`, `cooling`, `idle` or `off`, with
-  attributes `target`, `current`, `override`, `override_until`,
-  `read_only` and each thermostat's state.
-- **No `climate` entity for the room:** each thermostat has its own, and
-  the room only shows them and sets their target.
+- **Heating:** the room's main thermostat (`thermostat`), one device of
+  type `heating`:
+  - **Suggested:** the area's room-level thermostat; else the area's only
+    heating thermostat; else the user picks one of the area's valves.
+  - **Its state is the room's heating:** *heating*, *idle* or *off*, its
+    target, and *override* where it shows one.
+  - **The other valves in the area** are not part of the room. A
+    room-level thermostat often brings their valve positions as its own
+    roles.
+- **A/C:** none, one or more A/C units (`ac_units`), suggested from the
+  area. The room shows each with its power, mode and target, and the
+  controls above.
+- **The room's state** (`sensor.<room>_heating`): *heating* while the main
+  thermostat heats, *cooling* while an A/C cools, else *idle* or *off*.
+  Attributes: `target`, `current`, `override`, `override_until`, and each
+  A/C's power, mode and target.
+- **Temperature:** the main thermostat's reading, and each A/C's, join the
+  room's temperature sensors (`auto`, removable), and count in its combined
+  temperature like any other. For a `climate` entity that is its
+  `current_temperature` attribute, so a room sensor can now be an
+  attribute, not only an entity.
+- **History:** the room's chart gets the main thermostat's target as a
+  line, and heating and cooling as a band, like the air level's.
+- **No `climate` entity for the room:** the thermostats have their own,
+  and the room shows them.
 
 ## Windows and presence
 
@@ -230,8 +231,8 @@ Two new sensor types in a room, next to temperature, humidity and the rest:
     attributes `sensors` and `last_seen`.
   - These are ready for Home Assistant automations now, and for the room's
     own rules later.
-- **Not used yet:** no purifier, humidifier or thermostat changes because
-  of them.
+- **Not used yet:** no purifier, humidifier, thermostat or A/C changes
+  because of them.
 
 ## Saved
 
@@ -241,11 +242,13 @@ Two new sensor types in a room, next to temperature, humidity and the rest:
 
 | | Saved | Notes |
 |---|---|---|
-| Thermostats | `thermostats` | device ids of kind thermostat |
-| Override | `override` | the running one: target, set at, until, by whom; kept over a restart |
+| Heating | `thermostat` | one device id of type `heating`, or none |
+| A/C | `ac_units` | device ids of type `ac` |
 | Presence hold | `presence_hold_min` | 10 by default |
 
-The window and presence sensors go into `sensors`, with their types.
+The window and presence sensors, and the thermostats' readings, go into
+`sensors` with their types. A sensor from an attribute saves `attribute`
+next to its entity id.
 
 ## Panel
 
@@ -256,26 +259,32 @@ The window and presence sensors go into `sensors`, with their types.
     heating, a snowflake while cooling), the target and the reading;
   - chips for an open window and for presence.
 - **A room's page:**
-  - its thermostats, with the override for all of them;
+  - its main thermostat, shown;
+  - its A/C units, with power, mode and target;
   - the history with the target line and the heating band;
-  - the window and presence sensors in the sensor list.
+  - the window and presence sensors, and the thermostats' readings, in the
+    sensor list.
 - **Room editor:**
-  - **Devices:** the area's thermostats to pick from, with the others.
+  - **Devices:** *Heating* (one, the room-level one picked already) and
+    *A/C* (the area's picked already), next to purifiers and humidifiers.
   - **Sensors:** *Windows & doors* and *Presence*, with the area's picked
     already, and the hold time.
-- **Room card (`room-climate-room-card`):** `heating`, `window` and
-  `presence` in `show`, and `override` in `controls`.
+- **Room card (`room-climate-room-card`):** `heating`, `ac`, `window` and
+  `presence` in `show`, and `ac` in `controls`.
 
-## Later: using the sensors
+## Later
 
-All of it builds on the two binary sensors and on the thermostats above:
-- **Window open:**
-  - pause the purifiers and humidifiers;
-  - set writable thermostats to off or eco, and back when it's closed,
-    where the thermostat doesn't do that itself.
-- **Presence:**
-  - Quiet while someone is in, Normal or Fast while the room is empty;
-  - an override that ends when the room is empty.
+- **Setting the heating's target by hand,** as on the thermostat:
+  - set 22 °C, and the system keeps it until its next switching point;
+  - where the way back to the schedule is known (`hvac_mode` auto, a
+    preset), a duration and *Back to schedule*;
+  - read-only systems keep the view without it.
+- **Using the sensors:**
+  - **Window open:** pause the purifiers and humidifiers, turn the A/C off,
+    and set writable thermostats to off or eco where they don't do that
+    themselves.
+  - **Presence:** Quiet while someone is in, Normal or Fast while the room
+    is empty.
 - **Schedules** for air and humidity (see [Later](rooms.md#later)).
 
 ## Open questions
@@ -284,13 +293,10 @@ All of it builds on the two binary sensors and on the thermostats above:
    - a Versatile or Better Thermostat wraps a radiator valve, and both are
      `climate` entities. Should the generic profile skip the wrapped one?
    - the same for a Bosch room climate control and its valves on Zigbee.
-2. **Room temperature:** should a thermostat's reading count as one of
-   the room's temperature sensors (removable), or stay apart?
-3. **A/C:** is setting the target enough, or does the override need power
-   and mode too (an A/C is rarely scheduled)?
-4. **Durations:** are 1 h, 3 h and until midnight the right choices?
-5. **Heating circuits:** a circuit heats several rooms. Can it be in more
-   than one room, shown but not overridden from there?
+2. **Heating circuits:** a circuit heats several rooms. Can it be the main
+   thermostat of more than one room?
+3. **A/C target:** only in Auto, or also in Cool and Heat, where most A/C
+   units take one too?
 
 ## PRs, in order
 
@@ -312,11 +318,12 @@ Thermostats build on the device PRs in [devices.md](devices.md#prs-in-order):
    - thermostats in the device list;
    - their device page, shown only.
 5. **Thermostats in a room:**
-   - suggestions;
+   - the main thermostat and the A/C units, with suggestions;
+   - readings as room temperature sensors (attribute sensors);
    - `sensor.<room>_heating`;
    - the tile, the room's page and the history.
-6. **The override:** set, confirmation, the way back with its durations,
-   and *read only*.
+6. **A/C controls:** power, mode and the target in Auto, with the
+   confirmation, on the device page and in the room.
 7. **The `bosch_shc` profile,** with a fixture from a real system.
 8. **Thermostats in mapping by hand.**
 9. The room card's new keys, the docs, and Room Climate 0.3.0.
