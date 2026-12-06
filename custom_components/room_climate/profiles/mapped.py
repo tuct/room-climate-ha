@@ -62,6 +62,8 @@ class Mapped(Profile):
                 supported=True,
                 filter=roles.get("sensor.filter_life_left"),
                 update=roles.get("update.firmware"),
+                # its own humidifier entity: rooms and cards use it as ours
+                humidifier=roles.get("humidifier.humidifier"),
                 options=dict(record.options),
             )
         return devices

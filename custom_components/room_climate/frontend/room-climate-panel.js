@@ -61,7 +61,9 @@ const deviceShape = (model) => {
   if (m === "ELEVA300X") return "eleva";
   if (m.startsWith("VITAL") || m === "EVERESTAIR") return "tower";
   if (m === "SPROUT") return "sprout";
-  if (m === "SUPERIOR6000S" || m === "LV600S" || m === "OASISMIST450S" || m === "CLASSIC300S") return "humidifier";
+  // "humidifier": a humidifier of no model of ours (mapped)
+  if (m === "SUPERIOR6000S" || m === "LV600S" || m === "OASISMIST450S" || m === "CLASSIC300S" || m === "humidifier")
+    return "humidifier";
   if (m.startsWith("AC0")) return "philips";
   return "core";
 };
@@ -1164,7 +1166,8 @@ class RoomClimatePanel extends HTMLElement {
     let worst = null;
     const tanks = [];
     for (const d of devices) {
-      const fan = this._dfan(d);
+      // its fan, or a mapped humidifier's own humidifier entity
+      const fan = this._dfan(d) || this._dstate(d, "humidifier.humidifier");
       if (!fan) continue;
       if (this._isOffline(d, fan)) {
         offline++;
@@ -1227,12 +1230,14 @@ class RoomClimatePanel extends HTMLElement {
 
   _deviceCard(d) {
     const fan = this._dfan(d);
-    const on = fan?.state === "on";
+    // a mapped humidifier with no fan of ours: its humidifier entity
+    const hum = fan ? null : this._dstate(d, "humidifier.humidifier");
+    const on = (fan || hum)?.state === "on";
     const a = fan?.attributes || {};
     const step = Number(a.percentage_step) || 25;
     const count = Math.max(1, Math.round(100 / step));
     const level = on ? Math.round((Number(a.percentage) || 0) / step) : 0;
-    const offline = this._isOffline(d, fan);
+    const offline = this._isOffline(d, fan || hum);
     // speed buttons and the mode dropdown; picking either turns it on too
     const dis = offline ? "disabled" : "";
     const presets = a.preset_modes || [];
@@ -1292,11 +1297,26 @@ class RoomClimatePanel extends HTMLElement {
       stat("sensor.current_cadr", "CADR"),
       stat("sensor.humidity", "Humidity"),
       stat("number.humidity_target", "Target"),
-    ].join("");
-    const power = fan
+    ];
+    // a humidifier entity's own humidity and target, where no sensor or number has them
+    const humStat = (attr, label, unit) => {
+      const value = Number(hum?.attributes?.[attr]);
+      return Number.isFinite(value)
+        ? `<div class="dc-stat"><div class="dc-val">${esc(offline ? "—" : formatNumber(Math.round(value)))}</div><div class="dc-label">${esc(
+            label,
+          )}${unit}</div></div>`
+        : "";
+    };
+    if (hum) {
+      if (!stats[3]) stats[3] = humStat("current_humidity", "Humidity", " %");
+      if (!stats[4]) stats[4] = humStat("humidity", "Target", "");
+    }
+    const statsHtml = stats.join("");
+    const powered = fan || hum;
+    const power = powered
       ? `<button class="power small${on ? " on" : ""}" aria-label="${on ? `Turn ${esc(d.title)} off` : `Turn ${esc(d.title)} on`}" title="${
           on ? "Turn off" : "Turn on"
-        }" ${dis} ${this._svc("fan", on ? "turn_off" : "turn_on", fan.entity_id)}>${icon("power")}</button>`
+        }" ${dis} ${this._svc(fan ? "fan" : "humidifier", on ? "turn_off" : "turn_on", powered.entity_id)}>${icon("power")}</button>`
       : "";
     // under the name: model and filter; a line below: timer, update, offline and group
     const life = this._filterLife(d);
@@ -1329,16 +1349,18 @@ class RoomClimatePanel extends HTMLElement {
       path,
     )}" aria-label="${esc(d.title)}: open its page">
       <div class="dc-top">
-        ${deviceTile(d.model, d.photo_url)}
+        ${deviceTile(d.model || (d.kind === "humidifier" ? "humidifier" : null), d.photo_url)}
         <div class="dc-name">
           <div class="name">${esc(d.title)}</div>
-          <div class="dc-sub"><span>${esc(d.model || "Levoit")}</span>${filter ? `<span aria-hidden="true">·</span>${filter}` : ""}</div>${
+          <div class="dc-sub"><span>${esc(
+            d.model || (d.source === "mapped" ? (d.kind === "humidifier" ? "Humidifier" : "Purifier") : "Levoit"),
+          )}</span>${filter ? `<span aria-hidden="true">·</span>${filter}` : ""}</div>${
             flags || groupChip ? `<div class="dc-flags">${flags}${groupChip}</div>` : ""
           }
         </div>
         ${power}
       </div>
-      ${stats ? `<div class="dc-stats">${stats}</div>` : ""}
+      ${statsHtml ? `<div class="dc-stats">${statsHtml}</div>` : ""}
       ${controls}
     </div>`;
   }
@@ -3408,6 +3430,60 @@ class RoomClimatePanel extends HTMLElement {
     this._render();
   }
 
+  // a humidifier entity's current humidity, as a tile
+  _humidityTile() {
+    const hum = this._state("humidifier.humidifier");
+    const value = Number(hum?.attributes?.current_humidity);
+    if (!hum || !Number.isFinite(value)) return "";
+    return `<div class="tile"><div class="t-label">Humidity</div><div class="t-val">${esc(
+      formatNumber(Math.round(value)),
+    )}<span class="unit">%</span></div></div>`;
+  }
+
+  // the hero's controls from a humidifier entity (a mapped humidifier with no fan
+  // of ours): power, its modes, the target it runs to
+  _humidifierHero() {
+    const hum = this._state("humidifier.humidifier");
+    if (!hum) return "";
+    const usable = this._usable(hum);
+    const on = hum.state === "on";
+    const a = hum.attributes;
+    const offline = !usable && hum.state !== "off";
+    const doing = [];
+    if (on) {
+      if (a.mode) doing.push(a.mode);
+      if (Number.isFinite(Number(a.humidity))) doing.push(`to ${formatNumber(Number(a.humidity))} %`);
+      const mist = this._number("number.mist_level");
+      if (mist !== null) doing.push(`mist ${formatNumber(mist)}`);
+    }
+    const modes = (a.available_modes || [])
+      .map(
+        (mode) =>
+          `<button class="seg${on && mode === a.mode ? " on" : ""}" ${usable ? "" : "disabled"} ${this._svc(
+            "humidifier",
+            "set_mode",
+            hum.entity_id,
+            { mode },
+          )}>${esc(mode)}</button>`,
+      )
+      .join("");
+    return `<div class="hero-controls">
+      <button class="power${on ? " on" : ""}" aria-label="${on ? "Turn off" : "Turn on"}" title="${
+        on ? "Turn off" : "Turn on"
+      }" ${usable || hum.state === "off" ? "" : "disabled"} ${this._svc(
+        "humidifier",
+        on ? "turn_off" : "turn_on",
+        hum.entity_id,
+      )}>${icon("power")}</button>
+      <div class="hero-rows">
+        <div class="hero-status"><span class="hs-title">${offline ? "Offline" : on ? "Running" : "Off"}</span>${
+          doing.length && !offline ? `<span class="hs-sub">${esc(doing.join(" · "))}</span>` : ""
+        }</div>
+        ${modes ? `<div class="hero-segs"><div class="segs" role="group" aria-label="Mode">${modes}</div></div>` : ""}
+      </div>
+    </div>`;
+  }
+
   _alerts() {
     const alerts = [];
     const noun = this._humidifier() ? "humidifier" : "purifier";
@@ -3448,6 +3524,8 @@ class RoomClimatePanel extends HTMLElement {
       this._tile("sensor.tvoc", "TVOC", { level: tvocLevel }),
       this._tile("sensor.current_cadr", "CADR now"),
       this._tile("sensor.humidity", "Humidity"),
+      // a mapped humidifier without a humidity sensor: its humidifier entity's
+      this._state("sensor.humidity") ? "" : this._humidityTile(),
       this._tile("sensor.temperature", "Temperature"),
       this._tile("sensor.mist_level", "Mist now"),
     ].join("");
@@ -3529,6 +3607,7 @@ class RoomClimatePanel extends HTMLElement {
         </div>
       </div>`;
     }
+    if (!fan) controls = this._humidifierHero();
     const vent = this._slider("number.vent_angle", "Vent angle", "45° points up, 90° straight ahead");
     return `<div class="card hero">
       <div class="hero-main">
@@ -3749,6 +3828,7 @@ class RoomClimatePanel extends HTMLElement {
   // the OasisMist 450S, Humidity on the LV600S and Superior 6000S, Auto or Sleep
   // on the Classic 300S. Named after it.
   _targetSection() {
+    if (!this._state("number.humidity_target") && this._state("humidifier.humidifier")) return this._entityTarget();
     const fan = this._pageFan();
     const mode = fan?.attributes?.preset_mode;
     const classic = this._page.model === "CLASSIC300S";
@@ -3775,8 +3855,37 @@ class RoomClimatePanel extends HTMLElement {
     ]);
   }
 
+  // a humidifier entity's own target: − and + by its own range
+  _entityTarget() {
+    const hum = this._state("humidifier.humidifier");
+    const a = hum.attributes;
+    const value = Number(a.humidity);
+    const known = Number.isFinite(value);
+    const low = Number(a.min_humidity ?? 30);
+    const high = Number(a.max_humidity ?? 80);
+    const off = !this._usable(hum) || !known;
+    const button = (delta, text) => {
+      const next = Math.min(high, Math.max(low, value + delta));
+      return `<button class="step" aria-label="${delta < 0 ? "Less" : "More"}" ${
+        off || next === value ? "disabled" : ""
+      } ${this._svc("humidifier", "set_humidity", hum.entity_id, { humidity: next })}>${text}</button>`;
+    };
+    return this._section("Target", [
+      this._setting(
+        "Target humidity",
+        `${formatNumber(low)}–${formatNumber(high)} %`,
+        `<div class="stepper">${button(-1, "−")}<span class="val">${known ? `${esc(formatNumber(value))} %` : "—"}</span>${button(
+          1,
+          "+",
+        )}</div>`,
+      ),
+      this._toggle("switch.auto_off", "Auto off", "Stop misting at the target"),
+    ]);
+  }
+
   _mistSection() {
     return this._section("Mist", [
+      this._stepper("number.mist_level", "Mist level", ""),
       this._stepper("number.warm_level", "Warm mist", "Heats the water for a warm mist", {
         format: (v) => (v ? `Level ${formatNumber(v)}` : "Off"),
       }),
