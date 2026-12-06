@@ -26,8 +26,11 @@ A room puts it together:
   Every group becomes a room, with the same entity ids and history.
 - **Manual means hands off.** The room stops controlling, and each device
   runs as it is set on its own page or card.
-- **Humidity Auto gives every humidifier the room's target.** Each unit
-  regulates with its own humidity mode and its own sensor.
+- **Humidity Auto regulates on the room's humidity.** The room compares
+  its own humidity (its sensors, combined) with the target and runs each
+  humidifier in its manual mode: on or off, and at which mist level. The
+  units' own auto modes are not used, so a humidifier that can only be
+  switched on and off works too.
 - **Devices:** the purifiers and humidifiers in the area are suggested, and
   the user picks which ones the room uses. A device brings its own sensors
   along (PM2.5, humidity, temperature), and each of them can be removed.
@@ -42,11 +45,12 @@ A room puts it together:
 |---|---|---|
 | Area | `area_id` | unique across rooms |
 | Purifiers | `purifiers` | fan entity ids; none, one or more |
-| Humidifiers | `humidifiers` | humidifier entity ids; none, one or more |
+| Humidifiers | `humidifiers` | none, one or more: a Room Climate humidifier, or any on/off entity (`switch`, `humidifier`) |
 | Sensors | `sensors` | entity id, type, and whether a device brought it (`auto`) or the user added it (`manual`) |
 | Combine | `combine` | per type: max, min, average or median |
 | Air quality | `aq_mode` | `manual`, `quiet`, `normal`, `fast` |
 | Humidity | `hum_mode`, `hum_target` | `manual` or `auto`; target in % |
+| Humidity rules | `hum_hysteresis`, `hum_steps`, `mist_range` | when to start, how far below the target each mist level starts, and per humidifier its lowest and highest mist level |
 | Air rules | as groups today | thresholds, hold, rising fast, speed range per purifier, turn on, respect manual changes |
 
 The air-quality level comes from PM1, PM2.5, PM10 and the Levoit AQI, as in
@@ -69,17 +73,39 @@ need no settings of their own.
 
 ### Humidity
 
-In Auto, for each humidifier that is online:
-- off, with *turn on* set: the room turns it on;
-- its target differs from the room's: the room sets it. Room Climate's
-  humidifier entity switches the unit to the mode that follows a target
-  first (Auto on the OasisMist 450S, Humidity on the Superior 6000S and the
-  LV600S);
-- a person changes its target or mode: the room leaves that unit alone for
-  the pause time, as groups do with purifiers.
+In Auto the room regulates by itself, on the room's humidity: its
+humidity sensors combined (average by default). The units' own auto and
+humidity modes are not used: the sensor next to a unit's mist reads higher
+than the room.
 
-So the room can tell its own changes from a person's, the humidifier entity
-passes the caller's context on to the unit's services.
+How far the room is below the target gives a level, like the air quality's:
+
+| Below the target | reached | under 3 % | 3–6 % | 6–10 % | 10 % or more |
+|---|---|---|---|---|---|
+| Level | 0 (off) | 1 | 2 | 3 | 4 |
+
+- **Starting and stopping:** the humidifiers start once the room is
+  `hum_hysteresis` (default 2 %) below the target, and stop when it reaches
+  the target. In between they keep what they do, so they don't switch on
+  and off every minute.
+- **Going down:** as with air quality, the level goes up at once and down
+  one step per hold time.
+- **Each humidifier, at the level:**
+  - a Levoit humidifier runs in its Manual mode, at a mist level between
+    its lowest and highest for the room (level 1 its lowest, level 4 its
+    highest), like a purifier's speed range;
+  - a unit that can only be switched on and off (a `switch`, or another
+    `humidifier` entity) is on at any level above 0;
+  - level 0 turns it off.
+- **No humidity value** (every sensor unavailable): the room lets go and
+  leaves the humidifiers as they are, as groups do without air sensors.
+- **A person changes a unit** (power, mode or mist level): the room leaves
+  that unit alone for the pause time, as groups do with purifiers.
+- **Out of water** or tank removed: the room skips the unit until it is
+  back.
+
+The room calls the units' services itself, with its own context, as groups
+do for purifiers, so it can tell its own changes from a person's.
 
 ## Entities
 
@@ -136,7 +162,8 @@ working on the room's fan.
   3. sensors: the devices' own, the area's (its assigned temperature and
      humidity sensors picked already), and any other;
   4. air quality: speeds, thresholds and hold, under Advanced;
-  5. humidity: the target, and whether to turn units on.
+  5. humidity: the target, when to start, and each humidifier's mist
+     range.
 
 A dashboard card, `room-climate-room-card`, shows one room's tiles and both
 controls.
@@ -159,7 +186,7 @@ automations can do the same with `fan.set_preset_mode` and
 2. Rooms: the model, storage, the move from groups with the same entity
    ids, Quiet/Normal/Fast, the new sensor types, and the websocket
    commands (`room_climate/rooms/*`; `groups/*` stay one release).
-3. Humidity: the context in the humidifier entity, Auto with a target, and
-   the room's humidifier entity.
+3. Humidity: Auto on the room's humidity (levels, start and stop, mist
+   ranges, on/off units), and the room's humidifier entity.
 4. The panel: the Rooms tab, a room's page, the editor and suggestions.
 5. The room card, the list card, the docs, and Room Climate 0.2.0.
