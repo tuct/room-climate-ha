@@ -3359,12 +3359,14 @@ class RoomClimatePanel extends HTMLElement {
     </div>`;
   }
 
+  // the sections saved, the rest of the device's record (a mapping) kept as it is
   async _saveSections(sections) {
     const page = this._page;
+    const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: page.id });
     const result = await this._hass.callWS({
       type: "room_climate/device_store/save",
       device_id: page.id,
-      record: { sections },
+      record: { ...current, sections },
     });
     // the devices list follows; show it now
     this._page = { ...page, sections: result.sections };
