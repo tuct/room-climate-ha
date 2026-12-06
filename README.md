@@ -326,6 +326,8 @@ questions go to the
 
 - [Rooms](docs/rooms.md): modes, levels, sensors, the editor and the entities
 - [Sidebar page and dashboard cards](docs/pages.md)
+- [Other devices](docs/mapping.md): profiles (VeSync, Xiaomi) and mapping by hand
 - [Entities](docs/entities.md): the humidifier entity
+- [Contract](docs/contract.md): every role a device can have
 - [Development](docs/development.md)
 - Design: [devices](docs/design/devices.md), [rooms](docs/design/rooms.md)
