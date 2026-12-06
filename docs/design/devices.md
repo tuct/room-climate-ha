@@ -532,7 +532,8 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
    integration options.
 10. Updates: the Firmware update feature with its status and action roles,
     filled by both profiles; the firmware section and the *Update* badges;
-    the action through `update.install` or the mapped button.
+    the action through `update.install` or the mapped button. The badge is on
+    the device list; the mappings list gets it with mapping by hand (13).
 11. Groups accept mapped purifiers (a test only, if PR 6 already covers it).
 12. Mapping by hand: suggestion rules, features included.
 13. Mapping by hand: the panel flow.

@@ -58,6 +58,10 @@ const DEVICE_SHAPES = {
 // our shipped profiles (profiles/), by source: the name the page shows
 const PROFILE_NAMES = { levoit_vesync: "VeSync" };
 const profileName = (source) => PROFILE_NAMES[source] || source;
+// where a profile's devices install firmware an integration cannot install
+const PROFILE_APPS = { levoit_vesync: "the VeSync app" };
+// UpdateEntityFeature.INSTALL
+const UPDATE_INSTALL = 1;
 const byProfile = (source) => !!source && source !== "levoit_esphome" && source !== "mapped";
 const deviceShape = (model) => {
   const m = model || "";
@@ -1001,9 +1005,11 @@ class RoomClimatePanel extends HTMLElement {
     )} %</span>`;
   }
 
-  // a device's firmware update, from Levoit ESPHome's update entity
+  // a device's firmware update: its update entity (Levoit ESPHome's for ours),
+  // else its update-available binary sensor
   _updateDue(d) {
-    return this._hass?.states?.[d?.update]?.state === "on";
+    if (d?.update) return this._hass?.states?.[d.update]?.state === "on";
+    return this._dstate(d || {}, "binary_sensor.update_available")?.state === "on";
   }
 
   // loading, an error, or no device at all
@@ -1342,8 +1348,10 @@ class RoomClimatePanel extends HTMLElement {
       water ? `<span class="chip warning">${water}</span>` : "",
       timerLeft > 0 && on && !offline ? `<span class="chip info">Off in ${esc(formatMinutes(timerLeft))}</span>` : "",
       // Levoit ESPHome builds and installs it: its page
-      this._updateDue(d) && !offline && d.source === "levoit_esphome"
-        ? `<button class="chip warning chip-btn" data-action="navigate" data-path="/levoit-esphome/config" title="Open Levoit ESPHome's Updates &amp; config">Update</button>`
+      this._updateDue(d) && !offline
+        ? d.source === "levoit_esphome"
+          ? `<button class="chip warning chip-btn" data-action="navigate" data-path="/levoit-esphome/config" title="Open Levoit ESPHome's Updates &amp; config">Update</button>`
+          : `<span class="chip warning" title="A firmware update is available: see its page">Update</span>`
         : "",
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
       d.source === "mapped"
@@ -3241,6 +3249,7 @@ class RoomClimatePanel extends HTMLElement {
         ${this._selfCleanSection()}
         ${this._filterSection()}`
         }
+        ${this._firmwareSection()}
         ${this._customSections()}
         ${this._infoSection()}
       </div>`;
@@ -4080,6 +4089,122 @@ class RoomClimatePanel extends HTMLElement {
     );
   }
 
+  // --- device page: firmware ---------------------------------------------------
+  // The device's update entity (status and action), or its status and action
+  // roles; Room Climate never installs itself: update.install or the button,
+  // so the integration that offers the update does the work.
+
+  _firmwareSectionShown() {
+    const page = this._page;
+    return Boolean(page?.update || page?.controls?.["binary_sensor.update_available"] || page?.source === "levoit_esphome");
+  }
+
+  _firmwareSection() {
+    const page = this._page;
+    if (!this._firmwareSectionShown()) return "";
+    const ours = page.source === "levoit_esphome";
+    // ours: builds, channels and component versions are Levoit ESPHome's
+    const levoit = ours
+      ? `<button class="btn text" data-action="navigate" data-path="/levoit-esphome/config">Updates &amp; config</button>`
+      : "";
+    const app = PROFILE_APPS[page.source] || "the maker's app";
+    const update = page.update ? this._hass?.states?.[page.update] : null;
+    if (page.update) return this._updateEntitySection(update, app, levoit);
+    if (ours)
+      // a Levoit ESPHome device without Levoit ESPHome's update entity
+      return this._section(
+        "Firmware",
+        [
+          this._setting(
+            "Updates",
+            "Levoit ESPHome builds and installs this firmware. Install it, or update it to 0.14 or later, to see updates here.",
+            "",
+          ),
+        ],
+        "",
+      );
+    // status and action roles
+    const due = this._state("binary_sensor.update_available");
+    const install = this._state("button.firmware_install");
+    const status = !this._usable(due) ? "—" : due.state === "on" ? "Update available" : "Up to date";
+    return this._section(
+      "Firmware",
+      [
+        this._setting("Status", "", `<span class="readout${due?.state === "on" ? " warn" : ""}">${esc(status)}</span>`),
+        this._readout("sensor.firmware_version", "Installed"),
+        this._readout("sensor.firmware_latest", "Latest"),
+        due?.state === "on"
+          ? install
+            ? this._setting(
+                "Install the update",
+                "The device's integration installs it",
+                `<button class="btn" ${this._usable(install) || install.state === "unknown" ? "" : "disabled"} ${this._svc(
+                  "button",
+                  "press",
+                  install.entity_id,
+                  {},
+                  `Install the firmware update on ${page.title}?`,
+                )}>Install</button>`,
+              )
+            : this._setting("Install the update", `Install it in ${app}`, "")
+          : "",
+      ],
+      "",
+    );
+  }
+
+  _updateEntitySection(update, app, action) {
+    const page = this._page;
+    if (!this._usable(update))
+      return this._section("Firmware", [this._setting("Status", "", `<span class="readout">—</span>`)], "", action);
+    const a = update.attributes || {};
+    const due = update.state === "on";
+    const busy = a.in_progress === true;
+    const canInstall = (Number(a.supported_features) & UPDATE_INSTALL) !== 0;
+    const status = busy
+      ? `Installing${a.update_percentage != null ? ` · ${formatNumber(Math.round(a.update_percentage))} %` : "…"}`
+      : due
+        ? "Update available"
+        : "Up to date";
+    const notes = a.release_url
+      ? `<a class="btn text" href="${esc(a.release_url)}" target="_blank" rel="noopener noreferrer">Release notes</a>`
+      : "";
+    return this._section(
+      "Firmware",
+      [
+        this._setting("Status", "", `<span class="readout${due ? " warn" : ""}">${esc(status)}</span>`),
+        a.installed_version != null
+          ? this._setting("Installed", "", `<span class="readout">${esc(String(a.installed_version))}</span>`)
+          : "",
+        // the release notes beside the latest version, the summary below it
+        due && a.latest_version != null
+          ? this._setting(
+              "Latest",
+              a.release_summary || "",
+              `${notes}<span class="readout">${esc(String(a.latest_version))}</span>`,
+            )
+          : "",
+        due && !busy
+          ? canInstall
+            ? this._setting(
+                "Install the update",
+                page.source === "levoit_esphome" ? "Levoit ESPHome builds it and installs it over the air" : "",
+                `<button class="btn" ${this._svc(
+                  "update",
+                  "install",
+                  update.entity_id,
+                  {},
+                  `Install firmware ${a.latest_version ?? ""} on ${page.title}?`,
+                )}>Install</button>`,
+              )
+            : this._setting("Install the update", `Install it in ${app}`, "")
+          : "",
+      ],
+      "",
+      action,
+    );
+  }
+
   // --- device page: history chart ----------------------------------------------
 
   // whose history is shown: the device page's or the room page's
@@ -4442,6 +4567,8 @@ class RoomClimatePanel extends HTMLElement {
       this._readout("text_sensor.model", "Model"),
       this._readout("text_sensor.esp_version", "Component"),
       this._readout("text_sensor.mcu_version", "MCU firmware"),
+      // a version and nothing to update with: no firmware section, a row here
+      this._firmwareSectionShown() ? "" : this._readout("sensor.firmware_version", "Firmware"),
       this._readout("text_sensor.error_message", "Status"),
       this._readout("sensor.ambient_light", "Ambient light"),
     ].filter(Boolean);
@@ -4762,6 +4889,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .s-label .hint { font-size: 13px; }
 .s-control { flex: none; max-width: 65%; display: flex; justify-content: flex-end; }
 .readout { font-variant-numeric: tabular-nums; color: var(--secondary-text-color); text-align: right; }
+.readout.warn { color: var(--warning-color, #ffa600); font-weight: 500; }
 
 .switch { position: relative; width: 46px; height: 26px; border-radius: 13px; cursor: pointer; padding: 0;
   border: none; background: rgba(127, 127, 127, 0.55); transition: background 0.15s; flex: none; }
