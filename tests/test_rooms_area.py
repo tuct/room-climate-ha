@@ -82,10 +82,8 @@ async def _save_room(client: Any, **room: Any) -> dict[str, Any]:
     return msg["result"]
 
 
-async def test_room_in_an_area(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
-) -> None:
-    """Suggested from the area; named and placed as the area; its values and AQI."""
+async def test_room_in_an_area(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """Suggested from the area; named and placed as the area; its values."""
     await _fake_fans(hass)
     _purifiers(hass)
     area = _living_room(hass)
@@ -140,6 +138,36 @@ async def test_room_in_an_area(
     )
     assert msg["error"]["code"] == "area"
 
+    # the area renamed: so is the room, and its device
+    ar.async_get(hass).async_update(area.id, name="Lounge")
+    await _settle(hass)
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, f"room_{room['id']}"), entry.entry_id
+    )
+    assert device.name == "Lounge"
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert listed["name"] == "Lounge"
+    assert listed["state"]["aqi"]["value"] == 28  # PM2.5 5
+    assert listed["state"]["values"]["temperature"]["avg"] == 21.5
+    assert {p["entity_id"]: p["room_id"] for p in msg["result"]["purifiers"]} == {
+        "fan.bedroom": None,
+        "fan.living": room["id"],
+    }
+
+
+async def test_room_aqi(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """The room's AQI: from the 10-minute average of its PM2.5 and PM10."""
+    await _fake_fans(hass)
+    _purifiers(hass)
+    area = _living_room(hass)
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await _save_room(client, area_id=area.id, purifiers=["fan.living"])
+    await _settle(hass)
+
     # the AQI: the 10-minute average of PM2.5 (17.4 -> 66, Moderate)
     _pm(hass, 17.4)
     await _settle(hass)
@@ -157,24 +185,6 @@ async def test_room_in_an_area(
     assert 66 < value < 112  # half of the window at each
     await _later(hass, freezer, 11)
     assert hass.states.get("sensor.living_room_aqi").state == "112"
-
-    # the area renamed: so is the room, and its device
-    ar.async_get(hass).async_update(area.id, name="Lounge")
-    await _settle(hass)
-    device = dr.async_get(hass).async_get_device_by_identifier(
-        (DOMAIN, f"room_{room['id']}"), entry.entry_id
-    )
-    assert device.name == "Lounge"
-    client = await hass_ws_client(hass)  # the old one timed out over the 20 minutes
-    msg = await _call(client, {"type": "room_climate/rooms/list"})
-    (listed,) = msg["result"]["rooms"]
-    assert listed["name"] == "Lounge"
-    assert listed["state"]["aqi"]["value"] == 112
-    assert listed["state"]["values"]["temperature"]["avg"] == 21.5
-    assert {p["entity_id"]: p["room_id"] for p in msg["result"]["purifiers"]} == {
-        "fan.bedroom": None,
-        "fan.living": room["id"],
-    }
 
 
 async def test_room_without_purifier(
