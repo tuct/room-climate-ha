@@ -24,15 +24,15 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN
-from .group_entity import GroupEntity, async_add_per_group
-from .groups import CADR, SIGNAL_GROUPS, signal_group
-from .groups_logic import AQI, PM1, PM10, PM25
+from .room_entity import RoomEntity, async_add_per_room
+from .rooms import CADR, SIGNAL_ROOMS, signal_room
+from .rooms_logic import AQI, PM1, PM10, PM25
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from . import RoomClimateConfigEntry
-    from .groups import GroupManager
+    from .rooms import RoomManager
 
 PARALLEL_UPDATES = 0
 
@@ -43,14 +43,14 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up level and air quality per group, and its values as it gets them."""
-    manager = entry.runtime_data.groups
+    manager = entry.runtime_data.rooms
     entry.async_on_unload(
-        async_add_per_group(
+        async_add_per_room(
             manager,
             async_add_entities,
             lambda manager, group_id: [
-                GroupLevelSensor(manager, group_id),
-                GroupAirQualitySensor(manager, group_id),
+                RoomLevelSensor(manager, group_id),
+                RoomAirQualitySensor(manager, group_id),
             ],
         )
     )
@@ -104,7 +104,7 @@ GROUP_VALUES: dict[str, SensorEntityDescription] = {
 @callback
 def _async_add_group_values(
     hass: HomeAssistant,
-    manager: GroupManager,
+    manager: RoomManager,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> Callable[[], None]:
     """Per group, one sensor per value it has; added and removed as that changes."""
@@ -117,7 +117,7 @@ def _async_add_group_values(
         have = added.setdefault(group_id, set())
         if new := [k for k in GROUP_VALUES if k in wanted and k not in have]:
             have.update(new)
-            async_add_entities(GroupValueSensor(manager, group_id, k) for k in new)
+            async_add_entities(RoomValueSensor(manager, group_id, k) for k in new)
         if gone := have - wanted:
             have.difference_update(gone)
             ent_reg = er.async_get(hass)
@@ -129,19 +129,19 @@ def _async_add_group_values(
 
     @callback
     def _groups_changed() -> None:
-        for group_id in manager.groups:
+        for group_id in manager.rooms:
             if group_id not in unsubs:
                 unsubs[group_id] = async_dispatcher_connect(
-                    hass, signal_group(group_id), partial(_sync, group_id)
+                    hass, signal_room(group_id), partial(_sync, group_id)
                 )
                 _sync(group_id)
         # a deleted group's entities go with its device
-        for group_id in [g for g in unsubs if g not in manager.groups]:
+        for group_id in [g for g in unsubs if g not in manager.rooms]:
             unsubs.pop(group_id)()
             added.pop(group_id, None)
 
     _groups_changed()
-    unsub_added = async_dispatcher_connect(hass, SIGNAL_GROUPS, _groups_changed)
+    unsub_added = async_dispatcher_connect(hass, SIGNAL_ROOMS, _groups_changed)
     unsub_list = manager.async_add_listener(_groups_changed)
 
     @callback
@@ -155,28 +155,28 @@ def _async_add_group_values(
     return _unsub
 
 
-class GroupLevelSensor(GroupEntity, SensorEntity):
+class RoomLevelSensor(RoomEntity, SensorEntity):
     """A purifier group's level: 1-4, or 0 while it lets go (no sensor value, paused)."""
 
     _attr_translation_key = "group_level"
     _attr_icon = "mdi:air-purifier"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, manager: GroupManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, group_id: str) -> None:
         """Initialize."""
         super().__init__(manager, group_id, "level")
 
     @property
     def native_value(self) -> int | None:
         """The level."""
-        return self.group_state["level"] if self.purifier_group is not None else None
+        return self.room_state["level"] if self.room is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Status, why, the worst sensor and the members in control."""
-        if self.purifier_group is None:
+        if self.room is None:
             return None
-        state = self.group_state
+        state = self.room_state
         return {
             "status": state["status"],
             "reason": state["reason"],
@@ -185,7 +185,7 @@ class GroupLevelSensor(GroupEntity, SensorEntity):
         }
 
 
-class GroupAirQualitySensor(GroupEntity, SensorEntity):
+class RoomAirQualitySensor(RoomEntity, SensorEntity):
     """A purifier group's air quality, 1-4: its worst sensor type on the group's thresholds.
 
     Unlike the level, no hold time and no rising-fast jump, and it reads the
@@ -196,44 +196,44 @@ class GroupAirQualitySensor(GroupEntity, SensorEntity):
     _attr_icon = "mdi:air-filter"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, manager: GroupManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, group_id: str) -> None:
         """Initialize."""
         super().__init__(manager, group_id, "air_quality")
 
     @property
     def native_value(self) -> int | None:
         """1-4; unknown while no sensor has a number."""
-        return self.group_state["air_quality"] if self.purifier_group is not None else None
+        return self.room_state["air_quality"] if self.room is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """The worst sensor and each sensor's level."""
-        if self.purifier_group is None:
+        if self.room is None:
             return None
-        state = self.group_state
+        state = self.room_state
         return {
             "worst_sensor": state["air_quality_sensor"],
             "sensor_levels": state["air_quality_levels"],
         }
 
 
-class GroupValueSensor(GroupEntity, SensorEntity):
+class RoomValueSensor(RoomEntity, SensorEntity):
     """A purifier group's combined value of one sensor type, or its total CADR.
 
     The type's sensors combined as the group says (highest, average, median or
     lowest): the value its level comes from. CADR is the sum of its purifiers'.
     """
 
-    def __init__(self, manager: GroupManager, group_id: str, key: str) -> None:
+    def __init__(self, manager: RoomManager, group_id: str, key: str) -> None:
         """Initialize."""
         super().__init__(manager, group_id, key)
         self.entity_description = GROUP_VALUES[key]
 
     @property
     def _value(self) -> dict[str, Any] | None:
-        if self.purifier_group is None:
+        if self.room is None:
             return None
-        state = self.group_state
+        state = self.room_state
         if self.entity_description.key == CADR:
             return state["cadr"]
         return state["values"].get(self.entity_description.key)

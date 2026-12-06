@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.room_climate.groups_logic import (
+from custom_components.room_climate.rooms_logic import (
     AQI,
     COMBINE_AVG,
     COMBINE_MAX,
@@ -22,11 +22,11 @@ from custom_components.room_climate.groups_logic import (
     SOURCE_MANUAL,
     STEP_OFF,
     STEP_SLEEP,
-    GroupError,
-    GroupSensor,
     LevelKeeper,
     MemberSpeeds,
     Reading,
+    RoomError,
+    RoomSensor,
     air_quality,
     member_ladder,
     member_step,
@@ -151,7 +151,7 @@ def test_parse_defaults() -> None:
 )
 def test_parse_rejects(changes: dict, code: str) -> None:
     """What the editor would refuse to save."""
-    with pytest.raises(GroupError) as err:
+    with pytest.raises(RoomError) as err:
         _config(**changes)
     assert err.value.code == code
 
@@ -205,14 +205,14 @@ def test_parse_earlier_version() -> None:
 def test_merge_sensors() -> None:
     """Members' sensors minus removed ones, then the user's; no duplicates."""
     auto = [
-        GroupSensor("sensor.bedroom_pm25", PM25),
-        GroupSensor("sensor.bedroom_aqi", AQI),
-        GroupSensor("sensor.living_pm25", PM25),
+        RoomSensor("sensor.bedroom_pm25", PM25),
+        RoomSensor("sensor.bedroom_aqi", AQI),
+        RoomSensor("sensor.living_pm25", PM25),
     ]
     chosen = [
-        GroupSensor("sensor.old_member_pm25", PM25, SOURCE_AUTO),  # member left
-        GroupSensor("sensor.hall_pm25", PM25, SOURCE_MANUAL),
-        GroupSensor("sensor.living_pm25", PM25, SOURCE_MANUAL),
+        RoomSensor("sensor.old_member_pm25", PM25, SOURCE_AUTO),  # member left
+        RoomSensor("sensor.hall_pm25", PM25, SOURCE_MANUAL),
+        RoomSensor("sensor.living_pm25", PM25, SOURCE_MANUAL),
     ]
     merged = merge_sensors(auto, chosen, removed=["sensor.bedroom_aqi"])
     assert [(s.entity_id, s.source) for s in merged] == [

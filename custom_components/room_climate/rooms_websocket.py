@@ -31,13 +31,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, KIND_HUMIDIFIER, SIGNAL_INDEX
-from .groups import has_sleep, speeds_of
-from .groups_logic import GroupError
+from .rooms import has_sleep, speeds_of
+from .rooms_logic import RoomError
 from .websocket import entry_data
 
 if TYPE_CHECKING:
     from . import RoomClimateData
-    from .groups import GroupManager
+    from .rooms import RoomManager
 
 ERR_NOT_LOADED = "not_loaded"
 
@@ -55,15 +55,15 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_cards)
 
 
-def _manager(hass: HomeAssistant) -> GroupManager | None:
+def _manager(hass: HomeAssistant) -> RoomManager | None:
     """The entry's groups; also while it is being set up (it announces itself then)."""
     data = entry_data(hass)
-    return data.groups if data is not None else None
+    return data.rooms if data is not None else None
 
 
 def _manager_or_error(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> GroupManager | None:
+) -> RoomManager | None:
     if (manager := _manager(hass)) is None:
         connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
     return manager
@@ -96,7 +96,7 @@ def group_entities(hass: HomeAssistant, group_id: str) -> dict[str, str]:
 
 
 @callback
-def groups_snapshot(manager: GroupManager) -> dict[str, Any]:
+def groups_snapshot(manager: RoomManager) -> dict[str, Any]:
     """Groups with their state, and every purifier that can be in a group."""
     hass = manager.hass
     data = entry_data(hass)
@@ -108,7 +108,7 @@ def groups_snapshot(manager: GroupManager) -> dict[str, Any]:
                 "entities": group_entities(hass, group_id),
             }
             for group_id, config in sorted(
-                manager.groups.items(), key=lambda item: item[1].name.lower()
+                manager.rooms.items(), key=lambda item: item[1].name.lower()
             )
         ],
         "purifiers": [
@@ -202,7 +202,7 @@ async def ws_save(
         return
     try:
         config = await manager.async_save_group(msg["group"])
-    except GroupError as err:
+    except RoomError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], {**config.as_dict(), "state": manager.state(config.id)})
@@ -224,7 +224,7 @@ async def ws_delete(
         return
     try:
         await manager.async_delete_group(msg["group_id"])
-    except GroupError as err:
+    except RoomError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"])
@@ -246,7 +246,7 @@ def ws_preview(
         return
     try:
         result = manager.preview(msg["group"])
-    except GroupError as err:
+    except RoomError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], result)
@@ -268,7 +268,7 @@ async def ws_apply(
         return
     try:
         await manager.async_apply_now(msg["group_id"])
-    except GroupError as err:
+    except RoomError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], manager.state(msg["group_id"]))
@@ -311,7 +311,7 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
 
     Names and entity ids only: no configs, sensors' values come from the states.
     """
-    manager, photos, devices = data.groups, data.photos, data.index.devices
+    manager, photos, devices = data.rooms, data.photos, data.index.devices
     purifiers = []
     for fan in sorted(manager.purifiers().values(), key=lambda f: f.title.lower()):
         sensors = {s.type: s.entity_id for s in fan.sensors}
@@ -340,7 +340,7 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
             "members": list(config.members),
             "entities": group_entities(manager.hass, group_id),
         }
-        for group_id, config in sorted(manager.groups.items(), key=lambda i: i[1].name.lower())
+        for group_id, config in sorted(manager.rooms.items(), key=lambda i: i[1].name.lower())
     ]
     humidifiers = [
         {

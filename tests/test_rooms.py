@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.room_climate.const import DOMAIN, RESCAN_DELAY
-from custom_components.room_climate.groups import LEVOIT_STORAGE_KEY, STORAGE_KEY
+from custom_components.room_climate.rooms import LEVOIT_STORAGE_KEY, STORAGE_KEY
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component

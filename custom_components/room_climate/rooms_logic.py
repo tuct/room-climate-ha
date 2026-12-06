@@ -65,7 +65,7 @@ ERR_MEMBERS = "members"
 ERR_THRESHOLDS = "thresholds"
 
 
-class GroupError(ValueError):
+class RoomError(ValueError):
     """A group config that cannot be saved."""
 
     def __init__(self, code: str, message: str) -> None:
@@ -75,7 +75,7 @@ class GroupError(ValueError):
 
 
 @dataclass(frozen=True)
-class GroupSensor:
+class RoomSensor:
     """An air sensor of a group."""
 
     entity_id: str
@@ -108,7 +108,7 @@ DEFAULT_MEMBER_SPEEDS = MemberSpeeds()
 
 
 @dataclass(frozen=True)
-class GroupConfig:
+class RoomConfig:
     """One purifier group, as saved."""
 
     id: str
@@ -116,7 +116,7 @@ class GroupConfig:
     members: tuple[str, ...]
     area_id: str | None = None
     enabled: bool = True
-    sensors: tuple[GroupSensor, ...] = ()
+    sensors: tuple[RoomSensor, ...] = ()
     removed_sensors: tuple[str, ...] = ()
     combine: Mapping[str, str] = field(
         default_factory=lambda: dict.fromkeys(SENSOR_TYPES, COMBINE_MAX)
@@ -170,30 +170,30 @@ class GroupConfig:
 def _int(data: Mapping[str, Any], key: str, default: int, low: int, high: int) -> int:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
-        raise GroupError(ERR_INVALID, f"{key} must be a whole number")
+        raise RoomError(ERR_INVALID, f"{key} must be a whole number")
     if not low <= value <= high:
-        raise GroupError(ERR_INVALID, f"{key} must be {low} to {high}")
+        raise RoomError(ERR_INVALID, f"{key} must be {low} to {high}")
     return int(value)
 
 
 def _number(data: Mapping[str, Any], key: str, default: float) -> float:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise GroupError(ERR_INVALID, f"{key} must be a number of 0 or more")
+        raise RoomError(ERR_INVALID, f"{key} must be a number of 0 or more")
     return value
 
 
 def _bool(data: Mapping[str, Any], key: str, default: bool) -> bool:
     value = data.get(key, default)
     if not isinstance(value, bool):
-        raise GroupError(ERR_INVALID, f"{key} must be true or false")
+        raise RoomError(ERR_INVALID, f"{key} must be true or false")
     return value
 
 
 def _choice(data: Mapping[str, Any], key: str, default: str, choices: Iterable[str]) -> str:
     value = data.get(key, default)
     if value not in choices:
-        raise GroupError(ERR_INVALID, f"{key} must be one of {', '.join(choices)}")
+        raise RoomError(ERR_INVALID, f"{key} must be one of {', '.join(choices)}")
     return value
 
 
@@ -206,7 +206,7 @@ def _thresholds(data: Any) -> dict[str, tuple[float, ...]]:
     if data is None:
         data = {}
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, "thresholds must be per sensor type")
+        raise RoomError(ERR_INVALID, "thresholds must be per sensor type")
     result: dict[str, tuple[float, ...]] = {}
     for kind in THRESHOLD_TYPES:
         values = data.get(kind, DEFAULT_THRESHOLDS[kind])
@@ -217,11 +217,11 @@ def _thresholds(data: Any) -> dict[str, tuple[float, ...]]:
             or len(values) != THRESHOLD_COUNT
             or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in values)
         ):
-            raise GroupError(
+            raise RoomError(
                 ERR_INVALID, f"thresholds.{kind} must be {THRESHOLD_COUNT} numbers of 0 or more"
             )
         if any(b < a for a, b in pairwise(values)):
-            raise GroupError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from level 2 to 4")
+            raise RoomError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from level 2 to 4")
         result[kind] = tuple(values)
     return result
 
@@ -230,20 +230,20 @@ def _combine(data: Any) -> dict[str, str]:
     if data is None:
         data = {}
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, "combine must be per sensor type")
+        raise RoomError(ERR_INVALID, "combine must be per sensor type")
     return {kind: _choice(data, kind, COMBINE_MAX, COMBINES) for kind in SENSOR_TYPES}
 
 
-def _sensors(data: Any) -> tuple[GroupSensor, ...]:
+def _sensors(data: Any) -> tuple[RoomSensor, ...]:
     if data is None:
         return ()
     if not isinstance(data, (list, tuple)):
-        raise GroupError(ERR_INVALID, "sensors must be a list")
-    sensors: list[GroupSensor] = []
+        raise RoomError(ERR_INVALID, "sensors must be a list")
+    sensors: list[RoomSensor] = []
     seen: set[str] = set()
     for item in data:
         if not isinstance(item, Mapping) or not isinstance(item.get("entity_id"), str):
-            raise GroupError(ERR_INVALID, "each sensor needs an entity_id")
+            raise RoomError(ERR_INVALID, "each sensor needs an entity_id")
         if item.get("type") in LEGACY_TYPES:
             continue
         kind = _choice(item, "type", "", SENSOR_TYPES)
@@ -251,7 +251,7 @@ def _sensors(data: Any) -> tuple[GroupSensor, ...]:
         if item["entity_id"] in seen:
             continue
         seen.add(item["entity_id"])
-        sensors.append(GroupSensor(item["entity_id"], kind, source))
+        sensors.append(RoomSensor(item["entity_id"], kind, source))
     return tuple(sensors)
 
 
@@ -259,13 +259,13 @@ def _entity_ids(data: Any, key: str) -> tuple[str, ...]:
     if data is None:
         return ()
     if not isinstance(data, (list, tuple)) or not all(isinstance(e, str) for e in data):
-        raise GroupError(ERR_INVALID, f"{key} must be a list of entity ids")
+        raise RoomError(ERR_INVALID, f"{key} must be a list of entity ids")
     return tuple(dict.fromkeys(data))
 
 
 def _member_range(member: str, data: Any) -> MemberSpeeds:
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, f"member_speeds.{member} must have lowest and highest")
+        raise RoomError(ERR_INVALID, f"member_speeds.{member} must have lowest and highest")
     lowest = data.get("lowest", DEFAULT_MEMBER_SPEEDS.lowest)
     if lowest not in (STEP_OFF, STEP_SLEEP):
         lowest = _int(data, "lowest", 1, 1, MAX_FAN_SPEEDS)
@@ -273,7 +273,7 @@ def _member_range(member: str, data: Any) -> MemberSpeeds:
     if highest is not None:
         highest = _int(data, "highest", MAX_FAN_SPEEDS, 1, MAX_FAN_SPEEDS)
     if isinstance(lowest, int) and highest is not None and lowest > highest:
-        raise GroupError(ERR_INVALID, f"{member}: the lowest speed is above the highest")
+        raise RoomError(ERR_INVALID, f"{member}: the lowest speed is above the highest")
     return MemberSpeeds(lowest, highest)
 
 
@@ -296,32 +296,32 @@ def _member_speeds(data: Mapping[str, Any], members: Iterable[str]) -> dict[str,
                 result[member] = MemberSpeeds(1, max(1, top))
         return result
     if not isinstance(raw, Mapping):
-        raise GroupError(ERR_INVALID, "member_speeds must be per purifier")
+        raise RoomError(ERR_INVALID, "member_speeds must be per purifier")
     ranges = {m: _member_range(m, raw[m]) for m in members if m in raw}
     return {m: r for m, r in ranges.items() if r != DEFAULT_MEMBER_SPEEDS}
 
 
-def parse_config(data: Mapping[str, Any], *, check_members: bool = True) -> GroupConfig:
+def parse_config(data: Mapping[str, Any], *, check_members: bool = True) -> RoomConfig:
     """A group config from what the panel sends or the store holds.
 
-    Raises GroupError. `check_members=False` lets an unfinished group through
+    Raises RoomError. `check_members=False` lets an unfinished group through
     (the editor's preview).
     """
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         if check_members:
-            raise GroupError(ERR_INVALID, "The group needs a name")
+            raise RoomError(ERR_INVALID, "The group needs a name")
         name = ""
     members = _entity_ids(data.get("members"), "members")
     if check_members and len(members) < MIN_MEMBERS:
-        raise GroupError(ERR_MEMBERS, f"Pick at least {MIN_MEMBERS} purifiers")
+        raise RoomError(ERR_MEMBERS, f"Pick at least {MIN_MEMBERS} purifiers")
     rise = data.get("rise") or {}
     if not isinstance(rise, Mapping):
-        raise GroupError(ERR_INVALID, "rise must be an object")
+        raise RoomError(ERR_INVALID, "rise must be an object")
     area_id = data.get("area_id")
     if area_id is not None and not isinstance(area_id, str):
-        raise GroupError(ERR_INVALID, "area_id must be text")
-    return GroupConfig(
+        raise RoomError(ERR_INVALID, "area_id must be text")
+    return RoomConfig(
         id=str(data.get("id") or ""),
         name=name.strip(),
         members=members,
@@ -347,19 +347,19 @@ def parse_config(data: Mapping[str, Any], *, check_members: bool = True) -> Grou
 
 
 def merge_sensors(
-    auto: Iterable[GroupSensor],
-    chosen: Iterable[GroupSensor],
+    auto: Iterable[RoomSensor],
+    chosen: Iterable[RoomSensor],
     removed: Iterable[str],
-) -> tuple[GroupSensor, ...]:
+) -> tuple[RoomSensor, ...]:
     """The group's sensors: its members' (minus removed ones), then the user's own.
 
     Auto sensors of former members drop out; ones the user added stay.
     """
     removed_ids = set(removed)
-    result: dict[str, GroupSensor] = {}
+    result: dict[str, RoomSensor] = {}
     for sensor in auto:
         if sensor.entity_id not in removed_ids:
-            result.setdefault(sensor.entity_id, GroupSensor(sensor.entity_id, sensor.type))
+            result.setdefault(sensor.entity_id, RoomSensor(sensor.entity_id, sensor.type))
     for sensor in chosen:
         if sensor.source == SOURCE_MANUAL and sensor.entity_id not in result:
             result[sensor.entity_id] = sensor
@@ -422,7 +422,7 @@ def member_step(level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds) -> 
     return next(step for step in steps if _step_value(step) * gaps >= target)
 
 
-def type_level(config: GroupConfig, kind: str, value: float) -> int:
+def type_level(config: RoomConfig, kind: str, value: float) -> int:
     """The level 1-4 a value of this type gives.
 
     The Levoit AQI level is the level; a PM value is 1 plus the number of the
@@ -465,7 +465,7 @@ class TypeValue:
     top: str  # the sensor with the highest value
 
 
-def type_values(config: GroupConfig, readings: Iterable[Reading]) -> list[TypeValue]:
+def type_values(config: RoomConfig, readings: Iterable[Reading]) -> list[TypeValue]:
     """Per sensor type with a number: its value, combined as the group says."""
     by_type: dict[str, list[Reading]] = {}
     for reading in readings:
@@ -491,7 +491,7 @@ def type_values(config: GroupConfig, readings: Iterable[Reading]) -> list[TypeVa
     return result
 
 
-def _sensor_levels(config: GroupConfig, readings: Iterable[Reading]) -> dict[str, int]:
+def _sensor_levels(config: RoomConfig, readings: Iterable[Reading]) -> dict[str, int]:
     """Each sensor's own level, as if it were alone."""
     return {
         r.entity_id: type_level(config, r.type, r.value)
@@ -563,7 +563,7 @@ class AirQuality:
     types: tuple[TypeValue, ...] = ()  # per sensor type with a number
 
 
-def air_quality(config: GroupConfig, readings: Iterable[Reading]) -> AirQuality:
+def air_quality(config: RoomConfig, readings: Iterable[Reading]) -> AirQuality:
     """The worst type's level, 1-4, on the group's thresholds.
 
     What the air is like, not what the group does: no hold time, no rising
@@ -580,7 +580,7 @@ def air_quality(config: GroupConfig, readings: Iterable[Reading]) -> AirQuality:
     )
 
 
-def evaluate(config: GroupConfig, readings: Iterable[Reading], history: History) -> Evaluation:
+def evaluate(config: RoomConfig, readings: Iterable[Reading], history: History) -> Evaluation:
     """The level the sensors ask for (Auto mode)."""
     readings = list(readings)
     types = type_values(config, readings)
@@ -618,7 +618,7 @@ class LevelKeeper:
         self.history = History()
         self._no_data_since: float | None = None
 
-    def manual(self, config: GroupConfig) -> None:
+    def manual(self, config: RoomConfig) -> None:
         """Manual mode: the user's level, for all members."""
         self.level = min(max(config.manual_level, 1), MAX_LEVEL)
         # back in Auto, the first evaluation may step down without waiting
@@ -626,7 +626,7 @@ class LevelKeeper:
         self._no_data_since = None
 
     def step(
-        self, config: GroupConfig, readings: list[Reading], now: float, *, now_level: bool = False
+        self, config: RoomConfig, readings: list[Reading], now: float, *, now_level: bool = False
     ) -> Evaluation:
         """Evaluate the sensors and move the level (Auto mode).
 

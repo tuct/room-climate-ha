@@ -23,8 +23,8 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.room_climate.const import DOMAIN, LEVOIT_DOMAIN
-from custom_components.room_climate.groups import LEVOIT_STORAGE_KEY
 from custom_components.room_climate.handover import ISSUE_LEVOIT_TOO_OLD
+from custom_components.room_climate.rooms import LEVOIT_STORAGE_KEY
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import Platform

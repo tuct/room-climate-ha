@@ -1,6 +1,6 @@
 """Purifier groups in Home Assistant: stored groups and the loop that runs them.
 
-The rules (levels, speed mapping, hold, rising fast) are in groups_logic.py.
+The rules (levels, speed mapping, hold, rising fast) are in rooms_logic.py.
 Here each enabled group follows its sensors and members and puts each member at
 its step for the group level: Off, Sleep, or Manual at a speed (Turbo for the
 Everest Air's top one). Turned off (its switch, its fan, the power button),
@@ -63,7 +63,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.percentage import ranged_value_to_percentage
 
 from .const import DOMAIN, KIND_PURIFIER, LEVOIT_DOMAIN
-from .groups_logic import (
+from .rooms_logic import (
     AQI,
     COMBINE_AVG,
     COMBINE_MEDIAN,
@@ -78,12 +78,12 @@ from .groups_logic import (
     STEP_OFF,
     STEP_SLEEP,
     Evaluation,
-    GroupConfig,
-    GroupError,
-    GroupSensor,
     History,
     LevelKeeper,
     Reading,
+    RoomConfig,
+    RoomError,
+    RoomSensor,
     Step,
     air_quality,
     evaluate,
@@ -107,7 +107,7 @@ LEVOIT_STORAGE_KEY = f"{LEVOIT_DOMAIN}.groups"
 TICK = timedelta(seconds=30)
 
 # a group added (its entities are created)
-SIGNAL_GROUPS = f"{DOMAIN}_groups"
+SIGNAL_ROOMS = f"{DOMAIN}_groups"
 
 ERR_NOT_FOUND = "not_found"
 
@@ -140,12 +140,12 @@ STATUS_NO_SENSORS = "no_sensors"  # no sensor with a number: never takes control
 OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 
-def signal_group(group_id: str) -> str:
+def signal_room(group_id: str) -> str:
     """Dispatcher signal: this group's config or state changed."""
     return f"{DOMAIN}_group_{group_id}"
 
 
-def group_identifier(group_id: str) -> tuple[str, str]:
+def room_identifier(group_id: str) -> tuple[str, str]:
     """Device registry identifier of a group's device."""
     return (DOMAIN, f"group_{group_id}")
 
@@ -168,7 +168,7 @@ class Purifier:
     model: str | None
     device_id: str
     area_id: str | None
-    sensors: tuple[GroupSensor, ...]
+    sensors: tuple[RoomSensor, ...]
     cadr: str | None = None  # its CADR sensor
 
 
@@ -242,7 +242,7 @@ def _at_step(state: State, step: Step) -> bool:
     return isinstance(step, int) and _at_speed(state, step)
 
 
-def step_of(hass: HomeAssistant, config: GroupConfig, member: str, level: int) -> Step | None:
+def step_of(hass: HomeAssistant, config: RoomConfig, member: str, level: int) -> Step | None:
     """A member's step for a group level, from its fan's speeds and presets now."""
     state = hass.states.get(member)
     speeds = _fan_speeds(state) if state else speed_count(None)
@@ -250,7 +250,7 @@ def step_of(hass: HomeAssistant, config: GroupConfig, member: str, level: int) -
     return member_step(level, speeds, sleep, config.speeds_of(member))
 
 
-class GroupManager:
+class RoomManager:
     """The purifier groups: stored config, one runner per group."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, index: DeviceIndex) -> None:
@@ -259,9 +259,9 @@ class GroupManager:
         self.entry = entry
         self.index = index
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-        self.groups: dict[str, GroupConfig] = {}
+        self.rooms: dict[str, RoomConfig] = {}
         self.dismissed_areas: list[str] = []
-        self._runners: dict[str, GroupRunner] = {}
+        self._runners: dict[str, RoomRunner] = {}
         self._listeners: list[Callable[[], None]] = []
         self._started = False
 
@@ -283,21 +283,21 @@ class GroupManager:
         for raw in data.get("groups", []):
             try:
                 config = parse_config(raw, check_members=False)
-            except GroupError as err:
+            except RoomError as err:
                 _LOGGER.warning("Skipping a stored purifier group: %s", err)
                 continue
             if config.id:
-                self.groups[config.id] = config
+                self.rooms[config.id] = config
         self.dismissed_areas = [a for a in data.get("dismissed_areas", []) if isinstance(a, str)]
         if first_start:
-            if self.groups:
-                _LOGGER.info("Took over %d purifier groups from Levoit ESPHome", len(self.groups))
+            if self.rooms:
+                _LOGGER.info("Took over %d purifier groups from Levoit ESPHome", len(self.rooms))
             await self._async_save()
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:
         return {
-            "groups": [config.as_dict() for config in self.groups.values()],
+            "groups": [config.as_dict() for config in self.rooms.values()],
             "dismissed_areas": self.dismissed_areas,
         }
 
@@ -310,7 +310,7 @@ class GroupManager:
     def async_start(self, _hass: HomeAssistant | None = None) -> None:
         """Run every group (once Home Assistant has started)."""
         self._started = True
-        for config in self.groups.values():
+        for config in self.rooms.values():
             self._start_runner(config)
 
     @callback
@@ -342,8 +342,8 @@ class GroupManager:
         self._runners.clear()
 
     @callback
-    def _start_runner(self, config: GroupConfig) -> None:
-        runner = GroupRunner(self, config)
+    def _start_runner(self, config: RoomConfig) -> None:
+        runner = RoomRunner(self, config)
         self._runners[config.id] = runner
         runner.start()
 
@@ -357,7 +357,7 @@ class GroupManager:
     def async_notify(self, group_id: str | None = None) -> None:
         """A group (or the list) changed: entities and panels follow."""
         if group_id is not None:
-            async_dispatcher_send(self.hass, signal_group(group_id))
+            async_dispatcher_send(self.hass, signal_room(group_id))
         for listener in list(self._listeners):
             listener()
 
@@ -381,7 +381,7 @@ class GroupManager:
                 device_id=device.id,
                 area_id=device.area_id,
                 sensors=tuple(
-                    GroupSensor(controls[key], kind)
+                    RoomSensor(controls[key], kind)
                     for key, kind in SENSOR_KEYS.items()
                     if key in controls
                 ),
@@ -397,7 +397,7 @@ class GroupManager:
         self.async_notify()
 
     @callback
-    def cadr_sensors(self, config: GroupConfig) -> tuple[str, ...]:
+    def cadr_sensors(self, config: RoomConfig) -> tuple[str, ...]:
         """The CADR sensors of a group's purifiers."""
         fans = self.purifiers()
         return tuple(c for m in config.members if m in fans and (c := fans[m].cadr))
@@ -409,7 +409,7 @@ class GroupManager:
         A sensor type counts once the group has a sensor of it (with a value or
         not); CADR once one of its purifiers has a CADR sensor.
         """
-        if (config := self.groups.get(group_id)) is None:
+        if (config := self.rooms.get(group_id)) is None:
             return []
         kinds = [t for t in SENSOR_TYPES if any(s.type == t for s in config.sensors)]
         runner = self._runners.get(group_id)
@@ -418,32 +418,30 @@ class GroupManager:
         return kinds
 
     @callback
-    def _with_sensors(self, config: GroupConfig, fans: dict[str, Purifier]) -> GroupConfig:
+    def _with_sensors(self, config: RoomConfig, fans: dict[str, Purifier]) -> RoomConfig:
         """The config with its members' sensors picked (minus removed ones)."""
         auto = [s for member in config.members if member in fans for s in fans[member].sensors]
         return replace(config, sensors=merge_sensors(auto, config.sensors, config.removed_sensors))
 
     @callback
-    def group_of(self, entity_id: str) -> GroupConfig | None:
+    def group_of(self, entity_id: str) -> RoomConfig | None:
         """The group a purifier is in."""
-        return next((g for g in self.groups.values() if entity_id in g.members), None)
+        return next((g for g in self.rooms.values() if entity_id in g.members), None)
 
     # ---- changes from the panel and the switch ----
 
-    async def async_save_group(self, data: dict[str, Any]) -> GroupConfig:
-        """Create or change a group; raises GroupError."""
+    async def async_save_group(self, data: dict[str, Any]) -> RoomConfig:
+        """Create or change a group; raises RoomError."""
         config = parse_config(data)
         fans = self.purifiers()
         if unknown := [m for m in config.members if m not in fans]:
-            raise GroupError(
-                ERR_MEMBERS, f"Not a purifier Room Climate knows: {', '.join(unknown)}"
-            )
-        if config.id and config.id not in self.groups:
-            raise GroupError(ERR_NOT_FOUND, "Unknown group")
+            raise RoomError(ERR_MEMBERS, f"Not a purifier Room Climate knows: {', '.join(unknown)}")
+        if config.id and config.id not in self.rooms:
+            raise RoomError(ERR_NOT_FOUND, "Unknown group")
         group_id = config.id or uuid4().hex
-        for other in self.groups.values():
+        for other in self.rooms.values():
             if other.id != group_id and (taken := set(other.members) & set(config.members)):
-                raise GroupError(
+                raise RoomError(
                     ERR_MEMBERS, f"Already in the group {other.name}: {', '.join(sorted(taken))}"
                 )
         config = self._with_sensors(replace(config, id=group_id), fans)
@@ -455,27 +453,27 @@ class GroupManager:
         await self.async_change(group_id, enabled=enabled)
 
     async def async_change(self, group_id: str, **changes: Any) -> None:
-        """Change some settings of a group (its switch and fan); raises GroupError."""
-        if (config := self.groups.get(group_id)) is None:
-            raise GroupError(ERR_NOT_FOUND, "Unknown group")
+        """Change some settings of a group (its switch and fan); raises RoomError."""
+        if (config := self.rooms.get(group_id)) is None:
+            raise RoomError(ERR_NOT_FOUND, "Unknown group")
         changed = parse_config({**config.as_dict(), **changes}, check_members=False)
         if changed != config:
             await self._async_apply(changed)
 
-    async def _async_apply(self, config: GroupConfig) -> None:
-        old = self.groups.get(config.id)
-        self.groups[config.id] = config
+    async def _async_apply(self, config: RoomConfig) -> None:
+        old = self.rooms.get(config.id)
+        self.rooms[config.id] = config
         if (runner := self._runners.get(config.id)) is not None:
             await runner.async_update_config(config)
         elif self._started:
             self._start_runner(config)
         await self._async_save()
         if old is None:
-            async_dispatcher_send(self.hass, SIGNAL_GROUPS)
+            async_dispatcher_send(self.hass, SIGNAL_ROOMS)
         elif old.name != config.name:
             dev_reg = dr.async_get(self.hass)
             if device := dev_reg.async_get_device_by_identifier(
-                group_identifier(config.id), self.entry.entry_id
+                room_identifier(config.id), self.entry.entry_id
             ):
                 dev_reg.async_update_device(device.id, name=config.name)
         self.async_notify(config.id)
@@ -486,22 +484,22 @@ class GroupManager:
         The sensors' level is taken at once (no hold time) and purifiers paused
         after a change by hand are set again.
         """
-        if group_id not in self.groups:
-            raise GroupError(ERR_NOT_FOUND, "Unknown group")
+        if group_id not in self.rooms:
+            raise RoomError(ERR_NOT_FOUND, "Unknown group")
         if (runner := self._runners.get(group_id)) is not None:
             await runner.async_apply_now()
 
     async def async_delete_group(self, group_id: str) -> None:
         """Delete a group; its purifiers stay as they are."""
-        if group_id not in self.groups:
-            raise GroupError(ERR_NOT_FOUND, "Unknown group")
+        if group_id not in self.rooms:
+            raise RoomError(ERR_NOT_FOUND, "Unknown group")
         if (runner := self._runners.pop(group_id, None)) is not None:
             await runner.async_release()
-        del self.groups[group_id]
+        del self.rooms[group_id]
         await self._async_save()
         dev_reg = dr.async_get(self.hass)
         if device := dev_reg.async_get_device_by_identifier(
-            group_identifier(group_id), self.entry.entry_id
+            room_identifier(group_id), self.entry.entry_id
         ):
             dev_reg.async_remove_device(device.id)
         self.async_notify()
@@ -518,7 +516,7 @@ class GroupManager:
     @callback
     def state(self, group_id: str) -> dict[str, Any]:
         """Status, level, reason, members and air quality of a group."""
-        config = self.groups[group_id]
+        config = self.rooms[group_id]
         runner = self._runners.get(group_id)
         state = runner.state() if runner is not None else self._idle_state(config)
         quality = air_quality(config, readings_of(self.hass, config))
@@ -536,7 +534,7 @@ class GroupManager:
         return state
 
     @staticmethod
-    def _idle_state(config: GroupConfig) -> dict[str, Any]:
+    def _idle_state(config: RoomConfig) -> dict[str, Any]:
         """The state of a group that does not run yet (Home Assistant starting)."""
         return {
             "status": STATUS_PAUSED if not config.enabled else STATUS_WATCHING,
@@ -598,7 +596,7 @@ def speeds_of(hass: HomeAssistant, entity_id: str) -> int:
     return _fan_speeds(state) if state else speed_count(None)
 
 
-def readings_of(hass: HomeAssistant, config: GroupConfig) -> list[Reading]:
+def readings_of(hass: HomeAssistant, config: RoomConfig) -> list[Reading]:
     """The group's sensors now."""
     return [
         Reading(s.entity_id, s.type, _number(hass.states.get(s.entity_id))) for s in config.sensors
@@ -618,7 +616,7 @@ def _name(hass: HomeAssistant, entity_id: str) -> str:
     return state.name if state else entity_id
 
 
-def describe(hass: HomeAssistant, config: GroupConfig, result: Evaluation | None) -> str | None:
+def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None) -> str | None:
     """Why the group runs at its level: the worst sensor type (or one rising fast)."""
     if config.mode == MODE_MANUAL:
         return f"Manual level {config.manual_level}"
@@ -641,10 +639,10 @@ def describe(hass: HomeAssistant, config: GroupConfig, result: Evaluation | None
     return f"{TYPE_LABELS[worst.type]} {value} ({source})"
 
 
-class GroupRunner:
+class RoomRunner:
     """One group's control loop."""
 
-    def __init__(self, manager: GroupManager, config: GroupConfig) -> None:
+    def __init__(self, manager: RoomManager, config: RoomConfig) -> None:
         """Initialize."""
         self.hass = manager.hass
         self.manager = manager
@@ -748,7 +746,7 @@ class GroupRunner:
         _LOGGER.debug("%s changed by hand: group %s pauses it", member, self.config.name)
         self.manager.async_notify(self.config.id)
 
-    async def async_update_config(self, config: GroupConfig) -> None:
+    async def async_update_config(self, config: RoomConfig) -> None:
         """New settings; members that left are let go (they stay as they are).
 
         Turned off, the group turns its purifiers off: off means off, also for

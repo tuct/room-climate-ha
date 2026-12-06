@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.core import HomeAssistant
 
-from .group_entity import GroupEntity, async_add_per_group
+from .room_entity import RoomEntity, async_add_per_room
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from . import RoomClimateConfigEntry
-    from .groups import GroupManager
+    from .rooms import RoomManager
 
 PARALLEL_UPDATES = 0
 
@@ -25,25 +25,25 @@ async def async_setup_entry(
 ) -> None:
     """Set up the active sensor per purifier group."""
     entry.async_on_unload(
-        async_add_per_group(
-            entry.runtime_data.groups,
+        async_add_per_room(
+            entry.runtime_data.rooms,
             async_add_entities,
-            lambda manager, group_id: [GroupActiveSensor(manager, group_id)],
+            lambda manager, group_id: [RoomActiveSensor(manager, group_id)],
         )
     )
 
 
-class GroupActiveSensor(GroupEntity, BinarySensorEntity):
+class RoomActiveSensor(RoomEntity, BinarySensorEntity):
     """On while the group runs at a level above 0."""
 
     _attr_translation_key = "group_active"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 
-    def __init__(self, manager: GroupManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, group_id: str) -> None:
         """Initialize."""
         super().__init__(manager, group_id, "active")
 
     @property
     def is_on(self) -> bool:
         """Level above 0."""
-        return self.purifier_group is not None and self.group_state["level"] > 0
+        return self.room is not None and self.room_state["level"] > 0

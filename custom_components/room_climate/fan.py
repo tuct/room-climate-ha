@@ -18,14 +18,14 @@ from homeassistant.util.percentage import (
     ranged_value_to_percentage,
 )
 
-from .group_entity import GroupEntity, async_add_per_group
-from .groups_logic import MAX_LEVEL, MODE_AUTO, MODE_MANUAL, GroupError
+from .room_entity import RoomEntity, async_add_per_room
+from .rooms_logic import MAX_LEVEL, MODE_AUTO, MODE_MANUAL, RoomError
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
     from . import RoomClimateConfigEntry
-    from .groups import GroupManager
+    from .rooms import RoomManager
 
 PARALLEL_UPDATES = 0
 
@@ -41,15 +41,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up the fan per purifier group."""
     entry.async_on_unload(
-        async_add_per_group(
-            entry.runtime_data.groups,
+        async_add_per_room(
+            entry.runtime_data.rooms,
             async_add_entities,
-            lambda manager, group_id: [GroupFan(manager, group_id)],
+            lambda manager, group_id: [RoomFan(manager, group_id)],
         )
     )
 
 
-class GroupFan(GroupEntity, FanEntity):
+class RoomFan(RoomEntity, FanEntity):
     """A purifier group as one fan: on / off, Auto / Manual and 4 speeds."""
 
     _attr_name = None  # the group's name
@@ -62,20 +62,20 @@ class GroupFan(GroupEntity, FanEntity):
         | FanEntityFeature.TURN_OFF
     )
 
-    def __init__(self, manager: GroupManager, group_id: str) -> None:
+    def __init__(self, manager: RoomManager, group_id: str) -> None:
         """Initialize."""
         super().__init__(manager, group_id, "fan")
 
     @property
     def is_on(self) -> bool | None:
         """On while the group controls its purifiers."""
-        group = self.purifier_group
+        group = self.room
         return group.enabled if group else None
 
     @property
     def preset_mode(self) -> str | None:
         """Auto (the sensors pick the level) or Manual."""
-        group = self.purifier_group
+        group = self.room
         if group is None:
             return None
         return PRESET_MANUAL if group.mode == MODE_MANUAL else PRESET_AUTO
@@ -83,18 +83,18 @@ class GroupFan(GroupEntity, FanEntity):
     @property
     def percentage(self) -> int | None:
         """The level the purifiers run at: the manual level, or the sensors' level in Auto."""
-        group = self.purifier_group
+        group = self.room
         if group is None:
             return None
         if not group.enabled:
             return 0
-        level = group.manual_level if group.mode == MODE_MANUAL else self.group_state["level"]
+        level = group.manual_level if group.mode == MODE_MANUAL else self.room_state["level"]
         return ranged_value_to_percentage(SPEED_RANGE, level) if level else 0
 
     async def _async_change(self, **changes: Any) -> None:
         try:
             await self._manager.async_change(self._group_id, **changes)
-        except GroupError as err:
+        except RoomError as err:
             raise HomeAssistantError(str(err)) from err
 
     @staticmethod
