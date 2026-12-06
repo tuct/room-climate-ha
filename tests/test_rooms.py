@@ -222,18 +222,18 @@ async def test_group_takes_over_and_steps_down(
 
     await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "4"
-    # 4 and 3 speeds for 5 levels: one each, the levels above stay at the top
-    assert calls == []
-    await _later(hass, freezer, 10)
-    assert hass.states.get(LEVEL).state == "3"
-    assert calls == [("turn_on", "fan.bedroom", {"percentage": 75})]  # living stays on 3
-    calls.clear()
-    await _later(hass, freezer, 10)
-    assert hass.states.get(LEVEL).state == "2"
+    # the top speed is for level 5 only: 4 speeds 1, 2, 3, 3, 4; 3 speeds 1, 2, 2, 2, 3
     assert calls == [
-        ("turn_on", "fan.bedroom", {"percentage": 50}),
+        ("turn_on", "fan.bedroom", {"percentage": 75}),
         ("turn_on", "fan.living", {"percentage": 66}),
     ]
+    calls.clear()
+    await _later(hass, freezer, 10)
+    assert hass.states.get(LEVEL).state == "3"
+    assert calls == []  # both stay
+    await _later(hass, freezer, 10)
+    assert hass.states.get(LEVEL).state == "2"
+    assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]  # living stays on 2
     calls.clear()
     await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "1"
@@ -295,7 +295,7 @@ async def test_manual_change_pauses_that_member(
     assert calls == []  # not set back
     assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.living"]
 
-    _pm(hass, 20)  # good air, level 2: a level down per hold (4 and 3 keep living on 3)
+    _pm(hass, 20)  # good air, level 2: a level down per hold (living on 2 from level 4)
     for _ in range(3):
         await _later(hass, freezer, 5)
     assert hass.states.get(LEVEL).state == "2"
@@ -434,7 +434,7 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
     ]
     assert preview["members"] == [
         {"entity_id": "fan.bedroom", "speeds": 4, "speed": 3},
-        {"entity_id": "fan.living", "speeds": 3, "speed": 3},
+        {"entity_id": "fan.living", "speeds": 3, "speed": 2},
     ]
     assert calls == []  # a preview changes nothing
 

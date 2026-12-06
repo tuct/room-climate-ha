@@ -76,7 +76,7 @@ SOURCE_MANUAL = "manual"  # added by the user
 
 # air quality: hands off, or Auto in one of three profiles
 AQ_MANUAL = "manual"  # the room lets go: each purifier runs as it is set
-AQ_QUIET = "quiet"  # one level lower, never 5
+AQ_QUIET = "quiet"  # one level lower, never 5: never the top speed; from Sleep
 AQ_NORMAL = "normal"
 AQ_FAST = "fast"  # one level higher
 AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
@@ -660,20 +660,32 @@ def profile_level(quality: int | None, aq_mode: str) -> int:
 
 
 def member_step(
-    level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, levels: int = MAX_LEVEL
+    level: int,
+    speeds: int,
+    has_sleep: bool,
+    rng: MemberSpeeds,
+    levels: int = MAX_LEVEL,
+    *,
+    top_alone: bool = True,
+    quiet: bool = False,
 ) -> Step | None:
     """The purifier's step for a room level; None at level 0 (let go).
 
     `levels`: how many levels the range spreads over, the room's 5; a
     humidifier's mist spreads the humidity levels, HUM_MAX_LEVEL.
 
-    Level 1 runs at the lowest step and level 5 at the highest. With as many
-    steps in the range as levels or fewer, each level takes the next step and
-    the rest stay at the highest (s..3: Sleep, 1, 2, 3, 3; 1..2: 1, 2, 2, 2, 2).
-    With more, levels 2 to 4 are spread evenly by speed, Sleep counting as 0.5,
-    and rounded up to a step, so the bigger jumps are on the left (0..6: Off, 2,
-    3, 5, 6). A range the purifier cannot do is narrowed: Sleep without a Sleep preset
-    is speed 1, speeds above its fastest are its fastest.
+    Level 1 runs at the lowest step and the last level at the highest. With
+    `top_alone` (a purifier) only the last level runs at the highest: Normal
+    runs a purifier's top speed for hazardous air only, Fast for bad and
+    hazardous, Quiet (never level 5) never. With as many steps in the range
+    as levels or fewer, each level takes the next step (s..3: Sleep, 1, 2, 2,
+    3; 1..2: 1, 1, 1, 1, 2; without `top_alone`, as a humidifier's mist: the
+    rest at the highest, 1..3: 1, 2, 3, 3). With more, the levels in between
+    are spread evenly by speed, Sleep counting as 0.5, and rounded up to a
+    step, so the bigger jumps are on the left (0..6: Off, 2, 3, 5, 6). A
+    range the purifier cannot do is narrowed: Sleep without a Sleep preset is
+    speed 1, speeds above its fastest are its fastest. `quiet`: the room's
+    Quiet starts at Sleep where the purifier has it, below a lowest speed.
     """
     if level <= 0:
         return None
@@ -683,16 +695,25 @@ def member_step(
     low: Step = rng.lowest
     if low == STEP_SLEEP and not has_sleep:
         low = 1
+    if quiet and has_sleep and isinstance(low, int):
+        low = STEP_SLEEP
     if isinstance(low, int):
         low = min(low, high)
     steps = ladder[ladder.index(low) : ladder.index(high) + 1]
     index = min(level, levels) - 1
-    if len(steps) <= levels:
+    if top_alone and len(steps) > 1:
+        if index == levels - 1:
+            return steps[-1]
+        below = steps[:-1]  # the levels below the last never reach the highest
+        if len(below) <= levels - 1:
+            return below[min(index, len(below) - 1)]
+    elif len(steps) <= levels:
         return steps[min(index, len(steps) - 1)]
     # the step at or above lowest + index * (highest - lowest) / (levels - 1)
     v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), levels - 1
     target = v0 * gaps + index * (v1 - v0)
-    return next(step for step in steps if _step_value(step) * gaps >= target)
+    step = next(step for step in steps if _step_value(step) * gaps >= target)
+    return steps[-2] if top_alone and step == steps[-1] and index < levels - 1 else step
 
 
 def type_level(config: RoomConfig, kind: str, value: float) -> int:
