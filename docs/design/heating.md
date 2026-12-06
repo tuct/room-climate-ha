@@ -13,7 +13,7 @@ doing about it. Windows and presence are not in a room at all.
 - **Heating is already scheduled,** by the boiler, the heat pump or the
   thermostats themselves. Room Climate doesn't need a second schedule; it
   needs to show what the heating does.
-- **A/C is usually switched by hand:** power, mode, and the target in Auto.
+- **A/C is usually switched by hand:** power, mode and the target.
 - **Adding a thermostat should be as easy as adding a purifier:** the
   common ones work without a step, the rest are mapped in a few clicks.
 - **Some heating systems can only be read** from Home Assistant, or only
@@ -47,9 +47,15 @@ doing about it. Windows and presence are not in a room at all.
 - **A room has one heating thermostat,** its main one: a room-level
   thermostat where the system has one (a Bosch room climate control, a
   wall thermostat), else one of the room's radiator valves. Its state is
-  the room's heating.
-- **A/C is controlled:** power, mode, and the target while the A/C is in
-  Auto.
+  the room's heating. A heating circuit, which heats several rooms, is not
+  a room's main thermostat for now.
+- **Doubles are allowed, the wrapper is preferred.** A Versatile or Better
+  Thermostat and the radiator valve it wraps are both devices, each with
+  its page. Where a room picks one, the wrapper is suggested, since it is
+  the one that regulates. The same goes for a Bosch room climate control
+  and its valves on Zigbee: the room climate control is suggested.
+- **A/C is controlled:** power, mode, and the target in Auto, Cool and
+  Heat.
 - **A thermostat's reading is a room temperature sensor,** brought along
   like a purifier's PM2.5: picked already, and removable.
 - **Windows and presence are new sensor types** in a room, with one binary
@@ -116,6 +122,8 @@ Per device, from the profile, and changeable on the device page:
   - from the same device, by device_class: battery, humidity, a `window`
     binary sensor (as `binary_sensor.window_open`).
 - **Options, from the entity:** `type` from its modes; `room_level` no.
+- **Wrappers:** an entity of `versatile_thermostat` or `better_thermostat`
+  counts as a wrapper, so a room suggests it before a valve.
 
 **`bosch_shc`,** as the core integration documents it, to be confirmed
 against a fixture from a real system:
@@ -169,9 +177,9 @@ On the A/C's device page, and in its room:
 - **Power:** `climate.turn_on` and `climate.turn_off`.
 - **Mode:** the A/C's own `hvac_modes` (cool, heat, dry, fan, auto,
   heat_cool), with `climate.set_hvac_mode`.
-- **Target:** − and + while the mode is `auto` (or `heat_cool`, as a range),
-  with `climate.set_temperature`. In the other modes the target is shown
-  only.
+- **Target:** − and + in `auto`, `cool` and `heat`, and as a range in
+  `heat_cool` where the A/C has one, with `climate.set_temperature`. In
+  `dry` and `fan_only` there is no target to set.
 - **Writes may go through a cloud:**
   - the page shows the new value as *sending…* until the entity reports
     it;
@@ -184,8 +192,10 @@ On the A/C's device page, and in its room:
 
 - **Heating:** the room's main thermostat (`thermostat`), one device of
   type `heating`:
-  - **Suggested:** the area's room-level thermostat; else the area's only
+  - **Suggested:** the area's room-level thermostat; else a wrapper (a
+    Versatile or Better Thermostat) in the area; else the area's only
     heating thermostat; else the user picks one of the area's valves.
+    Heating circuits are not offered.
   - **Its state is the room's heating:** *heating*, *idle* or *off*, its
     target, and *override* where it shows one.
   - **The other valves in the area** are not part of the room. A
@@ -285,18 +295,8 @@ next to its entity id.
     themselves.
   - **Presence:** Quiet while someone is in, Normal or Fast while the room
     is empty.
+- **A heating circuit as the main thermostat of several rooms.**
 - **Schedules** for air and humidity (see [Later](rooms.md#later)).
-
-## Open questions
-
-1. **Doubles:**
-   - a Versatile or Better Thermostat wraps a radiator valve, and both are
-     `climate` entities. Should the generic profile skip the wrapped one?
-   - the same for a Bosch room climate control and its valves on Zigbee.
-2. **Heating circuits:** a circuit heats several rooms. Can it be the main
-   thermostat of more than one room?
-3. **A/C target:** only in Auto, or also in Cool and Heat, where most A/C
-   units take one too?
 
 ## PRs, in order
 
@@ -322,7 +322,7 @@ Thermostats build on the device PRs in [devices.md](devices.md#prs-in-order):
    - readings as room temperature sensors (attribute sensors);
    - `sensor.<room>_heating`;
    - the tile, the room's page and the history.
-6. **A/C controls:** power, mode and the target in Auto, with the
+6. **A/C controls:** power, mode and the target, with the
    confirmation, on the device page and in the room.
 7. **The `bosch_shc` profile,** with a fixture from a real system.
 8. **Thermostats in mapping by hand.**
