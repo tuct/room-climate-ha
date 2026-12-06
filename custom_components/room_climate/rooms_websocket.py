@@ -110,6 +110,7 @@ def _from_group(manager: RoomManager, data: dict[str, Any]) -> dict[str, Any]:
             data["aq_mode"] = AQ_NORMAL
     if existing is not None:
         data.setdefault("levels_from", existing.levels_from)
+        data.setdefault("area_id", existing.area_id)
     return data
 
 

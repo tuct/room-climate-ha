@@ -41,6 +41,8 @@ async def async_setup_entry(
 class RoomActiveSensor(RoomEntity, BinarySensorEntity):
     """On while the room runs at a level above 0."""
 
+    _platform_domain = "binary_sensor"
+
     _attr_translation_key = "group_active"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
 

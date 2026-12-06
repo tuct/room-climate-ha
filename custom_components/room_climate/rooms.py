@@ -609,19 +609,24 @@ class RoomManager:
         }
         ent_reg, dev_reg = er.async_get(self.hass), dr.async_get(self.hass)
         sensors: dict[str, dict[str, Any]] = {}
-        for entity in ent_reg.entities.values():
+        # the area's entities, and those of its devices that have no area of their own
+        candidates = [
+            *er.async_entries_for_area(ent_reg, area_id),
+            *(
+                entity
+                for device in dr.async_entries_for_area(dev_reg, area_id)
+                for entity in er.async_entries_for_device(ent_reg, device.id)
+                if entity.area_id is None
+            ),
+        ]
+        for entity in candidates:
             if (
                 entity.domain != "sensor"
                 or entity.disabled_by is not None
                 or entity.platform == DOMAIN
                 or entity.entity_id in own
+                or entity.entity_id in sensors
             ):
-                continue
-            entity_area = entity.area_id
-            if entity_area is None and entity.device_id:
-                device = dev_reg.async_get(entity.device_id)
-                entity_area = device.area_id if device else None
-            if entity_area != area_id:
                 continue
             state = self.hass.states.get(entity.entity_id)
             if state is None or state.attributes.get("state_class") != "measurement":

@@ -150,6 +150,8 @@ VOC_DEVICE_CLASSES = {
 class RoomLevelSensor(RoomEntity, SensorEntity):
     """A room's level: 1-4, or 0 while it lets go (no sensor value, Manual, off)."""
 
+    _platform_domain = "sensor"
+
     _attr_translation_key = "group_level"
     _attr_icon = "mdi:air-purifier"
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -186,6 +188,8 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
     reads the same in Manual or with the room off.
     """
 
+    _platform_domain = "sensor"
+
     _attr_translation_key = "group_air_quality"
     _attr_icon = "mdi:air-filter"
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -218,6 +222,8 @@ class RoomValueSensor(RoomEntity, SensorEntity):
     lowest), with their min, max and average. CADR is the sum of its
     purifiers'.
     """
+
+    _platform_domain = "sensor"
 
     def __init__(self, manager: RoomManager, room_id: str, key: str) -> None:
         """Initialize."""
@@ -295,6 +301,8 @@ class RoomValueSensor(RoomEntity, SensorEntity):
 
 class RoomAqiSensor(RoomEntity, SensorEntity):
     """A room's US AQI, 0-500, from its PM2.5 and PM10 over the last 10 minutes."""
+
+    _platform_domain = "sensor"
 
     _attr_translation_key = "room_aqi"
     _attr_device_class = SensorDeviceClass.AQI

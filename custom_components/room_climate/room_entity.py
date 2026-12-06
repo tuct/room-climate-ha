@@ -12,10 +12,20 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import slugify
 
 from .const import DOMAIN
 from .rooms import SIGNAL_ROOMS, RoomManager, room_identifier, room_unique_id, signal_room
 from .rooms_logic import RoomConfig
+
+# a new entity's object id after the room's name, as the groups' had them:
+# Home Assistant would put the area's name first, and a room is named as its area
+OBJECT_ID_SUFFIXES = {
+    "fan": "",
+    "pm25": "pm2_5",
+    "aqi": "aqi_index",
+    "room_aqi": "aqi",
+}
 
 
 class RoomEntity(Entity):
@@ -23,6 +33,7 @@ class RoomEntity(Entity):
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    _platform_domain: str  # its platform: the entity id a new one gets
 
     def __init__(self, manager: RoomManager, room_id: str, key: str) -> None:
         """Initialize."""
@@ -30,6 +41,9 @@ class RoomEntity(Entity):
         self._room_id = room_id
         self._attr_unique_id = room_unique_id(room_id, key)
         config = manager.rooms[room_id]
+        suffix = OBJECT_ID_SUFFIXES.get(key, key)
+        object_id = "_".join(p for p in (slugify(manager.room_name(config)), suffix) if p)
+        self.entity_id = f"{self._platform_domain}.{object_id}"
         self._attr_device_info = DeviceInfo(
             identifiers={room_identifier(room_id)},
             name=manager.room_name(config),

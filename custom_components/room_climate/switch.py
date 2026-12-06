@@ -42,6 +42,8 @@ async def async_setup_entry(
 class RoomControlSwitch(RoomEntity, SwitchEntity):
     """Whether the room controls its purifiers; automations can pause a room."""
 
+    _platform_domain = "switch"
+
     _attr_translation_key = "group_control"
 
     def __init__(self, manager: RoomManager, room_id: str) -> None:

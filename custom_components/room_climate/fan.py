@@ -56,6 +56,8 @@ async def async_setup_entry(
 class RoomFan(RoomEntity, FanEntity):
     """A room's air quality as one fan: on / off, its mode, and its level as speed."""
 
+    _platform_domain = "fan"
+
     _attr_name = None  # the room's name
     _attr_preset_modes: ClassVar[list[str]] = list(PRESETS.values())
     _attr_speed_count = MAX_LEVEL
