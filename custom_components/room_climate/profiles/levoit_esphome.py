@@ -52,7 +52,7 @@ from ..const import (
     PHILIPS_MODELS,
     SOURCE_LEVOIT_ESPHOME,
 )
-from ..contract import OPTIONS
+from ..contract import default_options
 from ..controls import match_controls, page_supported
 from .base import ClimateDevice, Profile
 
@@ -111,9 +111,8 @@ _MODEL_OPTIONS: dict[str, frozenset[str]] = {
 
 
 def options_of(model: str | None) -> dict[str, bool]:
-    """A model's options: every option, on where the model has it."""
-    on = _MODEL_OPTIONS.get(model or "", frozenset())
-    return {key: key in on for key in OPTIONS}
+    """A model's options: every option of its kind, on where the model has it."""
+    return default_options(kind_of(model), _MODEL_OPTIONS.get(model or "", frozenset()))
 
 
 def kind_of(model: str | None) -> str:

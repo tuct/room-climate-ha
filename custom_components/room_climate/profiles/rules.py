@@ -30,7 +30,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import slugify
 
 from ..const import SOURCE_LEVOIT_ESPHOME
-from ..contract import OPTIONS, ROLES, missing_required
+from ..contract import ROLES, default_options, missing_required
 from .base import ClimateDevice, Profile
 
 if TYPE_CHECKING:
@@ -168,7 +168,7 @@ class RuleProfile(Profile):
                     if mac and any(d.mac and d.mac.lower() == mac.lower() for d in twins):
                         continue  # the same unit, flashed: its old record
                     superseded_by = twins[0].id if twins else None
-                options = {key: key in spec.options for key in OPTIONS}
+                options = default_options(spec.kind, spec.options)
                 options.update(record.options)
                 title = device.name_by_user or device.name or device.id
                 main = next((controls[k] for k in _MAIN_ROLES if k in controls), None)

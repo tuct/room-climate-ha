@@ -2,10 +2,12 @@
 
 <!-- made by scripts/contract_doc.py from contract.py: do not edit -->
 
-What a purifier and a humidifier are to Room Climate, role by role. A role is
-filled by one entity of the device. Levoit ESPHome devices fill them by entity
-name; other integrations will fill the same roles. Roles marked *no* under
-Mappable configure Levoit firmware and stay with Levoit devices.
+What a purifier, a humidifier and a thermostat are to Room Climate, role by
+role. A role is filled by one entity of the device. Levoit ESPHome devices fill
+them by entity name; profiles and mapping by hand fill the same roles. Roles
+marked *no* under Mappable configure Levoit firmware and stay with Levoit
+devices. A thermostat is a radiator valve, a room thermostat, a heating circuit
+or an A/C unit.
 
 ## Purifier
 
@@ -133,6 +135,31 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `sensor.firmware_latest` | sensor |  | firmware | The latest firmware version. | yes |
 | `button.firmware_install` | button |  | firmware | Starts the update (device_class update). | yes |
 
+## Thermostat
+
+Required: `climate.climate` or `sensor.current_temperature` with `sensor.target_temperature` or `sensor.current_temperature` with `number.target_temperature`.
+
+| Role | Domain | Required | Section | Meaning | Mappable |
+|---|---|---|---|---|---|
+| `switch.child_lock` | switch |  | display | Child lock: the buttons do nothing. | yes |
+| `sensor.humidity` | sensor |  | hero | Humidity, in %. | yes |
+| `climate.climate` | climate | yes | hero | A climate entity: its mode (hvac_mode), what it does (hvac_action), its target, its own reading and its presets. | yes |
+| `sensor.current_temperature` | sensor | yes | hero | Its own temperature reading (device_class temperature), without a climate entity. | yes |
+| `sensor.target_temperature` | sensor | yes | heating | The target temperature, read only, without a climate entity. | yes |
+| `number.target_temperature` | number | yes | heating | The target temperature as a number, without a climate entity. | yes |
+| `binary_sensor.heating` | binary_sensor |  | hero | On while it heats (calls for heat). | yes |
+| `sensor.hvac_action` | sensor |  | hero | What it does: heating, cooling, idle or off, without a climate entity. | yes |
+| `sensor.mode` | sensor |  | hero | The system's own mode: schedule, manual and so on. | yes |
+| `binary_sensor.override` | binary_sensor |  | heating | On while a target set by hand overrides the schedule. | yes |
+| `sensor.override_until` | sensor |  | heating | When it goes back to the schedule (device_class timestamp). | yes |
+| `switch.boost` | switch |  | boost | Boost on or off, where it is no preset. | yes |
+| `sensor.boost_remaining` | sensor |  | boost | Boost time left. | yes |
+| `switch.eco` | switch |  | boost | Eco on or off, where it is no preset. | yes |
+| `binary_sensor.window_open` | binary_sensor |  | window | On while the device itself sees an open window (device_class window). | yes |
+| `switch.window_detection` | switch |  | window | The device's window detection. | yes |
+| `sensor.valve_position` | sensor |  | valves | How far the valve is open, in %. | yes |
+| `sensor.battery` | sensor |  | info | Battery, in % (device_class battery). | yes |
+
 ## Features
 
 A feature is a named group of optional roles with its own section on the
@@ -150,13 +177,23 @@ device page, shown once its main role is filled.
 | Night light | humidifier | `light.nightlight` |  | yes |
 | Cleaning reminder | humidifier | `switch.cleaning_reminder` | `number.cleaning_interval`, `binary_sensor.cleaning_due`, `button.cleaning_done` | yes |
 | Firmware update | both | `update.firmware`, or `binary_sensor.update_available` | `sensor.firmware_version`, `sensor.firmware_latest`, `button.firmware_install` | yes |
+| Boost | thermostat | `switch.boost` | `sensor.boost_remaining` | yes |
+| Eco | thermostat | `switch.eco` |  | yes |
+| Window detection | thermostat | `binary_sensor.window_open` | `switch.window_detection` | yes |
+| Child lock | thermostat | `switch.child_lock` |  | yes |
+| Valve positions | thermostat | `sensor.valve_position` |  | yes |
 
 ## Options
 
-| Option | Meaning |
-|---|---|
-| `top_speed_turbo` | The highest speed is named Turbo (Eleva 300X, Everest Air). |
-| `timer_needs_power` | A timer can be set only while the unit is on (OasisMist 450S, Classic 300S, Vital Pet Pro). |
+Model behaviour that is no role. A profile sets them, or the mapping.
+
+| Option | Kind | Values | Default | Meaning |
+|---|---|---|---|---|
+| `top_speed_turbo` | both | on, off | off | The highest speed is named Turbo (Eleva 300X, Everest Air). |
+| `timer_needs_power` | both | on, off | off | A timer can be set only while the unit is on (OasisMist 450S, Classic 300S, Vital Pet Pro). |
+| `type` | thermostat | `heating`, `ac` | `heating` | How a room uses it: heating, or an A/C unit, which the room controls. A/C where the climate entity can cool, dry or fan, else heating. |
+| `room_level` | thermostat | on, off | off | It stands for a whole room (a room climate control, a wall thermostat), not one radiator. |
+| `target_step` | thermostat | none, `0.1`, `0.5`, `1` | none | The step of an A/C's - and +, in °C; none: the climate entity's own, else 0.5. |
 
 ## Sections
 
@@ -177,4 +214,8 @@ device page, shown once its main role is filled.
 | self_clean | Self clean |
 | filter | Filter |
 | firmware | Firmware update |
+| heating | The target, and the override of the schedule |
+| boost | Boost and eco |
+| window | Window detection |
+| valves | Valve positions |
 | info | Info |

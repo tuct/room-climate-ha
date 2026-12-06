@@ -35,6 +35,8 @@ def test_parse_a_record() -> None:
     assert section.rows[0].label is None
     assert record.entities == {"switch.bedroom_ion"}
     assert parse_record({}).sections == ()
+    # a correction without a kind may set any option of the contract
+    assert parse_record({"options": {"target_step": 0.5}}).options == {"target_step": 0.5}
 
 
 @pytest.mark.parametrize(
@@ -54,6 +56,13 @@ def test_parse_a_record() -> None:
         },
         {"sections": [{"id": "s", "title": "A"}, {"id": "s", "title": "B"}]},
         {"sections": [{"title": str(i)} for i in range(21)]},
+        # thermostats are in the contract, not mapped by hand yet
+        {"kind": "thermostat", "roles": {"climate.climate": "climate.den"}},
+        # a thermostat's option on a purifier; a flag that is no true or false
+        {"kind": "purifier", "roles": {"fan.fan": "fan.a"}, "options": {"room_level": True}},
+        {"kind": "purifier", "roles": {"fan.fan": "fan.a"}, "options": {"top_speed_turbo": 1}},
+        {"options": {"target_step": 2}},
+        {"options": {"target_step": True}},
     ],
 )
 def test_parse_refuses(data: Any) -> None:

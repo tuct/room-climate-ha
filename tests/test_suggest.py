@@ -212,7 +212,20 @@ async def test_the_contract_for_the_editor(
     assert result["required"]["purifier"] == [["fan.fan"]]
     assert {f["key"] for f in result["features"]} >= {"firmware", "night_light", "self_clean"}
     assert "sleep_profile" not in {f["key"] for f in result["features"]}
-    assert set(result["options"]) == {"top_speed_turbo", "timer_needs_power"}
+    assert set(result["options"]) == {
+        "top_speed_turbo",
+        "timer_needs_power",
+        "type",
+        "room_level",
+        "target_step",
+    }
+    assert result["options"]["type"] == {
+        "kinds": ["thermostat"],
+        "meaning": result["options"]["type"]["meaning"],
+        "values": ["heating", "ac"],
+        "default": "heating",
+    }
+    assert result["required"]["thermostat"][0] == ["climate.climate"]
     assert result["sections"]["firmware"] == "Firmware update"
 
 

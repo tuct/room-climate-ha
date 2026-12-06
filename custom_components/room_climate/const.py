@@ -9,6 +9,7 @@ DOMAIN: Final = "room_climate"
 
 KIND_PURIFIER: Final = "purifier"
 KIND_HUMIDIFIER: Final = "humidifier"
+KIND_THERMOSTAT: Final = "thermostat"  # radiator valves, room thermostats, A/C units
 
 # Profiles: how a device became one of ours
 SOURCE_LEVOIT_ESPHOME: Final = "levoit_esphome"

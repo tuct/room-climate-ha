@@ -3651,12 +3651,14 @@ class RoomClimatePanel extends HTMLElement {
               `<button class="seg${d.kind === k ? " on" : ""}" aria-pressed="${d.kind === k}" data-action="map-kind" data-kind="${k}">${label}</button>`,
           )
           .join("")}</div>`;
+    // the kind's on / off options (a thermostat's are not mapped by hand yet)
     const options = Object.entries(m.contract.options)
+      .filter(([, o]) => o.kinds.includes(d.kind) && o.values.length === 2 && o.values.every((v) => typeof v === "boolean"))
       .map(
-        ([key, text]) =>
+        ([key, o]) =>
           `<label class="mem"><input type="checkbox" data-map-option="${esc(key)}" ${d.options[key] ? "checked" : ""}><span class="mem-text"><b>${esc(
             OPTION_LABELS[key] || key,
-          )}</b><span class="hint">${esc(text)}</span></span></label>`,
+          )}</b><span class="hint">${esc(o.meaning)}</span></span></label>`,
       )
       .join("");
     const unused = m.suggestion.entities.filter((e) => !Object.values(d.roles).includes(e.entity_id)).length;
