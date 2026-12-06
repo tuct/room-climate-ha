@@ -233,7 +233,9 @@ async def test_the_options_turn_a_profile_off_and_on(hass: HomeAssistant) -> Non
     field = next(iter(schema))
     assert field.default() == ["levoit_vesync", "xiaomi"]
 
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {"profiles": ["xiaomi"]})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"profiles": ["xiaomi"]}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.options == {"disabled_profiles": ["levoit_vesync"]}
