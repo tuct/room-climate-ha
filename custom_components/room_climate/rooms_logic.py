@@ -19,6 +19,11 @@ humidifier runs at a mist level between its lowest and highest for it (and a
 warm mist setting per level), like a purifier's speeds. The humidifiers start
 once the room is 2 % below the target and turn off when it reaches it; the
 level goes up at once and down one step per hold time (HumidityKeeper).
+
+Window and presence sensors are shown only: the room's windows are open
+while any of them is (window_state), and it is occupied while a presence
+sensor is on and for its hold time after the last one goes off
+(PresenceKeeper).
 rooms.py runs this against Home Assistant states and services.
 """
 
@@ -45,6 +50,13 @@ VOC = "voc"
 AIR_TYPES = (PM1, PM25, PM10, AQI)
 SENSOR_TYPES = (*AIR_TYPES, TEMPERATURE, HUMIDITY, PRESSURE, CO2, VOC)
 THRESHOLD_TYPES = (PM1, PM25, PM10)
+# on/off sensors: open while any window is, occupied while anyone is seen.
+# Shown only: nothing in the room acts on them yet.
+WINDOW = "window"
+PRESENCE = "presence"
+BINARY_TYPES = (WINDOW, PRESENCE)
+ROOM_SENSOR_TYPES = (*SENSOR_TYPES, *BINARY_TYPES)
+PRESENCE_HOLD_MAX = 240  # minutes
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -205,6 +217,8 @@ class RoomConfig:
     hum_turn_on: bool = True
     hum_respect_manual: bool = True
     hum_manual_pause_min: int = 30
+    # presence: still occupied this long after the last sensor went off
+    presence_hold_min: int = 10
 
     def speeds_of(self, member: str) -> MemberSpeeds:
         """A purifier's range (the default when it has none)."""
@@ -262,6 +276,7 @@ class RoomConfig:
             "hum_turn_on": self.hum_turn_on,
             "hum_respect_manual": self.hum_respect_manual,
             "hum_manual_pause_min": self.hum_manual_pause_min,
+            "presence_hold_min": self.presence_hold_min,
         }
 
 
@@ -344,7 +359,7 @@ def _sensors(data: Any) -> tuple[RoomSensor, ...]:
             raise RoomError(ERR_INVALID, "each sensor needs an entity_id")
         if item.get("type") in LEGACY_TYPES:
             continue
-        kind = _choice(item, "type", "", SENSOR_TYPES)
+        kind = _choice(item, "type", "", ROOM_SENSOR_TYPES)
         source = _choice(item, "source", SOURCE_MANUAL, (SOURCE_AUTO, SOURCE_MANUAL))
         if item["entity_id"] in seen:
             continue
@@ -526,6 +541,7 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_turn_on=_bool(data, "hum_turn_on", True),
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
+        presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
     )
 
 
@@ -938,6 +954,94 @@ class HumidityKeeper:
         elif self.since is None:
             self.since = now
         return HumidityEvaluation(humidity, deficit, target)
+
+
+# ---- windows and presence (shown only) ----
+
+
+@dataclass(frozen=True)
+class Contact:
+    """A window or presence sensor now: on, off, or None while it has no state."""
+
+    entity_id: str
+    on: bool | None
+    since: float | None = None  # when it last turned on or off
+
+
+@dataclass(frozen=True)
+class WindowState:
+    """The room's windows: open while any of them is."""
+
+    open: bool | None  # None while none of its sensors reports
+    sensors: tuple[str, ...] = ()  # the open ones
+    since: float | None = None  # when the first of the open ones opened
+
+
+def window_state(contacts: Iterable[Contact]) -> WindowState:
+    """Open while any window sensor is on; unknown while none reports."""
+    known = [c for c in contacts if c.on is not None]
+    if not known:
+        return WindowState(None)
+    opened = [c for c in known if c.on]
+    return WindowState(
+        bool(opened),
+        tuple(c.entity_id for c in opened),
+        min((c.since for c in opened if c.since is not None), default=None),
+    )
+
+
+@dataclass(frozen=True)
+class PresenceState:
+    """The room's presence: occupied while a sensor is on, and for the hold time after."""
+
+    occupied: bool | None  # None while none of its sensors reports
+    sensors: tuple[str, ...] = ()  # the ones on now
+    last_seen: float | None = None  # when the last one went off (None while one is on)
+    held_until: float | None = None  # still occupied until then, after the last one went off
+
+
+class PresenceKeeper:
+    """Presence with its hold time: motion sensors go off between movements.
+
+    The hold starts when the keeper sees the last sensor go off, not at a
+    sensor's own last change: after a restart, a sensor that was off all
+    along does not make the room occupied.
+    """
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._on = False
+        self.last_seen: float | None = None
+        self.state = PresenceState(None)
+
+    def step(self, contacts: Iterable[Contact], now: float, hold_s: float) -> PresenceState:
+        """The presence now."""
+        known = [c for c in contacts if c.on is not None]
+        on = [c for c in known if c.on]
+        if on:
+            self._on = True
+            self.last_seen = None
+        elif self._on and known:
+            # the last one just went off: the hold starts when it did
+            self._on = False
+            self.last_seen = min(
+                max((c.since for c in known if c.since is not None), default=now), now
+            )
+        held = (
+            self.last_seen + hold_s
+            if not on and self.last_seen is not None and now < self.last_seen + hold_s
+            else None
+        )
+        if not known:
+            self.state = PresenceState(None, (), self.last_seen, None)
+        else:
+            self.state = PresenceState(
+                bool(on) or held is not None,
+                tuple(c.entity_id for c in on),
+                self.last_seen,
+                held,
+            )
+        return self.state
 
 
 # ---- the room's AQI (US EPA) ----

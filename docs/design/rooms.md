@@ -182,6 +182,7 @@ A room has one device in its area. Its entities keep the groups' ids:
 | `humidifier.<room>` | a humidifier | on/off is the humidity control; modes Manual and Auto; the room's target; the room's humidity |
 | `sensor.<room>_<type>` | a sensor of that type | the combined value; attributes `min`, `max`, `avg`, `sensors`, `active` |
 | `sensor.<room>_aqi` | a PM2.5 or PM10 sensor | the room's AQI, 0–500 (device class `aqi`); attributes `category`, `main_pollutant`, `pm25_aqi`, `pm10_aqi` |
+| `binary_sensor.<room>_window`, `binary_sensor.<room>_presence` | a window or presence sensor | shown only; see [heating.md](heating.md#windows-and-presence) |
 
 Setting the fan's percentage, as old group cards and automations do, keeps
 working: it runs Manual at that level for one hold time.
