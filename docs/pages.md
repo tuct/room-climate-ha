@@ -12,7 +12,7 @@ Every purifier as a card, for using them. A line on top counts the purifiers
 running, off and offline, and names the one with the worst air. Each card has a
 small photo of the model (from tuct/levoit; an outline drawing while it loads
 or where there is none), an air quality dot, power, the mode and the speed,
-PM2.5, AQI (the level 1–4 and its word, *1 Very good* to *4 Poor*) and the
+PM2.5, AQI (the level 1–4 and its word, *1 Very good* to *4 Bad*) and the
 current CADR, the filter left, and the time left when a timer runs. Chips under
 the model show an update that is out (for our firmware it opens Levoit
 ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
@@ -181,7 +181,7 @@ with the air quality, the purifiers and CADR, Auto / Manual and the levels.
 3 × 1): "Auto · L4 · 360 µg/m³". The power button (on small cards the icon) is
 the group's control: off turns its purifiers off and greys out the controls.
 A level switches the group to Manual at that level. Without an AQI index the
-group shows its air quality (its own thresholds, 1–4).
+group shows its air quality (its own thresholds, 0 very good to 4 hazardous).
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.1.0" width="720" alt="The group card in its sizes: large with the level bars, PM2.5, AQI index, CADR, its purifiers, Auto or Manual and the levels; medium; small with Auto and the levels in one row; compact">
 

@@ -50,9 +50,9 @@ const ROOM = {
     pm25: "sensor.living_room_pm2_5", room_aqi: "sensor.living_room_aqi" },
 };
 const STATES = {
-  "fan.living_room": ["on", { preset_mode: "Quiet", percentage: 50 }],
+  "fan.living_room": ["on", { preset_mode: "Quiet", percentage: 40 }],
   "humidifier.living_room": ["on", { mode: "Auto", humidity: 50, level: 3 }],
-  "sensor.living_room_air_quality": ["2"],
+  "sensor.living_room_air_quality": ["1"],
   "sensor.living_room_temperature": ["21.43", { unit_of_measurement: "°C", sensors: ["a", "b"], min: 20.8, max: 22.1 }],
   "sensor.living_room_humidity": ["44", { unit_of_measurement: "%", sensors: ["c"], min: 44, max: 44 }],
   "sensor.living_room_pm2_5": ["7", { unit_of_measurement: "µg/m³", sensors: ["d"] }],
@@ -83,7 +83,10 @@ test("the room card: values with their range, the AQI, both modes and the target
   assert.match(html, /21\.4<small>°C<\/small><\/b><span class="trunc">Temperature · 20\.8–22\.1/);
   assert.match(html, /44<small>%<\/small><\/b><span class="trunc">Humidity<\/span>/);
   assert.match(html, /AQI <b>29<\/b> · Good/);
-  assert.match(html, /Level 2 · Good/);
+  // the air quality, then the level the purifiers run at: never one word for both
+  assert.match(html, /Air quality · <span class="dot q1"><\/span> Good/);
+  assert.match(html, /Level 2 of 5/);
+  assert.doesNotMatch(html, /Level 2 · Good/);
   assert.match(html, /class="on" aria-pressed="true" data-act="aq" data-value="Quiet"/);
   assert.match(html, /Humidifying · level 3/);
   assert.match(html, /class="on" aria-pressed="true" data-act="hum" data-value="Auto"/);

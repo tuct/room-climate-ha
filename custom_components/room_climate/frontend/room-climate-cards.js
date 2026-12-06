@@ -45,8 +45,10 @@ const esc = (value) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
 
-// the purifiers' air quality level, 1 (very good) to 4 (poor)
-const AQI_WORDS = { 1: "Very good", 2: "Good", 3: "Moderate", 4: "Poor" };
+// the air quality, 0 (very good) to 4 (hazardous): what the air is like, and
+// nothing else (a room's level, 1-5, is what its purifiers do about it)
+const AIR_WORDS = ["Very good", "Good", "Moderate", "Bad", "Hazardous"];
+const airWord = (q) => (q == null ? "" : AIR_WORDS[q] || "");
 const usable = (st) => Boolean(st) && st.state !== "unavailable" && st.state !== "unknown";
 const numberOf = (st) => {
   if (!usable(st)) return null;
@@ -54,9 +56,15 @@ const numberOf = (st) => {
   return Number.isFinite(v) ? v : null;
 };
 const whole = (v) => (v == null ? "—" : String(Math.round(v)));
+// a purifier's AQI level, 1 (very good) to 4 (poor), as air quality 0-3
 const levelOf = (v) => {
   const n = Math.round(Number(v));
-  return n >= 1 && n <= 4 ? n : null;
+  return v != null && n >= 1 && n <= 4 ? n - 1 : null;
+};
+// a room's air quality, 0-4
+const qualityOf = (v) => {
+  const n = Math.round(Number(v));
+  return v != null && n >= 0 && n <= 4 ? n : null;
 };
 
 // room_climate/cards: which entities make up each purifier and group. One
@@ -125,7 +133,7 @@ const fanView = (st, topTurbo) => {
 const BASE_STYLE = `
 :host { display: block; height: 100%; }
 ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column;
-  --lv-q1: #43a047; --lv-q2: #c0ca33; --lv-q3: #ffa000; --lv-q4: #c62828;
+  --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
   --lv-track: var(--secondary-background-color, rgba(127, 127, 127, 0.12)); }
 .i { width: 20px; height: 20px; fill: currentColor; flex: none; }
 .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -162,8 +170,9 @@ ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex;
 .stat b { display: flex; align-items: center; gap: 6px; font-size: 20px; font-weight: 500; }
 .stat span { font-size: 11px; color: var(--secondary-text-color); }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--divider-color); }
-.dot.q1 { background: var(--lv-q1); } .dot.q2 { background: var(--lv-q2); }
-.dot.q3 { background: var(--lv-q3); } .dot.q4 { background: var(--lv-q4); }
+.dot.q0 { background: var(--lv-q0); } .dot.q1 { background: var(--lv-q1); }
+.dot.q2 { background: var(--lv-q2); } .dot.q3 { background: var(--lv-q3); }
+.dot.q4 { background: var(--lv-q4); }
 .chip { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px;
   font-weight: 500; white-space: nowrap; background: color-mix(in srgb, var(--primary-color) 14%, transparent);
   color: var(--primary-color); }
@@ -460,9 +469,9 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
           <div class="who"><div class="trunc nm">${esc(name)}</div><div class="trunc muted st">${esc(v.state)}</div></div>
           ${offlinePill || power}</div>
         ${
-          pm != null || aqi
+          pm != null || aqi != null
             ? `<div class="big">${pm != null ? `<b>${whole(pm)}</b><span class="muted">PM2.5 µg/m³</span>` : ""}${
-                aqi ? `<span class="lvl"><span class="dot q${aqi}"></span><span class="muted">${esc(AQI_WORDS[aqi])}</span></span>` : ""
+                aqi != null ? `<span class="lvl"><span class="dot q${aqi}"></span><span class="muted">${esc(airWord(aqi))}</span></span>` : ""
               }</div>`
             : ""
         }
@@ -473,7 +482,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
     // large
     const stats = [
       pm != null ? `<div class="stat"><b>${whole(pm)}</b><span>PM2.5 µg/m³</span></div>` : "",
-      aqi ? `<div class="stat"><b>${aqi} <span class="dot q${aqi}"></span></b><span>AQI · ${esc(AQI_WORDS[aqi])}</span></div>` : "",
+      aqi != null ? `<div class="stat"><b>${aqi + 1} <span class="dot q${aqi}"></span></b><span>AQI · ${esc(airWord(aqi))}</span></div>` : "",
       cadr != null ? `<div class="stat"><b>${whole(cadr)}</b><span>CADR m³/h</span></div>` : "",
     ].filter(Boolean);
     const status = [esc(v.state), groupChip, filterBar].filter(Boolean).join(`<span aria-hidden="true">·</span>`);
@@ -523,7 +532,8 @@ const CARD_STYLE = `
 
 const GROUP_SHOW = ["pm25", "aqi", "cadr", "members"];
 const GROUP_CONTROLS = ["mode", "level"];
-const GROUP_LEVELS = [1, 2, 3, 4];
+const GROUP_LEVELS = [1, 2, 3, 4, 5];
+const LEVEL_PCT = 100 / GROUP_LEVELS.length;
 const COMBINE_SHORT = { max: "highest", avg: "avg", median: "median", min: "lowest" };
 
 // the fans of Room Climate's purifier groups (the integration's own fans)
@@ -533,8 +543,8 @@ const groupFans = (hass) =>
   );
 
 // A room's air quality as the cards show it, from its fan (on = in control;
-// Manual (hands off) or Auto in Quiet, Normal or Fast; 4 levels as 25 % steps)
-// and its air quality sensor (1-4).
+// Manual (hands off) or Auto in Quiet, Normal or Fast; 5 levels as 20 % steps)
+// and its air quality sensor (0-4).
 const ROOM_MODES = ["Quiet", "Normal", "Fast", "Manual"];
 const groupView = (hass, group) => {
   const e = group?.entities || {};
@@ -543,14 +553,14 @@ const groupView = (hass, group) => {
   const offline = !usable(st);
   const on = st?.state === "on";
   const mode = a.preset_mode || "Normal";
-  const level = on ? Math.round((Number(a.percentage) || 0) / 25) : 0;
-  const quality = levelOf(numberOf(hass.states[e.air_quality]));
+  const level = on ? Math.round((Number(a.percentage) || 0) / LEVEL_PCT) : 0;
+  const quality = qualityOf(numberOf(hass.states[e.air_quality]));
   const state = offline
     ? "Unavailable"
     : !on
       ? "Off"
       : level
-        ? `${mode} · Level ${level}`
+        ? `${mode} · level ${level}`
         : mode === "Manual"
           ? "Manual"
           : `${mode} · no sensor value`;
@@ -649,8 +659,8 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     else if (act === "power")
       this._call("fan", groupView(this._hass, this._group).on ? "turn_off" : "turn_on", { entity_id: fan });
     else if (act === "mode") this._call("fan", "set_preset_mode", { entity_id: fan, preset_mode: value });
-    // a level is Manual at that level: 25 % per level
-    else if (act === "level") this._call("fan", "set_percentage", { entity_id: fan, percentage: Number(value) * 25 });
+    // a level runs for one hold time: 20 % per level
+    else if (act === "level") this._call("fan", "set_percentage", { entity_id: fan, percentage: Number(value) * LEVEL_PCT });
   }
 
   _render() {
@@ -684,8 +694,8 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     const pm = show.has("pm25") && e.pm25 ? valueOf(hass, e.pm25) : null;
     // the purifiers' AQI index combined, else the group's own air quality (its thresholds)
     const aqiIndex = show.has("aqi") && e.aqi ? levelOf(numberOf(hass.states[e.aqi])) : null;
-    const aqi = aqiIndex || (show.has("aqi") ? v.quality : null);
-    const aqiName = aqiIndex ? "AQI index" : "Air quality";
+    const aqi = aqiIndex ?? (show.has("aqi") ? v.quality : null);
+    const aqiName = aqiIndex != null ? "AQI index" : "Air quality";
     const cadr = show.has("cadr") && e.cadr ? numberOf(hass.states[e.cadr]) : null;
     const purifiers = this._snap?.purifiers || [];
     const members = (g.members || []).map((id) => {
@@ -704,8 +714,9 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     const dis = v.offline || !v.on ? "disabled" : "";
     const { rows, columns } = this._size(5);
     const layout = rows <= 1 ? "compact" : rows <= 3 ? "small" : columns >= 9 ? "large" : "medium";
-    const word = v.quality ? AQI_WORDS[v.quality] : "";
-    const status = v.offline ? "Unavailable" : !v.on ? "Off · purifiers off" : [v.state, word].filter(Boolean).join(" · ");
+    const word = airWord(v.quality);
+    // the air first, then what the purifiers do about it
+    const status = v.offline ? "Unavailable" : !v.on ? "Off · purifiers off" : [word, v.state].filter(Boolean).join(" · ");
     const short = !v.on ? v.state : [v.mode, v.level ? `L${v.level}` : null].filter(Boolean).join(" · ");
     const pmText = pm?.value != null ? `${whole(pm.value)} µg/m³` : null;
 
@@ -777,13 +788,13 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
           )}</div></div>
           ${offlinePill || power}</div>
         ${
-          pm?.value != null || v.quality
+          pm?.value != null || v.quality != null
             ? `<div class="big">${
                 pm?.value != null
                   ? `<b>${whole(pm.value)}</b><span class="muted">PM2.5${pm.count > 1 ? ` · ${esc(pm.how)}` : ""}</span>`
                   : ""
               }${
-                v.quality
+                v.quality != null
                   ? `<span class="lvl"><span class="dot q${v.quality}"></span><span class="muted">${esc(word)}</span></span>`
                   : ""
               }</div>`
@@ -798,8 +809,10 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
       pm?.value != null
         ? `<div class="stat"><b>${whole(pm.value)}</b><span>PM2.5${pm.count > 1 ? ` · ${esc(pm.how)} of ${pm.count}` : " µg/m³"}</span></div>`
         : "",
-      aqi
-        ? `<div class="stat"><b>${aqi} <span class="dot q${aqi}"></span></b><span>${aqiName} · ${esc(AQI_WORDS[aqi])}</span></div>`
+      aqi != null
+        ? `<div class="stat"><b>${aqiIndex != null ? aqi + 1 : aqi} <span class="dot q${aqi}"></span></b><span>${aqiName} · ${esc(
+            airWord(aqi),
+          )}</span></div>`
         : "",
       cadr != null ? `<div class="stat"><b>${whole(cadr)}</b><span>CADR m³/h · total</span></div>` : "",
     ].filter(Boolean);
@@ -818,7 +831,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
       <div class="head"><span class="${iconCls}" aria-hidden="true">${icon("group")}</span>
         <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div>
           <div class="status muted"><span>${esc(status)}</span>${
-            v.on ? `<span class="lv" role="img" aria-label="Level ${v.level} of 4">${bars}</span>` : ""
+            v.on ? `<span class="lv" role="img" aria-label="Level ${v.level} of ${GROUP_LEVELS.length}">${bars}</span>` : ""
           }</div></div>
         ${offlinePill || power}</div>
       ${stats.length ? `<div class="stats" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
@@ -1014,8 +1027,8 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const fan = e.fan ? hass.states[e.fan] : null;
     const aqOn = fan?.state === "on";
     const aqMode = aqOn ? fan.attributes.preset_mode || "Normal" : "off";
-    const level = aqOn ? Math.round((Number(fan.attributes.percentage) || 0) / 25) : 0;
-    const quality = levelOf(numberOf(hass.states[e.air_quality]));
+    const level = aqOn ? Math.round((Number(fan.attributes.percentage) || 0) / LEVEL_PCT) : 0;
+    const quality = qualityOf(numberOf(hass.states[e.air_quality]));
     // humidity: the room's humidifier
     const hum = e.humidifier ? hass.states[e.humidifier] : null;
     const humOn = hum?.state === "on";
@@ -1023,7 +1036,8 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const humLevel = humOn ? Number(hum.attributes.level) || 0 : 0;
     const target = Number(hum?.attributes?.humidity);
 
-    const bars = (n, cls) => `<span class="lv">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? cls : ""}"></i>`).join("")}</span>`;
+    const bars = (n, cls, max = 4) =>
+      `<span class="lv">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ""}"></i>`).join("")}</span>`;
     const seg = (act, items, current, offline, label) =>
       `<div class="seg" role="group" aria-label="${esc(label)}">${items
         .map(
@@ -1061,9 +1075,11 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const air =
       controls.has("air_quality") && fan
         ? `<div class="rsec">
-            <div class="rsh"><span>Air quality</span><span class="muted">${esc(
-              !aqOn ? "Off" : aqMode === "Manual" ? "Hands off" : level ? `Level ${level}${quality ? ` · ${AQI_WORDS[quality]}` : ""}` : "Watching",
-            )}</span>${bars(level, "f")}</div>
+            <div class="rsh"><span>Air quality${
+              quality != null ? ` · <span class="dot q${quality}"></span> ${esc(AIR_WORDS[quality])}` : ""
+            }</span><span class="muted">${esc(
+              !aqOn ? "Off" : aqMode === "Manual" ? "Hands off" : level ? `Level ${level} of ${GROUP_LEVELS.length}` : "Watching",
+            )}</span>${bars(level, "f", GROUP_LEVELS.length)}</div>
             ${seg("aq", AQ_SEGS, aqMode, !usable(fan), `Air quality mode for ${name}`)}
           </div>`
         : "";
@@ -1732,9 +1748,9 @@ class RoomClimateListCard extends RoomClimateCardBase {
         : v.humidifier
           ? v.alert || v.air || "No humidity sensor"
           : v.pm != null
-            ? `PM2.5 ${whole(v.pm)} µg/m³${v.quality ? ` · ${AQI_WORDS[v.quality]}` : ""}`
-            : v.quality
-              ? AQI_WORDS[v.quality]
+            ? `PM2.5 ${whole(v.pm)} µg/m³${v.quality != null ? ` · ${airWord(v.quality)}` : ""}`
+            : v.quality != null
+              ? airWord(v.quality)
               : v.hasPm
                 ? "PM2.5 —"
                 : "No air sensor";
@@ -1743,7 +1759,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
       )}${photoImg(v.photo)}</span>
         <div class="who" data-act="more" data-id="${esc(v.id)}"><div class="trunc nm${v.group ? " grp" : ""}">${esc(v.name)}</div>
           <div class="trunc air${v.offline ? " bad-text" : v.alert ? " low-text" : " muted"}">${
-            v.humidifier ? icon("drop", "air-i") : `<span class="dot${v.quality ? ` q${v.quality}` : ""}"></span>`
+            v.humidifier ? icon("drop", "air-i") : `<span class="dot${v.quality != null ? ` q${v.quality}` : ""}"></span>`
           }${esc(air)}</div></div>`;
       // no modes (offline, or a purifier without any): an empty slot keeps the columns
       const mode = !controls.has("mode")

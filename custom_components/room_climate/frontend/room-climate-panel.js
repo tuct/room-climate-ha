@@ -139,11 +139,11 @@ const HISTORY_RANGES = {
 };
 const HISTORY_REFRESH_MS = 5 * 60e3;
 // one small chart each, on a shared time axis: different units, never one axis.
-// The 1-4 air quality level is drawn as a coloured band under them.
+// The air quality (0-4) is drawn as a coloured band under them.
 // One chart, as in the design: PM2.5 as an area on the left axis, CADR as a
 // dashed line on the right axis, and the air quality level as a band below.
 // The Eleva's 0-500 index is shown with the band (its level when the model has
-// no 1-4 level sensor) and in the tooltip.
+// no 1-4 level sensor; the level 1-4 is air quality 0-3) and in the tooltip.
 const HISTORY_SERIES = [
   { key: "sensor.pm25", title: "PM2.5", color: "pm", axis: "left", area: true },
   { key: "sensor.current_cadr", title: "CADR", color: "cadr", axis: "right" },
@@ -161,17 +161,21 @@ const ROOM_HISTORY_SERIES = [
   { key: "cadr", title: "CADR", color: "cadr", axis: "right" },
 ];
 
-// the purifiers' air quality level, 1 (very good) to 4 (poor)
-const AQI_WORDS = { 1: "Very good", 2: "Good", 3: "Moderate", 4: "Poor" };
+// the air quality, 0 (very good) to 4 (hazardous): what the air is like, and
+// nothing else (the room's level, 1-5, is what its purifiers do about it)
+const AIR_WORDS = ["Very good", "Good", "Moderate", "Bad", "Hazardous"];
+const AIR_QUALITIES = [0, 1, 2, 3, 4];
+const airWord = (q) => (q == null ? "" : AIR_WORDS[q] || "");
+// a purifier's own AQI level, 1 (very good) to 4 (poor), is air quality 0-3
 const aqiLevel = (value) => {
   const v = Math.round(Number(value));
-  return v >= 1 && v <= 4 ? v : null;
+  return v >= 1 && v <= 4 ? v - 1 : null;
 };
 // the Eleva's 0-500 index, in the same four steps (for the dot without a level)
 const aqiIndexLevel = (value) => {
   const v = Number(value);
   if (!Number.isFinite(v)) return null;
-  return v <= 50 ? 1 : v <= 100 ? 2 : v <= 150 ? 3 : 4;
+  return v <= 50 ? 0 : v <= 100 ? 1 : v <= 150 ? 2 : 3;
 };
 // plot geometry in viewBox units; the plot stretches to the card's width
 // (preserveAspectRatio none), so all text is HTML beside and under it
@@ -181,7 +185,8 @@ const SENSOR_TYPES = [...AIR_TYPES, "temperature", "humidity", "pressure", "co2"
 // on/off sensors: shown only (nothing acts on them yet), never combined
 const BINARY_TYPES = ["window", "presence"];
 const ROOM_SENSOR_TYPES = [...SENSOR_TYPES, ...BINARY_TYPES];
-// the PM types have thresholds (where levels 2-4 start); the AQI level is the level
+// the PM types have thresholds (where good, moderate, bad and hazardous air
+// start); a purifier's AQI level is its air quality
 const THRESHOLD_TYPES = ["pm1", "pm25", "pm10"];
 const ROOM_DEFAULTS = {
   name: "",
@@ -191,7 +196,7 @@ const ROOM_DEFAULTS = {
   sensors: [],
   removed_sensors: [],
   combine: Object.fromEntries(SENSOR_TYPES.map((t) => [t, AIR_TYPES.includes(t) ? "max" : "avg"])),
-  thresholds: { pm1: [12, 35, 55], pm25: [12, 35, 55], pm10: [55, 155, 255] },
+  thresholds: { pm1: [12, 35, 55, 125], pm25: [12, 35, 55, 125], pm10: [55, 155, 255, 355] },
   levels_from: "thresholds",
   rise: { enabled: true, pm25: 20, window_min: 5 },
   hold_min: 2,
@@ -214,7 +219,11 @@ const ROOM_DEFAULTS = {
   presence_hold_min: 10,
 };
 const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
-const ROOM_LEVELS = [1, 2, 3, 4];
+// the room's level: what its purifiers do, 1 (lowest) to 5 (highest)
+const ROOM_LEVELS = [1, 2, 3, 4, 5];
+const MAX_LEVEL = 5;
+// humidity levels: how far below the target
+const HUM_LEVELS = [1, 2, 3, 4];
 const SENSOR_TYPE_INFO = {
   pm1: { label: "PM1", unit: "µg/m³" },
   pm25: { label: "PM2.5", unit: "µg/m³" },
@@ -275,14 +284,14 @@ const AQ_MODES = [
   ["fast", "Fast"],
 ];
 const AQ_WORDS = { off: "Off", manual: "Manual", quiet: "Quiet", normal: "Normal", fast: "Fast" };
-// the room's level for the sensors' level in a profile (as rooms_logic.profile_level)
-const profileLevel = (level, mode) =>
-  mode === "quiet" ? Math.max(1, level - 1) : mode === "fast" ? Math.min(4, level + 1) : level;
+// the room's level (1-5) for an air quality (0-4) in a profile (as rooms_logic.profile_level)
+const profileLevel = (quality, mode) =>
+  mode === "quiet" ? Math.max(1, quality) : mode === "fast" ? Math.min(MAX_LEVEL, quality + 2) : quality + 1;
 const LEVELS_FROM = [
   ["thresholds", "Own thresholds"],
   ["aqi", "US AQI"],
 ];
-const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5], pm10: [55, 155, 255] };
+const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5, 125.5], pm10: [55, 155, 255, 355] };
 // the room's AQI (US EPA): its categories, with their colours and widths on 0-500
 const AQI_CATEGORIES = {
   good: { label: "Good", color: "#00e400", span: 50 },
@@ -329,18 +338,20 @@ const memberRange = (p, rng) => {
 };
 // a step's speed, doubled: Off 0, Sleep 1 (speed 0.5), speed n 2n
 const stepValue = (s) => (s === "off" ? 0 : s === "sleep" ? 1 : 2 * s);
-// a device's step for a room level, lowest at 1 and highest at 4 (as
-// rooms_logic.member_step): up to 4 steps one per level, the rest at the
-// highest; more spread evenly by speed and rounded up, bigger jumps on the left
-const memberStep = (level, p, rng) => {
+// a device's step for a level, lowest at 1 and highest at the last (as
+// rooms_logic.member_step): a room's level 1-5, a humidity level 1-4. Up to as
+// many steps as levels one per level, the rest at the highest; more spread
+// evenly by speed and rounded up, bigger jumps on the left
+const memberStep = (level, p, rng, levels = MAX_LEVEL) => {
   if (level <= 0) return null;
   const { ladder, low, high } = memberRange(p, rng);
   const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
-  const i = Math.min(level, 4) - 1;
-  if (steps.length <= 4) return steps[Math.min(i, steps.length - 1)];
+  const i = Math.min(level, levels) - 1;
+  if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
   const v0 = stepValue(steps[0]);
-  const target = v0 * 3 + i * (stepValue(steps[steps.length - 1]) - v0);
-  return steps.find((s) => stepValue(s) * 3 >= target);
+  const gaps = levels - 1;
+  const target = v0 * gaps + i * (stepValue(steps[steps.length - 1]) - v0);
+  return steps.find((s) => stepValue(s) * gaps >= target);
 };
 // a data-value attribute: true / false, a number, or text
 const parseValue = (text) =>
@@ -1390,7 +1401,7 @@ class RoomClimatePanel extends HTMLElement {
         : "";
     const timerLeft =
       timerLeftMinutes(this._dstate(d, "text_sensor.timer_duration_remaining"));
-    // the AQI dot: from the 1-4 level, else from the Eleva's index
+    // the AQI dot: from the 1-4 level (air quality 0-3), else from the Eleva's index
     const levelSt = this._dstate(d, "sensor.aqi");
     const indexSt = this._dstate(d, "sensor.aqi_index");
     const dotLevel = this._usable(levelSt)
@@ -1406,7 +1417,7 @@ class RoomClimatePanel extends HTMLElement {
       const unit = ok ? st.attributes.unit_of_measurement || "" : "";
       // the unit goes with the label, so the number always fits the tile
       return `<div class="dc-stat"><div class="dc-val">${esc(value)}${
-        dot && ok ? `<span class="aqi-dot q${dot}" title="${esc(AQI_WORDS[dot])}"></span>` : ""
+        dot != null && ok ? `<span class="aqi-dot q${dot}" title="${esc(airWord(dot))}"></span>` : ""
       }</div><div class="dc-label">${esc(label)}${unit ? ` ${esc(unit)}` : ""}</div></div>`;
     };
     const aqiKey = levelSt || d.controls?.["sensor.aqi"] ? "sensor.aqi" : "sensor.aqi_index";
@@ -1708,9 +1719,9 @@ class RoomClimatePanel extends HTMLElement {
         : mode === "manual"
           ? ["paused", "Manual · hands off"]
           : st.status === "override"
-            ? ["act", `Level ${level} of 4 · set on the fan`]
+            ? ["act", `Level ${level} of ${MAX_LEVEL} · set on the fan`]
             : level > 0
-              ? ["act", `${AQ_WORDS[mode]} · level ${level} of 4`]
+              ? ["act", `${AQ_WORDS[mode]} · level ${level} of ${MAX_LEVEL}`]
               : st.status === "no_sensors"
                 ? ["warn", "No sensor values"]
                 : ["watch", `${AQ_WORDS[mode]} · watching`];
@@ -1844,7 +1855,7 @@ class RoomClimatePanel extends HTMLElement {
         ? ""
         : this._hass?.states?.[v.sensors[0]]?.attributes?.unit_of_measurement || SENSOR_TYPE_INFO[type].unit;
     const range = v.sensors.length > 1 && v.min != null && v.max != null && v.min !== v.max ? `${round(v.min)}–${round(v.max)}` : "";
-    return { value: type === "aqi" ? AQI_WORDS[v.level] || round(v.value) : round(v.value), unit, range, v };
+    return { value: type === "aqi" && v.level != null ? airWord(v.level) : round(v.value), unit, range, v };
   }
 
   // how long ago: 12 min, 1 h 5 min
@@ -1919,7 +1930,11 @@ class RoomClimatePanel extends HTMLElement {
       .join("");
     const air = r.purifiers.length
       ? `<div class="rc-sec">
-          <div class="rc-sh"><span>Air quality</span>${this._levelBars(r.enabled ? st.level || 0 : 0, 4)}</div>
+          <div class="rc-sh"><span>Air quality${
+            st.air_quality != null
+              ? ` · <i class="gd-dot q${st.air_quality}"></i> ${esc(AIR_WORDS[st.air_quality])}`
+              : ""
+          }</span>${this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL)}</div>
           ${this._aqSegs(r, true)}
           <div class="rc-why">${this._aqPill(r)}<span>${esc(this._aqReason(r))}</span></div>
         </div>`
@@ -2075,19 +2090,23 @@ class RoomClimatePanel extends HTMLElement {
     // air quality and humidity: mode, level and why
     const aqMode = this._aqMode(r);
     const level = st.level || 0;
-    const aqTitle =
+    // the air quality is what the air is like; the mode and level what the purifiers do
+    const quality = st.air_quality;
+    const aqTitle = quality != null ? AIR_WORDS[quality] : "No air value";
+    const aqRun =
       aqMode === "off"
         ? "Off"
         : aqMode === "manual"
           ? "Manual"
           : level
-            ? `${AQ_WORDS[aqMode]} · Level ${level} · ${AQI_WORDS[level]}`
+            ? `${AQ_WORDS[aqMode]} · purifiers at level ${level} of ${MAX_LEVEL}`
             : `${AQ_WORDS[aqMode]} · not controlling`;
     const aqSub = aqMode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r);
     const air = r.purifiers.length
       ? `<div class="card rd-mode">
-          <div class="rc-sh"><h2>Air quality</h2>${this._levelBars(r.enabled ? level : 0, 4)}</div>
-          <div class="rd-title">${esc(aqTitle)}</div><div class="hint">${esc(aqSub)}</div>
+          <div class="rc-sh"><h2>Air quality</h2>${this._levelBars(r.enabled ? level : 0, MAX_LEVEL)}</div>
+          <div class="rd-title">${quality != null ? `<i class="gd-dot q${quality}"></i> ` : ""}${esc(aqTitle)}</div>
+          <div class="hint">${esc(aqRun)}</div><div class="hint">${esc(aqSub)}</div>
           ${this._aqSegs(r)}
           <div class="hint">Quiet runs one level lower, Fast one higher. Manual leaves each purifier as you set it.</div>
         </div>`
@@ -2129,7 +2148,7 @@ class RoomClimatePanel extends HTMLElement {
         unit: x?.unit || "",
         note: n > 1 ? `${cap(COMBINE_WORDS[v.how] || "highest")} of ${n}` : this._sensorOwner(v.sensors[0]),
         range: x?.range ? `min ${x.range.replace("–", " · max ")}` : "",
-        dot: AIR_TYPES.includes(t) ? `q${v.level}` : "",
+        dot: AIR_TYPES.includes(t) && v.level != null ? `q${v.level}` : "",
       };
     });
     if (st.cadr?.sensors?.length)
@@ -2168,7 +2187,7 @@ class RoomClimatePanel extends HTMLElement {
     let running = 0;
     const chip = (s) => {
       const lvl = levelOf[s.entity_id];
-      return `<span class="chip gd-chip">${lvl ? `<i class="gd-dot q${lvl}"></i>` : ""}${esc(
+      return `<span class="chip gd-chip">${lvl != null ? `<i class="gd-dot q${lvl}"></i>` : ""}${esc(
         SENSOR_TYPE_INFO[s.type]?.label || s.type,
       )} <b>${esc(this._sensorValue(s.entity_id, s.type))}</b></span>`;
     };
@@ -2399,7 +2418,7 @@ class RoomClimatePanel extends HTMLElement {
     if (type === "presence") return st.state === "on" ? "Detected" : st.state === "off" ? "Clear" : st.state;
     const v = parseFloat(st.state);
     if (!Number.isFinite(v)) return st.state;
-    if (type === "aqi") return AQI_WORDS[aqiLevel(v)] || formatNumber(Math.round(v));
+    if (type === "aqi") return airWord(aqiLevel(v)) || formatNumber(Math.round(v));
     const unit = st.attributes.unit_of_measurement;
     const digits = type === "temperature" ? 1 : 0;
     return `${formatNumber(Math.round(v * 10 ** digits) / 10 ** digits)}${unit ? ` ${unit}` : ""}`;
@@ -2408,7 +2427,7 @@ class RoomClimatePanel extends HTMLElement {
   _thresholdError() {
     const t = this._edit.draft.thresholds;
     const bad = THRESHOLD_TYPES.find((k) => t[k].some((v, i) => !Number.isFinite(v) || (i && v < t[k][i - 1])));
-    if (bad) return `${SENSOR_TYPE_INFO[bad].label}: each level must start at or above the one before`;
+    if (bad) return `${SENSOR_TYPE_INFO[bad].label}: each air quality must start at or above the one before`;
     const h = this._edit.draft.hum_steps || [];
     return h.some((v, i) => i && v <= h[i - 1]) ? "Humidity: each level must start further below the target" : "";
   }
@@ -2841,12 +2860,12 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const speeds = `<div class="card section">
-      <div class="sec-head"><div><h2>Speeds</h2><div class="hint">The room works in 4 levels; each purifier spreads them over its own speeds</div></div>
-        ${now ? `<span class="tag sug">Now: level ${now} · ${esc(AQI_WORDS[now])}</span>` : ""}</div>
-      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
-        (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}<span>${esc(AQI_WORDS[l])}</span></div>`,
+      <div class="sec-head"><div><h2>Speeds</h2><div class="hint">The room works in ${MAX_LEVEL} levels; each purifier spreads them over its own speeds</div></div>
+        ${now ? `<span class="tag sug">Now: level ${now}</span>` : ""}</div>
+      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:${ROOM_LEVELS.length + 2}"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
+        (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}</div>`,
       ).join("")}${mapRows}</div></div>
-      <div class="hint pad">Pick what each purifier runs at in very good air (Off, Sleep or a speed) and its highest speed; the levels in between are spread across that range.</div>
+      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed, for level ${MAX_LEVEL}; the levels in between are spread across that range. Which level runs for which air quality is up to the profile, below.</div>
     </div>`;
 
     // When to step in: the room's thresholds or the AQI's, and the profiles
@@ -2861,51 +2880,51 @@ class RoomClimatePanel extends HTMLElement {
       const fixed = aqi && AQI_THRESHOLDS[t];
       const th = fixed || d.thresholds[t];
       const label = SENSOR_TYPE_INFO[t].label;
-      const track = `linear-gradient(90deg, var(--lv-q1) 0 ${pct(th[0])}, var(--lv-q2) ${pct(th[0])} ${pct(
-        th[1],
-      )}, var(--lv-q3) ${pct(th[1])} ${pct(th[2])}, var(--lv-q4) ${pct(th[2])} 100%)`;
+      const edges = [0, ...th.map(pct), "100%"];
+      const track = `linear-gradient(90deg, ${AIR_QUALITIES.map((q) => `var(--lv-q${q}) ${edges[q]} ${edges[q + 1]}`).join(", ")})`;
       const handles = th
         .map(
           (v, i) =>
             `<span class="mv" data-th-label="${i}" style="left: ${pos(v)}">${esc(formatNumber(v))}</span>
             <input type="range" min="0" max="1000" step="1" value="${Math.round(thFrac(v) * 1000)}" data-th="${t}.${i}" ${
               fixed ? "disabled" : ""
-            } aria-label="${esc(label)}: level ${i + 2} starts at" aria-valuetext="${esc(formatNumber(v))} µg/m³">`,
+            } aria-label="${esc(label)}: ${esc(AIR_WORDS[i + 1].toLowerCase())} starts at" aria-valuetext="${esc(formatNumber(v))} µg/m³">`,
         )
         .join("");
       const now = nowOf[t] != null ? ` · now ${formatNumber(Math.round(nowOf[t]))}` : "";
       return `<div class="th-row${fixed ? " fixed" : ""}"><div class="stype-label">${esc(label)}<div class="hint">µg/m³${esc(now)}</div></div>
         <div class="ms"><div class="trk" style="background: ${track}"></div>${handles}${ticks}</div></div>`;
     }).join("");
-    const legend = ROOM_LEVELS.map((l) => `<span class="lg"><i class="q${l}"></i>${l} · ${esc(AQI_WORDS[l])}</span>`).join("");
-    const aqiMap = ROOM_LEVELS.map((l) => `<span class="lmap q${l}">${l} → level ${l}</span>`).join("");
+    const legend = AIR_QUALITIES.map((q) => `<span class="lg"><i class="q${q}"></i>${esc(AIR_WORDS[q])}</span>`).join("");
+    // a purifier's own AQI level 1-4 (very good to poor) is air quality 0-3
+    const aqiMap = [1, 2, 3, 4].map((l) => `<span class="lmap q${l - 1}">${l} → ${esc(AIR_WORDS[l - 1])}</span>`).join("");
     const profiles = ["quiet", "normal", "fast"]
       .map(
         (p) =>
-          `<div class="pf-row${p === mode ? " cur" : ""}"><span class="pf-name">${AQ_WORDS[p]}</span>${ROOM_LEVELS.map(
-            (l) => `<span class="lmap q${profileLevel(l, p)}">${l} → ${profileLevel(l, p)}</span>`,
+          `<div class="pf-row${p === mode ? " cur" : ""}"><span class="pf-name">${AQ_WORDS[p]}</span>${AIR_QUALITIES.map(
+            (q) => `<span class="lmap q${q}" title="${esc(AIR_WORDS[q])}">${esc(AIR_WORDS[q])} → level ${profileLevel(q, p)}</span>`,
           ).join("")}</div>`,
       )
       .join("");
     const stepIn = `<div class="card section">
-      <div class="sec-head"><div><h2>When to step in${autoOnly}</h2><div class="hint">Level 1 is the baseline (very good air). A reading at or above a value starts that level; the worst sensor type wins.</div></div></div>
+      <div class="sec-head"><div><h2>Air quality${autoOnly}</h2><div class="hint">What the air is like: a reading at or above a value is that air quality, and the worst sensor type is the room's.</div></div></div>
       <div class="lgs">${legend}</div>
       ${this._setting(
-        "Levels from",
+        "Air quality from",
         aqi
-          ? "The US AQI's categories: Good, Moderate, Unhealthy for sensitive groups, worse"
+          ? "The US AQI's categories: Good is very good, Moderate good, Unhealthy for sensitive groups moderate, Unhealthy bad, worse hazardous"
           : "The room's own thresholds, below",
-        this._edSegs("levels_from", LEVELS_FROM, d.levels_from || "thresholds", "Levels from"),
+        this._edSegs("levels_from", LEVELS_FROM, d.levels_from || "thresholds", "Air quality from"),
       )}
       ${thRows}
       <div class="th-row"><div class="stype-label">${esc(SENSOR_TYPE_INFO.aqi.label)}<div class="hint">${esc(
         SENSOR_TYPE_INFO.aqi.unit,
       )}</div></div><div class="lmaps">${aqiMap}</div></div>
-      <div class="th-row"><div class="stype-label">Quiet · Fast<div class="hint">sensors → room level</div></div><div class="pf-rows">${profiles}</div></div>
+      <div class="th-row"><div class="stype-label">Profiles<div class="hint">air quality → the purifiers' level</div></div><div class="pf-rows">${profiles}</div></div>
       ${thError ? `<div class="err-line">${esc(thError)}</div>` : ""}
       <div class="rise">
         ${this._edSwitch("rise.enabled", "Rising fast rule")}
-        <span>Rising fast: go straight to level 4 (3 in Quiet) if PM2.5 climbs</span>
+        <span>Rising fast: count it as hazardous, level ${MAX_LEVEL} (${MAX_LEVEL - 1} in Quiet), if PM2.5 climbs</span>
         ${this._edNumber("rise.pm25", "PM2.5 rise in µg/m³", { min: 1, step: "any" })}
         <span class="hint">µg/m³ within</span>
         ${this._edNumber("rise.window_min", "Rise window in minutes", { min: 1 })}
@@ -2970,7 +2989,7 @@ class RoomClimatePanel extends HTMLElement {
         const p = this._humidifierInfo(h);
         if (!p)
           return `<div class="gl"><span class="mem-name">${esc(this._friendly(h))}</span><span class="hint">On/off</span></div>
-            <div class="hint">—</div><div class="hint">—</div>${ROOM_LEVELS.map(
+            <div class="hint">—</div><div class="hint">—</div>${HUM_LEVELS.map(
               (l) => `<div class="${l === now ? "cur" : ""}">On</div>`,
             ).join("")}`;
         const rng = d.mist_ranges?.[h] || {};
@@ -2986,10 +3005,10 @@ class RoomClimatePanel extends HTMLElement {
         }</span></div>
           <div><select class="inp sm" data-mist-lo="${esc(h)}" aria-label="Lowest mist of ${esc(p.title)}">${lows.join("")}</select></div>
           <div><select class="inp sm" data-mist-hi="${esc(h)}" aria-label="Highest mist of ${esc(p.title)}">${highs.join("")}</select></div>
-          ${ROOM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng)))}</div>`).join("")}`;
+          ${HUM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng, HUM_LEVELS.length)))}</div>`).join("")}`;
         if (!p.warm) return main;
         const warm = d.warm_levels?.[h] || DEFAULT_WARM;
-        return `${main}<div class="gl wrow hint">Warm mist</div><div class="wrow"></div><div class="wrow"></div>${ROOM_LEVELS.map(
+        return `${main}<div class="gl wrow hint">Warm mist</div><div class="wrow"></div><div class="wrow"></div>${HUM_LEVELS.map(
           (l, i) =>
             `<div class="wrow${l === now ? " cur" : ""}"><select class="inp sm" data-warm="${esc(h)}" data-warm-level="${i}" aria-label="Warm mist of ${esc(
               p.title,
@@ -3002,7 +3021,7 @@ class RoomClimatePanel extends HTMLElement {
     const mist = `<div class="card section">
       <div class="sec-head"><div><h2>Mist levels</h2><div class="hint">The room works in 4 levels; each humidifier spreads them over its own mist levels, in its manual mode</div></div>
         ${now ? `<span class="tag sug">Now: level ${now}</span>` : ""}</div>
-      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Humidifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
+      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Humidifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${HUM_LEVELS.map(
         (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}<span>${esc(HUM_WORDS[l])}</span></div>`,
       ).join("")}${rows}</div></div>
       <div class="hint pad">Pick each humidifier's lowest and highest mist; the levels in between are spread across that range. A humidifier with warm mist picks warm mist per level. An on/off humidifier is just on at any level.</div>
@@ -3094,7 +3113,7 @@ class RoomClimatePanel extends HTMLElement {
           : aqMode === "manual"
             ? "Manual · hands off"
             : level
-              ? `${AQ_WORDS[aqMode]} · level ${level} · ${AQI_WORDS[level]}`
+              ? `${AQ_WORDS[aqMode]} · level ${level} of ${MAX_LEVEL}`
               : "Not controlling";
       const reason =
         aqMode === "off"
@@ -3123,8 +3142,9 @@ class RoomClimatePanel extends HTMLElement {
           return `<div class="now-row"><span>${esc(pur?.title || m.entity_id)}</span><b>${esc(target)}</b></div>`;
         })
         .join("");
-      air = `<div class="now-title"><span>${esc(title)}</span>${this._levelBars(level, 4)}</div>
+      air = `<div class="now-title"><span>${esc(title)}</span>${this._levelBars(level, MAX_LEVEL)}</div>
         <div class="now-reason">${esc(reason)}</div>
+        ${p.air_quality != null ? `<div class="now-row"><span>Air quality</span><b><i class="gd-dot q${p.air_quality}"></i> ${esc(AIR_WORDS[p.air_quality])}</b></div>` : ""}
         ${p.aqi ? `<div class="now-row"><span>Room AQI</span><b>${esc(p.aqi.value)} · ${esc((AQI_CATEGORIES[p.aqi.category] || AQI_CATEGORIES.good).label)}</b></div>` : ""}
         ${members ? `<div class="now-h">Purifiers</div>${members}` : ""}`;
     }
@@ -3174,7 +3194,7 @@ class RoomClimatePanel extends HTMLElement {
     const sensors = p.sensors
       .map((s) => {
         const name = this._sensorOwner(s.entity_id);
-        const lvl = s.value == null ? "skipped" : s.level ? `level ${s.level}` : "";
+        const lvl = s.value == null ? "skipped" : s.level != null ? airWord(s.level).toLowerCase() : "";
         return `<div class="now-row"><span>${esc(name)} ${esc(SENSOR_TYPE_INFO[s.type]?.label || s.type)}</span><span><b>${esc(
           s.value == null ? "—" : this._sensorValue(s.entity_id, s.type),
         )}</b>${lvl ? ` <span class="hint">→ ${esc(lvl)}</span>` : ""}</span></div>`;
@@ -3186,10 +3206,10 @@ class RoomClimatePanel extends HTMLElement {
       .map((t) => {
         const how = COMBINE_WORDS[d.combine?.[t.type] || (AIR_TYPES.includes(t.type) ? "max" : "avg")];
         const value =
-          t.type === "aqi" ? AQI_WORDS[Math.round(t.value)] || formatNumber(t.value) : formatNumber(Math.round(t.value * 10) / 10);
+          t.type === "aqi" ? airWord(aqiLevel(t.value)) || formatNumber(t.value) : formatNumber(Math.round(t.value * 10) / 10);
         return `<div class="now-row"><span>${esc(SENSOR_TYPE_INFO[t.type]?.label || t.type)} · ${esc(how)} of ${
           t.sensors.length
-        }</span><span><b>${esc(value)}</b>${t.level ? ` <span class="hint">→ level ${t.level}</span>` : ""}</span></div>`;
+        }</span><span><b>${esc(value)}</b>${t.level != null ? ` <span class="hint">→ ${esc(airWord(t.level).toLowerCase())}</span>` : ""}</span></div>`;
       })
       .join("");
     const saved = (this._rooms?.rooms || []).find((r) => r.id === d.id);
@@ -3355,7 +3375,7 @@ class RoomClimatePanel extends HTMLElement {
     const number = parseFloat(st.state);
     const value = !ok ? "—" : Number.isFinite(number) ? formatNumber(Math.round(number)) : st.state;
     const unit = ok ? st.attributes.unit_of_measurement || "" : "";
-    const badge = ok && level ? `<span class="aqi-badge q${level}">${esc(AQI_WORDS[level])}</span>` : "";
+    const badge = ok && level != null ? `<span class="aqi-badge q${level}">${esc(airWord(level))}</span>` : "";
     return `<div class="tile"><div class="t-label">${esc(label)}</div><div class="t-val">${esc(value)}${
       unit ? `<span class="unit">${esc(unit)}</span>` : ""
     }${badge}</div></div>`;
@@ -4707,7 +4727,9 @@ class RoomClimatePanel extends HTMLElement {
       const series = ROOM_HISTORY_SERIES.filter((s) => entities[s.key] && (s.axis === "left" || s.key === right)).map(
         (s) => ({ ...s, entity: entities[s.key] }),
       );
-      if (entities.level) series.push({ key: "band", title: "Level", band: true, entity: entities.level });
+      // the band is the air quality (0-4), not the level the purifiers ran at
+      if (entities.air_quality)
+        series.push({ key: "band", title: "Air quality", band: true, entity: entities.air_quality, quality: true });
       return series;
     }
     const controls = this._page?.controls || {};
@@ -4719,8 +4741,13 @@ class RoomClimatePanel extends HTMLElement {
     return series;
   }
 
-  // the band's level of a reading: the 1-4 sensor, or the level of the 0-500 index
+  // the band's air quality (0-4) of a reading: the room's, a purifier's 1-4
+  // level, or the level of its 0-500 index
   _bandLevel(s, value) {
+    if (s.quality) {
+      const q = Math.round(Number(value));
+      return Number.isFinite(q) && q >= 0 && q <= 4 ? q : null;
+    }
     return s.fromIndex ? aqiIndexLevel(value) : aqiLevel(value);
   }
 
@@ -4735,9 +4762,11 @@ class RoomClimatePanel extends HTMLElement {
     const ok = this._usable(st);
     let now = "—";
     if (ok && s.band) {
-      // the level and its word, "4 Poor" (the index without a level sensor: "232 Poor")
+      // the level and its word, "4 Bad" (the index without a level sensor: "232 Bad");
+      // the room's air quality as its word only
       const shownValue = formatNumber(Math.round(parseFloat(st.state)));
-      now = `${shownValue} ${AQI_WORDS[this._bandLevel(s, st.state)] || ""}`.trim();
+      const word = airWord(this._bandLevel(s, st.state));
+      now = s.quality ? word || shownValue : `${shownValue} ${word}`.trim();
     } else if (ok) {
       const unit = st.attributes.unit_of_measurement || "";
       now = `${formatNumber(Math.round(parseFloat(st.state)))}${unit ? ` ${unit}` : ""}`;
@@ -4825,7 +4854,7 @@ class RoomClimatePanel extends HTMLElement {
     </div>`;
   }
 
-  // the 1-4 level over time: a strip coloured by level (words in the tooltip)
+  // the air quality over time: a strip coloured by it (words in the tooltip)
   _bandStrip(s, h) {
     const points = h.data[s.entity] || [];
     // one block per run of the same level (adjoining pieces would show seams);
@@ -4834,7 +4863,7 @@ class RoomClimatePanel extends HTMLElement {
     const runs = [];
     for (const [t, v] of points) {
       const lvl = this._bandLevel(s, v);
-      if (!lvl) continue;
+      if (lvl == null) continue;
       const run = runs[runs.length - 1];
       if (run && run.lvl === lvl && t - run.end <= step * 2.5) run.end = t + step;
       else runs.push({ lvl, start: t, end: t + step });
@@ -5031,7 +5060,7 @@ class RoomClimatePanel extends HTMLElement {
       const value = document.createElement("strong");
       if (s.band) {
         const index = s.index ? (h.data[s.index] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance) : null;
-        const word = hit ? AQI_WORDS[this._bandLevel(s, hit[1])] || "—" : "—";
+        const word = hit ? airWord(this._bandLevel(s, hit[1])) || "—" : "—";
         value.textContent = index ? `${formatNumber(Math.round(index[1]))} · ${word}` : word;
       } else value.textContent = hit ? `${formatNumber(Math.round(hit[1] * 10) / 10)}${unit ? ` ${unit}` : ""}` : "—";
       const label = document.createElement("span");
@@ -5093,19 +5122,21 @@ const STYLE = `
   --lv-hum: #0288d1;
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
-  /* air quality level 1-4: lighter to darker as well as green to red */
-  --lv-q1: #43a047; --lv-q2: #c0ca33; --lv-q3: #ffa000; --lv-q4: #c62828;
-  --lv-q1-bg: #e8f5e9; --lv-q1-fg: #1b5e20; --lv-q2-bg: #f1f8e9; --lv-q2-fg: #33691e;
-  --lv-q3-bg: #fff3e0; --lv-q3-fg: #8a4b00; --lv-q4-bg: #ffebee; --lv-q4-fg: #b71c1c;
+  /* air quality 0-4, very good to hazardous: green to red, then purple */
+  --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
+  --lv-q0-bg: #e8f5e9; --lv-q0-fg: #1b5e20; --lv-q1-bg: #f1f8e9; --lv-q1-fg: #33691e;
+  --lv-q2-bg: #fff3e0; --lv-q2-fg: #8a4b00; --lv-q3-bg: #ffebee; --lv-q3-fg: #b71c1c;
+  --lv-q4-bg: #f3e5f5; --lv-q4-fg: #4a148c;
 }
 :host([dark]) {
   --lv-cadr: #ffa726;
   --lv-log-ok: #81c784; --lv-log-warn: #ffb74d;
   --lv-pm1: #8fd3f7;
   --lv-pm10: #5b8fd6;
-  --lv-q4: #e53935;
-  --lv-q1-bg: #1b3a1e; --lv-q1-fg: #a5d6a7; --lv-q2-bg: #2b3a1a; --lv-q2-fg: #c5e1a5;
-  --lv-q3-bg: #3d2a10; --lv-q3-fg: #ffcc80; --lv-q4-bg: #421a1a; --lv-q4-fg: #ef9a9a;
+  --lv-q3: #e53935; --lv-q4: #ab47bc;
+  --lv-q0-bg: #1b3a1e; --lv-q0-fg: #a5d6a7; --lv-q1-bg: #2b3a1a; --lv-q1-fg: #c5e1a5;
+  --lv-q2-bg: #3d2a10; --lv-q2-fg: #ffcc80; --lv-q3-bg: #421a1a; --lv-q3-fg: #ef9a9a;
+  --lv-q4-bg: #2e1a33; --lv-q4-fg: #e1bee7;
 }
 h2 { margin: 0; font-size: 16px; font-weight: 500; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -5274,8 +5305,8 @@ select:disabled { opacity: 0.6; }
 .dc-filter .bar span { display: block; height: 100%; border-radius: 2px; background: var(--success-color, #43a047); }
 .dc-filter.low .bar span { background: var(--warning-color, #ffa600); }
 .dc-filter.bad .bar span { background: var(--error-color, #db4437); }
-.dc-filter.low, .dc-filter.bad { color: var(--lv-q3-fg); }
-.chip.bad-chip { background: var(--lv-q4-bg); color: var(--lv-q4-fg); padding: 1px 8px 1px 6px; }
+.dc-filter.low, .dc-filter.bad { color: var(--lv-q2-fg); }
+.chip.bad-chip { background: var(--lv-q3-bg); color: var(--lv-q3-fg); padding: 1px 8px 1px 6px; }
 .dot-i { width: 7px; height: 7px; border-radius: 50%; background: var(--error-color, #db4437); }
 .dc-flags .chip { font-size: 11px; padding: 1px 8px; }
 .low-water { color: var(--warning-color, #ffa600); font-weight: 500; }
@@ -5296,10 +5327,12 @@ select:disabled { opacity: 0.6; }
 .dcard.offline .dc-val { color: var(--secondary-text-color); }
 .dc-label { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aqi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.aqi-dot.q1 { background: var(--lv-q1); } .aqi-dot.q2 { background: var(--lv-q2); }
-.aqi-dot.q3 { background: var(--lv-q3); } .aqi-dot.q4 { background: var(--lv-q4); }
+.aqi-dot.q0 { background: var(--lv-q0); } .aqi-dot.q1 { background: var(--lv-q1); }
+.aqi-dot.q2 { background: var(--lv-q2); } .aqi-dot.q3 { background: var(--lv-q3); }
+.aqi-dot.q4 { background: var(--lv-q4); }
 .aqi-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-left: 8px;
   border-radius: 11px; font-size: 12px; font-weight: 500; vertical-align: middle; }
+.aqi-badge.q0 { background: var(--lv-q0-bg); color: var(--lv-q0-fg); }
 .aqi-badge.q1 { background: var(--lv-q1-bg); color: var(--lv-q1-fg); }
 .aqi-badge.q2 { background: var(--lv-q2-bg); color: var(--lv-q2-fg); }
 .aqi-badge.q3 { background: var(--lv-q3-bg); color: var(--lv-q3-fg); }
@@ -5434,10 +5467,11 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--lv-q1) 25%, var(--lv-q2) 25% 50%, var(--lv-q3) 50% 75%, var(--lv-q4) 75%); }
+  background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
-.hist-band .q1 { fill: var(--lv-q1); } .hist-band .q2 { fill: var(--lv-q2); }
-.hist-band .q3 { fill: var(--lv-q3); } .hist-band .q4 { fill: var(--lv-q4); }
+.hist-band .q0 { fill: var(--lv-q0); } .hist-band .q1 { fill: var(--lv-q1); }
+.hist-band .q2 { fill: var(--lv-q2); } .hist-band .q3 { fill: var(--lv-q3); }
+.hist-band .q4 { fill: var(--lv-q4); }
 .hist-band .xhair { stroke: var(--primary-text-color); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hist { position: relative; margin: 0 20px 14px; outline: none; transition: opacity 0.2s; }
 .hist:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 4px; border-radius: 4px; }
@@ -5494,8 +5528,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .pill.act { background: color-mix(in srgb, var(--primary-color) 14%, var(--card-background-color, #fff)); color: var(--lv-accent-text); }
 .pill.act i { background: var(--primary-color); }
 .pill.watch i { background: var(--success-color, #43a047); }
-.pill.warn { background: var(--lv-q3-bg); color: var(--lv-q3-fg); }
-.pill.warn i { background: var(--lv-q3); }
+.pill.warn { background: var(--lv-q2-bg); color: var(--lv-q2-fg); }
+.pill.warn i { background: var(--lv-q2); }
 .lvl { display: inline-flex; gap: 3px; }
 .lvl i { width: 22px; height: 8px; border-radius: 2px; background: var(--divider-color); }
 .lvl i.f { background: var(--primary-color); }
@@ -5618,7 +5652,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px;
   font-weight: 500; background: var(--lv-track); color: var(--secondary-text-color); white-space: nowrap; }
 .tag.sug { background: color-mix(in srgb, var(--primary-color) 14%, transparent); color: var(--lv-accent-text); }
-.tag.err { background: var(--lv-q4-bg); color: var(--lv-q4-fg); }
+.tag.err { background: var(--lv-q3-bg); color: var(--lv-q3-fg); }
 .mem { display: flex; align-items: center; gap: 14px; padding: 10px 20px; border-top: 1px solid var(--divider-color); cursor: pointer; }
 .mem.dis { cursor: default; opacity: 0.55; }
 .mem input { width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); flex: none; }
@@ -5675,8 +5709,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lgs { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 20px 4px; }
 .lg { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
 .lg i { width: 12px; height: 12px; border-radius: 3px; }
-.lg i.q1 { background: var(--lv-q1); } .lg i.q2 { background: var(--lv-q2); }
-.lg i.q3 { background: var(--lv-q3); } .lg i.q4 { background: var(--lv-q4); }
+.lg i.q0 { background: var(--lv-q0); } .lg i.q1 { background: var(--lv-q1); }
+.lg i.q2 { background: var(--lv-q2); } .lg i.q3 { background: var(--lv-q3); }
+.lg i.q4 { background: var(--lv-q4); }
 .th-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 20px 6px;
   border-top: 1px solid var(--divider-color); }
 .th-row .stype-label { padding-top: 0; }
@@ -5699,6 +5734,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lmaps { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 8px; }
 .lmap { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 12px;
   font-size: 12px; font-weight: 500; white-space: nowrap; }
+.lmap.q0 { background: var(--lv-q0-bg); color: var(--lv-q0-fg); }
 .lmap.q1 { background: var(--lv-q1-bg); color: var(--lv-q1-fg); }
 .lmap.q2 { background: var(--lv-q2-bg); color: var(--lv-q2-fg); }
 .lmap.q3 { background: var(--lv-q3-bg); color: var(--lv-q3-fg); }
@@ -5724,8 +5760,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .gd-tn { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; color: var(--secondary-text-color);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gd-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--divider-color); display: inline-block; }
-.gd-dot.q1 { background: var(--lv-q1); } .gd-dot.q2 { background: var(--lv-q2); }
-.gd-dot.q3 { background: var(--lv-q3); } .gd-dot.q4 { background: var(--lv-q4); }
+.gd-dot.q0 { background: var(--lv-q0); } .gd-dot.q1 { background: var(--lv-q1); }
+.gd-dot.q2 { background: var(--lv-q2); } .gd-dot.q3 { background: var(--lv-q3); }
+.gd-dot.q4 { background: var(--lv-q4); }
 .gd-dot.cadr { background: var(--lv-cadr); }
 .gd-note { margin: -8px 4px 0; }
 .gd .history { margin: 0; }

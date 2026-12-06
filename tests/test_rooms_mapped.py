@@ -101,7 +101,7 @@ async def test_mapped_purifiers_are_suggested_and_run_by_a_room(
     await _settle(hass)
     calls.clear()
 
-    # poor air: VeSync's top speed is its own "turbo", the other brand's 100 %
+    # hazardous air, level 5: VeSync's top speed is its own "turbo", the other brand's 100 %
     hass.states.async_set(hand["pm25"], "783", UNIT)
     await _settle(hass)
     assert sorted(calls) == sorted(

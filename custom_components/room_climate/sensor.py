@@ -30,7 +30,18 @@ from homeassistant.core import HomeAssistant
 
 from .room_entity import RoomEntity, async_sync_per_room, has_purifier
 from .rooms import CADR, ROOM_AQI
-from .rooms_logic import AQI, CO2, HUMIDITY, PM1, PM10, PM25, PRESSURE, TEMPERATURE, VOC
+from .rooms_logic import (
+    AIR_QUALITY_NAMES,
+    AQI,
+    CO2,
+    HUMIDITY,
+    PM1,
+    PM10,
+    PM25,
+    PRESSURE,
+    TEMPERATURE,
+    VOC,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -148,7 +159,10 @@ VOC_DEVICE_CLASSES = {
 
 
 class RoomLevelSensor(RoomEntity, SensorEntity):
-    """A room's level: 1-4, or 0 while it lets go (no sensor value, Manual, off)."""
+    """A room's level: 1-5, or 0 while it lets go (no sensor value, Manual, off).
+
+    What the purifiers do: the profile's level for the air quality.
+    """
 
     _platform_domain = "sensor"
 
@@ -182,7 +196,9 @@ class RoomLevelSensor(RoomEntity, SensorEntity):
 
 
 class RoomAirQualitySensor(RoomEntity, SensorEntity):
-    """A room's air quality, 1-4: its worst sensor type on the room's thresholds.
+    """A room's air quality, 0-4: its worst sensor type on the room's thresholds.
+
+    0 very good, 1 good, 2 moderate, 3 bad, 4 hazardous.
 
     Unlike the level, no hold time, no rising-fast jump and no profile, and it
     reads the same in Manual or with the room off.
@@ -200,7 +216,7 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
 
     @property
     def native_value(self) -> int | None:
-        """1-4; unknown while no sensor has a number."""
+        """0-4; unknown while no sensor has a number."""
         return self.room_state["air_quality"] if self.room is not None else None
 
     @property
@@ -209,7 +225,9 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
         if self.room is None:
             return None
         state = self.room_state
+        level = state["air_quality"]
         return {
+            "quality": AIR_QUALITY_NAMES[level] if level is not None else None,
             "worst_sensor": state["air_quality_sensor"],
             "sensor_levels": state["air_quality_levels"],
         }
