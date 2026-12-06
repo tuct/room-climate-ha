@@ -449,7 +449,12 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   st("sensor.attic_temp", "unavailable", { device_class: "temperature", friendly_name: "Attic temperature" });
   st("sensor.bath_temp", "22.5", { device_class: "temperature", unit_of_measurement: "°C", friendly_name: "Bath temperature" });
   st("sensor.bath_power", "5", { device_class: "power", friendly_name: "Bath power" });
-  p._hass.entities = { "sensor.kitchen_pm25": { device_id: "k1" }, "sensor.bath_temp": { area_id: "kitchen" } };
+  st("sensor.bath_room_temperature", "22.4", { device_class: "temperature", friendly_name: "Bath Temperature" });
+  p._hass.entities = {
+    "sensor.kitchen_pm25": { device_id: "k1" },
+    "sensor.bath_temp": { area_id: "kitchen" },
+    "sensor.bath_room_temperature": { platform: "room_climate" },
+  };
   p._hass.devices = { k1: { area_id: "kitchen", name: "Air sensor" } };
   p._rooms.rooms.push({ id: "r2", name: "Bath", sensors: [{ entity_id: "sensor.bath_temp", type: "temperature" }] });
   p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-toggle", menu: "sensor" } } : null) } });
@@ -464,6 +469,7 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   assert.match(html, /sensor\.kitchen_pm25<\/span><\/span>\s*<span class="sp-meta"><span class="hint">Kitchen<\/span>/);
   assert.match(html, /<span class="tag">In Bath<\/span>/);
   assert.doesNotMatch(html, /sensor\.bath_power/);
+  assert.doesNotMatch(html, /sensor\.bath_room_temperature/); // a room's own value
   // the search: by its device's name, by area
   p._edit.sensorQuery = "air sensor";
   html = p._sensorPickerList();

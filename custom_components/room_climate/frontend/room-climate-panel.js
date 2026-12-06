@@ -3381,7 +3381,11 @@ class RoomClimatePanel extends HTMLElement {
     const taken = new Set([...shownIds, ...removedIds, ...area.map((s) => s.entity_id)]);
     const others = Object.values(this._hass?.states || {})
       .map((st) => ({ st, type: sensorTypeOf(st) }))
-      .filter(({ st, type }) => type && !taken.has(st.entity_id))
+      // not a room's own values: a room does not run on another's
+      .filter(
+        ({ st, type }) =>
+          type && !taken.has(st.entity_id) && this._hass?.entities?.[st.entity_id]?.platform !== "room_climate",
+      )
       .map(({ st, type }) => ({ entity_id: st.entity_id, type, label: st.attributes.friendly_name || st.entity_id }));
     return { removed, area, others };
   }
