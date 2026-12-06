@@ -14,7 +14,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .conftest import MAC, add_entities, add_esphome_device, setup_room_climate
 from .test_profile_vesync import CORE300S, vesync_device
 
-# (domain, key, extras, state, attributes): a purifier as xiaomi_miio has one
+# (domain, key, extras, state, attributes): a Xiaomi purifier as the custom
+# xiaomi_miot integration has one (no profile maps it)
 PURIFIER = (
     ("fan", "air_purifier", {}, "on", {}),
     ("sensor", "pm25", {"original_device_class": "pm25"}, "6", {}),
@@ -67,7 +68,7 @@ HUMIDIFIER = (
 
 
 def a_device(
-    hass: HomeAssistant, name: str, entities: tuple, integration: str = "xiaomi_miio"
+    hass: HomeAssistant, name: str, entities: tuple, integration: str = "xiaomi_miot"
 ) -> tuple[str, dict[str, str]]:
     """A device of another integration: its id and entity ids by key."""
     entry = MockConfigEntry(domain=integration)
@@ -182,7 +183,7 @@ async def test_the_devices_that_can_be_mapped(
         (den_id, "purifier", True),  # mapped already: first
         (nursery_id, "humidifier", False),
     ]
-    assert devices[0]["integration"] == "xiaomi_miio"
+    assert devices[0]["integration"] == "xiaomi_miot"
     assert devices[0]["title"] == "Den"
 
     msg = await _call(
@@ -237,9 +238,9 @@ async def test_copy_for_a_profile(hass: HomeAssistant, hass_ws_client: WebSocket
     assert msg["result"]["profile"] == "\n".join(
         [
             "ProfileSpec(",
-            '    source="xiaomi_miio",',
+            '    source="xiaomi_miot",',
             "    version=1,",
-            '    integration="xiaomi_miio",',
+            '    integration="xiaomi_miot",',
             '    manufacturer="Xiaomi",',
             '    models={"zhimi.airpurifier.ma4": ModelSpec("purifier", '
             "options=frozenset({'top_speed_turbo'}))},",

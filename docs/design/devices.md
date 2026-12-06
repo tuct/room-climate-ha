@@ -551,7 +551,12 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     profile* (`room_climate/mapping/profile`): a mapped device as a
     `ProfileSpec`, matched by translation key, else unique id suffix, else
     device class.
-14. The `xiaomi` profile.
+14. The `xiaomi` profile (`profiles/xiaomi.py`), written from Home
+    Assistant core's `xiaomi_miio` source: its purifier (Air Fresh included)
+    and humidifier models; roles by translation key (Xiaomi sets it to the
+    entity's key) and device class, as its unique ids put the key first.
+    Left out as they mean the opposite: `buzzer` (not mute) and
+    `water_tank_detached` (on while the tank is in).
 15. User docs (`docs/entities.md` and a new page).
 
 Each PR comes with pytest tests, plus a `tests/*.mjs` test where it touches
@@ -575,7 +580,9 @@ the panel.
 8. May a user correct a Levoit device's matched roles by hand, for entities
    whose names do not match?
 9. Xiaomi: many newer models are only in the custom `xiaomi_miot`
-   integration, not in `xiaomi_miio`. A profile for both?
+   integration, not in `xiaomi_miio`. A profile for both? For now
+   `xiaomi_miio` only; `xiaomi_miot` devices are mapped by hand, and *Copy
+   for a profile* can start one.
 10. ~~Which VeSync models get an `update` entity, and can it install?~~
     Answered from the source: every VeSync device gets one
     (`device_class: firmware`, installed and latest version), and it only
