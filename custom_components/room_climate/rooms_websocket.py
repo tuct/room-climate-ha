@@ -1,7 +1,8 @@
 """WebSocket commands for rooms (admins only).
 
 * room_climate/rooms/subscribe: rooms with their live state, and the
-  purifiers that can be in one; sent again whenever that changes
+  purifiers, humidifiers and thermostats that can be in one; sent again
+  whenever that changes
 * room_climate/rooms/list: the same, once
 * room_climate/rooms/save: create (no id) or change a room
 * room_climate/rooms/delete: delete a room (its purifiers stay as they are)
@@ -80,6 +81,7 @@ ROOM_ENTITIES = {
     **dict.fromkeys(SENSOR_TYPES, "sensor"),
     CADR: "sensor",
     ROOM_AQI: "sensor",
+    "heating": "sensor",
 }
 
 
@@ -171,8 +173,33 @@ def rooms_snapshot(manager: RoomManager, *, legacy: bool = False) -> dict[str, A
         "rooms": rooms,
         "purifiers": purifiers,
         "humidifiers": _humidifiers(manager),
+        "thermostats": _thermostats(manager),
         "dismissed_areas": list(manager.dismissed_areas),
     }
+
+
+@callback
+def _thermostats(manager: RoomManager) -> list[dict[str, Any]]:
+    """Every thermostat and A/C unit that can be in a room: its type and reading."""
+    found = []
+    for unit in sorted(manager.thermostats().values(), key=lambda t: t.title.lower()):
+        room = manager.room_of_device(unit.device_id)
+        sensor = unit.sensor
+        found.append(
+            {
+                "device_id": unit.device_id,
+                "name": unit.name,
+                "title": unit.title,
+                "area_id": unit.area_id,
+                "type": unit.type,
+                "room_level": unit.room_level,
+                "wrapper": unit.wrapper,
+                "climate": unit.controls.get("climate.climate"),
+                "sensors": [sensor.as_dict()] if sensor else [],
+                "room_id": room.id if room else None,
+            }
+        )
+    return found
 
 
 @callback

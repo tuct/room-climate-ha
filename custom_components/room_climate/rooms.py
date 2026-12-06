@@ -17,7 +17,9 @@ mist, any other unit (a switch, a humidifier entity) on or off. A unit whose
 tank is empty is skipped; a change by hand pauses the room for that unit.
 
 Window and presence sensors are followed and shown (the room's state, its
-binary sensors); nothing acts on them yet.
+binary sensors); nothing acts on them yet. So is heating: the room's main
+thermostat and its A/C units, their state and readings (their readings join
+the room's temperature).
 
 The purifiers and humidifiers come from the device index (devices.py). Rooms replaced the
 purifier groups: the first start reads the stored groups
@@ -30,7 +32,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 import logging
@@ -82,7 +84,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.percentage import ranged_value_to_percentage
 
-from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, LEVOIT_DOMAIN
+from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, KIND_THERMOSTAT, LEVOIT_DOMAIN
 from .rooms_logic import (
     AIR_QUALITY_NAMES,
     AIR_TYPES,
@@ -128,6 +130,7 @@ from .rooms_logic import (
     RoomSensor,
     Smoother,
     Step,
+    Thermo,
     WindowState,
     air_quality,
     evaluate,
@@ -136,6 +139,7 @@ from .rooms_logic import (
     merge_sensors,
     parse_config,
     room_aqi,
+    room_heating,
     speed_count,
     type_values,
     window_state,
@@ -339,6 +343,85 @@ class Humidifier:
     tank: tuple[str, ...]  # tank empty / removed
     sensors: tuple[RoomSensor, ...]
     mist: str | None = None  # its mist level number, when it has no fan (mapped)
+
+
+# thermostats: their type, and the climate attribute that is a room's reading
+TYPE_HEATING = "heating"
+TYPE_AC = "ac"
+ATTR_CURRENT_TEMPERATURE = "current_temperature"
+# a climate entity of these wraps a valve and regulates it (profiles/climate.py)
+WRAPPERS = ("versatile_thermostat", "better_thermostat")
+
+
+@dataclass(frozen=True)
+class Thermostat:
+    """A thermostat or A/C unit that can be in a room: its roles, type and reading."""
+
+    device_id: str
+    name: str
+    title: str
+    area_id: str | None
+    type: str  # TYPE_HEATING or TYPE_AC
+    room_level: bool  # it controls the whole room
+    wrapper: bool  # it wraps a valve (Versatile or Better Thermostat)
+    controls: Mapping[str, str]
+    sensor: RoomSensor | None  # its reading, for the room's temperature
+
+    @property
+    def entities(self) -> tuple[str, ...]:
+        """Its entities a room follows."""
+        return tuple(self.controls.values())
+
+
+def thermo_view(hass: HomeAssistant, unit: Thermostat) -> tuple[Thermo, dict[str, Any]]:
+    """A thermostat now: for the room's heating, and as entities and the panel show it."""
+    controls = unit.controls
+
+    def state_of(key: str) -> State | None:
+        return hass.states.get(controls[key]) if key in controls else None
+
+    def text(key: str) -> str | None:
+        state = state_of(key)
+        return state.state if state is not None and state.state not in OFFLINE else None
+
+    def attr(name: str) -> float | None:
+        value = attributes.get(name)
+        return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+    climate = state_of("climate.climate")
+    usable = climate is not None and climate.state not in OFFLINE
+    attributes = climate.attributes if usable and climate is not None else {}
+    heating = text("binary_sensor.heating")
+    action = (
+        attributes.get("hvac_action")
+        or text("sensor.hvac_action")
+        or {STATE_ON: "heating", STATE_OFF: "idle"}.get(heating or "")
+    )
+    current = attr(ATTR_CURRENT_TEMPERATURE)
+    if current is None:
+        current = _number(state_of("sensor.current_temperature"))
+    target = attr("temperature")
+    if target is None:
+        target = _number(state_of("sensor.target_temperature")) or _number(
+            state_of("number.target_temperature")
+        )
+    online = usable if "climate.climate" in controls else current is not None or target is not None
+    override = text("binary_sensor.override")
+    view = {
+        "device_id": unit.device_id,
+        "title": unit.title,
+        "type": unit.type,
+        "online": online,
+        "mode": climate.state if usable and climate is not None else None,
+        "action": action,
+        "current": current,
+        "target": target,
+        "target_low": attr("target_temp_low"),
+        "target_high": attr("target_temp_high"),
+        "override": None if override is None else override == STATE_ON,
+        "override_until": text("sensor.override_until"),
+    }
+    return Thermo(unit.device_id, online, view["mode"], action), view
 
 
 def mist_values(state: State | None) -> list[float]:
@@ -702,6 +785,79 @@ class RoomManager:
         return found
 
     @callback
+    def thermostats(self) -> dict[str, Thermostat]:
+        """Device id -> thermostat or A/C unit, for every thermostat in the index."""
+        found: dict[str, Thermostat] = {}
+        for device in self.index.devices.values():
+            if device.kind != KIND_THERMOSTAT:
+                continue
+            controls = dict(device.controls)
+            reading = controls.get("sensor.current_temperature")
+            climate = controls.get("climate.climate")
+            sensor = (
+                RoomSensor(reading, TEMPERATURE)
+                if reading
+                else RoomSensor(climate, TEMPERATURE, attribute=ATTR_CURRENT_TEMPERATURE)
+                if climate
+                else None
+            )
+            found[device.id] = Thermostat(
+                device_id=device.id,
+                name=device.name,
+                title=device.title,
+                area_id=device.area_id,
+                type=TYPE_AC if device.options.get("type") == TYPE_AC else TYPE_HEATING,
+                room_level=bool(device.options.get("room_level")),
+                wrapper=device.platform in WRAPPERS,
+                controls=controls,
+                sensor=sensor,
+            )
+        return found
+
+    @callback
+    def heating(self, config: RoomConfig) -> dict[str, Any] | None:
+        """The room's heating now; None for a room without a thermostat or A/C unit."""
+        if not config.thermostat and not config.ac_units:
+            return None
+        known = self.thermostats()
+        main = (
+            thermo_view(self.hass, known[config.thermostat]) if config.thermostat in known else None
+        )
+        units = [thermo_view(self.hass, known[a]) for a in config.ac_units if a in known]
+        view = main[1] if main else None
+        return {
+            "state": room_heating(main[0] if main else None, [u[0] for u in units]),
+            "target": view["target"] if view else None,
+            "target_low": view["target_low"] if view else None,
+            "target_high": view["target_high"] if view else None,
+            "current": view["current"] if view else None,
+            "override": view["override"] if view else None,
+            "override_until": view["override_until"] if view else None,
+            "thermostat": view,
+            "ac_units": [u[1] for u in units],
+        }
+
+    @callback
+    def has_heating(self, room_id: str) -> bool:
+        """Whether a room has a main thermostat or an A/C unit."""
+        config = self.rooms.get(room_id)
+        return config is not None and bool(config.thermostat or config.ac_units)
+
+    @callback
+    def thermostat_entities(self, config: RoomConfig) -> tuple[str, ...]:
+        """The entities of a room's thermostats, to follow."""
+        known = self.thermostats()
+        units = (config.thermostat, *config.ac_units)
+        return tuple(e for d in units if d in known for e in known[d].entities)
+
+    @callback
+    def room_of_device(self, device_id: str) -> RoomConfig | None:
+        """The room a thermostat or A/C unit is in."""
+        return next(
+            (r for r in self.rooms.values() if device_id in (r.thermostat, *r.ac_units)), None
+        )
+
+    @callback
     def async_devices_changed(self) -> None:
         """The index changed: runners follow new CADR sensors; panels the purifiers."""
         for runner in self._runners.values():
@@ -736,9 +892,15 @@ class RoomManager:
     def _with_sensors(self, config: RoomConfig, fans: dict[str, Purifier]) -> RoomConfig:
         """The config with its devices' sensors picked (minus removed ones)."""
         units = self.humidifiers()
+        therms = self.thermostats()
         auto = [
             *(s for member in config.purifiers if member in fans for s in fans[member].sensors),
             *(s for unit in config.humidifiers if unit in units for s in units[unit].sensors),
+            *(
+                sensor
+                for d in (config.thermostat, *config.ac_units)
+                if d in therms and (sensor := therms[d].sensor) is not None
+            ),
         ]
         return replace(config, sensors=merge_sensors(auto, config.sensors, config.removed_sensors))
 
@@ -752,9 +914,10 @@ class RoomManager:
 
     @callback
     def suggest(self, area_id: str) -> dict[str, Any]:
-        """What a new room in this area starts with: its purifiers and sensors.
+        """What a new room in this area starts with: its devices and sensors.
 
-        The area's purifiers that are in no room yet; and the area's sensors
+        The area's purifiers, humidifiers and A/C units that are in no room
+        yet, and its main thermostat (suggest_thermostat); and the area's sensors
         (their own area, or their device's) of a type a room knows, that
         measure (state class measurement). The area's assigned temperature
         and humidity sensors are picked already, and so are its window, door
@@ -774,9 +937,16 @@ class RoomManager:
             for unit in units.values()
             if unit.area_id == area_id and unit.entity_id not in in_rooms
         ]
+        therms = self.thermostats()
+        taken = {d for config in self.rooms.values() for d in (config.thermostat, *config.ac_units)}
+        free = [t for t in therms.values() if t.area_id == area_id and t.device_id not in taken]
+        heating = [t for t in free if t.type == TYPE_HEATING]
+        ac_units = [t.device_id for t in free if t.type == TYPE_AC]
+        thermostat = suggest_thermostat(heating)
         own = {
             *(s.entity_id for p in purifiers for s in fans[p].sensors),
             *(s.entity_id for h in humidifiers for s in units[h].sensors),
+            *(e for t in free for e in t.entities),
         }
         area = ar.async_get(self.hass).async_get_area(area_id)
         assigned = {
@@ -831,6 +1001,8 @@ class RoomManager:
             "area_id": area_id,
             "purifiers": purifiers,
             "humidifiers": humidifiers,
+            "thermostat": thermostat,
+            "ac_units": ac_units,
             "sensors": list(sensors.values()),
         }
 
@@ -847,6 +1019,13 @@ class RoomManager:
             h for h in config.humidifiers if h not in units and _domain(h) not in ON_OFF_DOMAINS
         ]:
             raise RoomError(ERR_MEMBERS, f"Not a humidifier, switch or fan: {', '.join(odd)}")
+        therms = self.thermostats()
+        if config.thermostat and (
+            config.thermostat not in therms or therms[config.thermostat].type != TYPE_HEATING
+        ):
+            raise RoomError(ERR_MEMBERS, f"Not a heating thermostat: {config.thermostat}")
+        if odd := [a for a in config.ac_units if a not in therms or therms[a].type != TYPE_AC]:
+            raise RoomError(ERR_MEMBERS, f"Not an A/C unit: {', '.join(odd)}")
         if config.id and config.id not in self.rooms:
             raise RoomError(ERR_NOT_FOUND, "Unknown room")
         room_id = config.id or uuid4().hex
@@ -855,9 +1034,7 @@ class RoomManager:
                 continue
             if config.area_id and other.area_id == config.area_id:
                 raise RoomError(ERR_AREA, f"{self.room_name(other)} has a room already")
-            if taken := set(other.purifiers + other.humidifiers) & set(
-                config.purifiers + config.humidifiers
-            ):
+            if taken := _devices_of(config) & _devices_of(other):
                 raise RoomError(
                     ERR_MEMBERS,
                     f"Already in the room {self.room_name(other)}: {', '.join(sorted(taken))}",
@@ -978,6 +1155,8 @@ class RoomManager:
             else PresenceKeeper().step(contacts_of(self.hass, config, PRESENCE), _now(), 0)
         )
         state["presence"] = presence_dict(presence)
+        # heating, shown only
+        state["heating"] = self.heating(config)
         return state
 
     @callback
@@ -1047,6 +1226,8 @@ class RoomManager:
                     "entity_id": s.entity_id,
                     "type": s.type,
                     "source": s.source,
+                    # a thermostat's reading: the climate entity's attribute
+                    **({"attribute": s.attribute} if s.attribute else {}),
                     "value": values.get(s.entity_id),
                     "level": result.levels.get(s.entity_id),
                 }
@@ -1159,10 +1340,39 @@ def speeds_of(hass: HomeAssistant, entity_id: str) -> int:
 def readings_of(hass: HomeAssistant, config: RoomConfig) -> list[Reading]:
     """The room's sensors with a number now (not its window and presence sensors)."""
     return [
-        Reading(s.entity_id, s.type, _number(hass.states.get(s.entity_id)))
+        Reading(s.entity_id, s.type, sensor_value(hass.states.get(s.entity_id), s.attribute))
         for s in config.sensors
         if s.type in SENSOR_TYPES
     ]
+
+
+def sensor_value(state: State | None, attribute: str | None = None) -> float | None:
+    """A sensor's number: its state, or one of its attributes (a climate entity's reading)."""
+    if attribute is None:
+        return _number(state)
+    if state is None or state.state in OFFLINE:
+        return None
+    value = state.attributes.get(attribute)
+    return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+
+
+def _devices_of(config: RoomConfig) -> set[str]:
+    """A room's purifiers, humidifiers (entity ids), thermostat and A/C units (device ids)."""
+    return {*config.purifiers, *config.humidifiers, *config.ac_units} | (
+        {config.thermostat} if config.thermostat else set()
+    )
+
+
+def suggest_thermostat(heating: list[Thermostat]) -> str | None:
+    """An area's main thermostat: its room-level one, else a wrapper, else its only one."""
+    for wanted in (
+        [t for t in heating if t.room_level],
+        [t for t in heating if t.wrapper],
+        heating if len(heating) == 1 else [],
+    ):
+        if wanted:
+            return sorted(wanted, key=lambda t: t.title.casefold())[0].device_id
+    return None
 
 
 def contacts_of(hass: HomeAssistant, config: RoomConfig, kind: str) -> list[Contact]:
@@ -1263,6 +1473,7 @@ class RoomRunner:
         self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
         self.presence = PresenceKeeper()  # occupied, with its hold time
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
+        self.thermo_entities: tuple[str, ...] = ()  # its thermostats', shown
         self._own: deque[str] = deque(maxlen=64)  # context ids of our calls
         self._lock = asyncio.Lock()
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -1290,11 +1501,13 @@ class RoomRunner:
             for entity_id in watched:
                 if entity_id:
                     self._hum_watch[entity_id] = unit
+        self.thermo_entities = self.manager.thermostat_entities(self.config)
         entities = [
             *self.config.purifiers,
             *(s.entity_id for s in self.config.sensors),
             *self.cadr_sensors,
             *self._hum_watch,
+            *self.thermo_entities,
         ]
         self._unsubs.insert(
             0, async_track_state_change_event(self.hass, entities, self._state_changed)
@@ -1305,9 +1518,9 @@ class RoomRunner:
         """A CADR sensor or a humidifier's entity came or went: follow it."""
         if self._stopped:
             return
-        before = (self.cadr_sensors, dict(self._hum_watch))
+        before = (self.cadr_sensors, dict(self._hum_watch), self.thermo_entities)
         self._track()
-        if (self.cadr_sensors, self._hum_watch) != before:
+        if (self.cadr_sensors, self._hum_watch, self.thermo_entities) != before:
             self.manager.async_notify(self.config.id)
             self._schedule()
 

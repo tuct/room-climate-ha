@@ -17,6 +17,8 @@ restart. They replace the purifier groups of 0.1.0.
   PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. Only sensors with a
   value count. Several sensors of one type are combined into one value: the
   highest, average, median or lowest.
+* **Heating and A/C:** the room's main thermostat and its A/C units, shown
+  only. See [Heating](#heating).
 * **Windows and presence:** the area's window, door and presence sensors are
   picked for a new room; a room made before gets them in one click in the
   editor. See [Windows and presence](#windows-and-presence).
@@ -78,6 +80,25 @@ sensors.
 * **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
   *Empty*), a tile each on the room's page, and each sensor in its list.
 
+## Heating
+
+A room shows its heating: its main thermostat and its A/C units (any
+`climate` entity, see [Thermostats](mapping.md#thermostats-and-ac-units)).
+Nothing in the room sets them yet: set them on their own pages.
+
+* **Main thermostat:** one heating thermostat. For a new room the area's is
+  picked: the one that controls the whole room, else a Versatile or Better
+  Thermostat (it regulates a valve), else the area's only one. With several
+  valves you pick one; the others are not part of the room.
+* **A/C units:** the area's are picked for a new room; any number.
+* **Its state:** *Heating* while a thermostat heats, *Cooling* while an A/C
+  unit cools, else *Idle*, or *Off* while all of them are off. With the main
+  thermostat's reading and target, and *changed by hand* where it says so.
+* **Temperature:** their readings join the room's temperature sensors (a
+  climate entity's `current_temperature`), and can be removed like any other.
+* **Shown:** a heating line on the room's card and a heating card on its page,
+  with each thermostat and A/C unit and what it is doing.
+
 ## By hand
 
 A device you change yourself is left alone for 30 minutes (set in the
@@ -108,6 +129,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **AQI** (sensor) | The room's US AQI over 10 minutes |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
 | **CADR** (sensor) | The total CADR of its purifiers, m³/h |
+| **Heating** (sensor) | *heating*, *cooling*, *idle* or *off*, with the main thermostat's `target` (or `target_low` and `target_high`), `current`, `override` and `override_until`, and each of `ac_units` with its mode and target. Only with a thermostat or an A/C unit |
 
 ## From groups
 

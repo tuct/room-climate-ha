@@ -43,6 +43,7 @@ from custom_components.room_climate.rooms_logic import (
     RoomError,
     RoomSensor,
     Smoother,
+    Thermo,
     air_quality,
     aqi_category,
     aqi_index,
@@ -54,6 +55,7 @@ from custom_components.room_climate.rooms_logic import (
     parse_config,
     profile_level,
     room_aqi,
+    room_heating,
     speed_count,
     type_level,
     type_values,
@@ -740,3 +742,84 @@ def test_presence_holds_after_the_last_sensor_goes_off() -> None:
     assert keeper.step([Contact(motion, False, 5010)], 5010, 0).occupied is False
     # no sensor reports: unknown
     assert keeper.step([Contact(motion, None)], 6000, hold).occupied is None
+
+
+def test_thermostats_are_saved() -> None:
+    config = parse_config(
+        {
+            "area_id": "office",
+            "purifiers": [],
+            "thermostat": "t1",
+            "ac_units": ["a1", "a1", "t1", "a2"],
+            "sensors": [
+                {
+                    "entity_id": "climate.office",
+                    "type": TEMPERATURE,
+                    "source": SOURCE_MANUAL,
+                    "attribute": "current_temperature",
+                }
+            ],
+        }
+    )
+    assert config.thermostat == "t1"
+    assert config.ac_units == ("a1", "a2")  # once each, never the main thermostat
+    assert config.sensors[0].attribute == "current_temperature"
+    data = config.as_dict()
+    assert data["thermostat"] == "t1"
+    assert data["ac_units"] == ["a1", "a2"]
+    assert data["sensors"][0]["attribute"] == "current_temperature"
+    assert parse_config(data) == config
+    # a room without: none; a plain sensor saves no attribute
+    plain = parse_config(
+        {
+            "area_id": "x",
+            "purifiers": [],
+            "sensors": [{"entity_id": "sensor.t", "type": TEMPERATURE}],
+        }
+    )
+    assert plain.thermostat is None
+    assert plain.ac_units == ()
+    assert "attribute" not in plain.as_dict()["sensors"][0]
+    with pytest.raises(RoomError):
+        parse_config({"area_id": "x", "purifiers": [], "thermostat": 3})
+    with pytest.raises(RoomError):
+        parse_config(
+            {
+                "area_id": "x",
+                "purifiers": [],
+                "sensors": [{"entity_id": "climate.x", "type": TEMPERATURE, "attribute": 1}],
+            }
+        )
+
+
+def test_an_attribute_sensor_stays_one_when_merged() -> None:
+    auto = [RoomSensor("climate.office", TEMPERATURE, attribute="current_temperature")]
+    (merged,) = merge_sensors(auto, (), ())
+    assert merged == RoomSensor("climate.office", TEMPERATURE, SOURCE_AUTO, "current_temperature")
+
+
+def test_room_heating() -> None:
+    def unit(
+        mode: str | None, action: str | None = None, online: bool = True, name: str = "t"
+    ) -> Thermo:
+        return Thermo(name, online, mode, action)
+
+    assert room_heating(None, []) is None
+    assert room_heating(unit("heat", online=False), []) is None
+    assert room_heating(unit("heat", "heating"), []) == "heating"
+    assert room_heating(unit("heat", "preheating"), []) == "heating"
+    assert room_heating(unit("heat", "idle"), []) == "idle"
+    assert room_heating(unit("heat"), []) == "idle"  # it does not say
+    assert room_heating(unit("off"), []) == "off"
+    assert room_heating(None, [unit("cool", "cooling", name="a")]) == "cooling"
+    # the main thermostat heating wins; an A/C that heats heats too
+    assert room_heating(unit("heat", "heating"), [unit("cool", "cooling", name="a")]) == "heating"
+    assert room_heating(unit("off"), [unit("heat", "heating", name="a")]) == "heating"
+    # off while each that reports is off; an offline one does not count
+    assert (
+        room_heating(unit("off"), [unit("off", name="a"), unit(None, online=False, name="b")])
+        == "off"
+    )
+    assert room_heating(unit("off"), [unit("cool", "idle", name="a")]) == "idle"
+    # no mode, only an action (a mapped thermostat's heating sensor)
+    assert room_heating(unit(None, "off"), []) == "off"

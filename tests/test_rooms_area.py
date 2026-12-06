@@ -99,6 +99,8 @@ async def test_room_in_an_area(hass: HomeAssistant, hass_ws_client: WebSocketGen
             {"entity_id": "sensor.living_temperature", "type": "temperature", "picked": False},
             {"entity_id": "sensor.hall_humidity", "type": "humidity", "picked": True},
         ],
+        "thermostat": None,
+        "ac_units": [],
     }
 
     room = await _save_room(

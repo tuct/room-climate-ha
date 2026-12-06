@@ -217,8 +217,9 @@ On the A/C's device page, and in its room:
   temperature like any other. For a `climate` entity that is its
   `current_temperature` attribute, so a room sensor can now be an
   attribute, not only an entity.
-- **History:** the room's chart gets the main thermostat's target as a
-  line, and heating and cooling as a band, like the air level's.
+- **History:** later (see [Later](#later)). The room's chart is drawn from
+  statistics, on axes that start at 0, and its two axes are taken (PM, and
+  humidity or CADR).
 - **No `climate` entity for the room:** the thermostats have their own,
   and the room shows them.
 
@@ -295,6 +296,9 @@ next to its entity id.
 
 ## Later
 
+- **The heating in the room's history:** the target as a line, heating and
+  cooling as a band. It needs a chart of its own (temperatures don't start
+  at 0) and a numeric statistic for the band.
 - **Setting the heating's target by hand,** as on the thermostat:
   - set 22 °C, and the system keeps it until its next switching point;
   - where the way back to the schedule is known (`hvac_mode` auto, a

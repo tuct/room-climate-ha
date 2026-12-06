@@ -29,6 +29,12 @@ Window and presence sensors are shown only: the room's windows are open
 while any of them is (window_state), and it is occupied while a presence
 sensor is on and for its hold time after the last one goes off
 (PresenceKeeper).
+
+Heating is shown only: the room's main thermostat (one, of type heating)
+and its A/C units. The room is heating while a thermostat heats, cooling
+while an A/C cools, else idle, or off while all of them are off
+(room_heating). Their readings join the room's temperature sensors: a
+climate entity's from its `current_temperature` attribute.
 rooms.py runs this against Home Assistant states and services.
 """
 
@@ -157,11 +163,19 @@ class RoomError(ValueError):
 
 @dataclass(frozen=True)
 class RoomSensor:
-    """A sensor of a room."""
+    """A sensor of a room: an entity's state, or one of its attributes."""
 
     entity_id: str
     type: str
     source: str = SOURCE_AUTO
+    attribute: str | None = None  # a climate entity's current_temperature
+
+    def as_dict(self) -> dict[str, Any]:
+        """As saved: the attribute only when it is one."""
+        data = {"entity_id": self.entity_id, "type": self.type, "source": self.source}
+        if self.attribute:
+            data["attribute"] = self.attribute
+        return data
 
 
 @dataclass(frozen=True)
@@ -234,6 +248,9 @@ class RoomConfig:
     hum_manual_pause_min: int = 30
     # presence: still occupied this long after the last sensor went off
     presence_hold_min: int = 10
+    # heating, shown only: the main thermostat and the A/C units (device ids)
+    thermostat: str | None = None
+    ac_units: tuple[str, ...] = ()
 
     def speeds_of(self, member: str) -> MemberSpeeds:
         """A purifier's range (the default when it has none)."""
@@ -262,9 +279,7 @@ class RoomConfig:
             "area_id": self.area_id,
             "enabled": self.enabled,
             "purifiers": list(self.purifiers),
-            "sensors": [
-                {"entity_id": s.entity_id, "type": s.type, "source": s.source} for s in self.sensors
-            ],
+            "sensors": [s.as_dict() for s in self.sensors],
             "removed_sensors": list(self.removed_sensors),
             "combine": dict(self.combine),
             "thresholds": {t: list(self.thresholds[t]) for t in THRESHOLD_TYPES},
@@ -292,6 +307,8 @@ class RoomConfig:
             "hum_respect_manual": self.hum_respect_manual,
             "hum_manual_pause_min": self.hum_manual_pause_min,
             "presence_hold_min": self.presence_hold_min,
+            "thermostat": self.thermostat,
+            "ac_units": list(self.ac_units),
         }
 
 
@@ -383,10 +400,13 @@ def _sensors(data: Any) -> tuple[RoomSensor, ...]:
             continue
         kind = _choice(item, "type", "", ROOM_SENSOR_TYPES)
         source = _choice(item, "source", SOURCE_MANUAL, (SOURCE_AUTO, SOURCE_MANUAL))
+        attribute = item.get("attribute") or None
+        if attribute is not None and (not isinstance(attribute, str) or len(attribute) > 64):
+            raise RoomError(ERR_INVALID, "a sensor's attribute must be text")
         if item["entity_id"] in seen:
             continue
         seen.add(item["entity_id"])
-        sensors.append(RoomSensor(item["entity_id"], kind, source))
+        sensors.append(RoomSensor(item["entity_id"], kind, source, attribute))
     return tuple(sensors)
 
 
@@ -530,6 +550,9 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
     rise = data.get("rise") or {}
     if not isinstance(rise, Mapping):
         raise RoomError(ERR_INVALID, "rise must be an object")
+    thermostat = data.get("thermostat") or None
+    if thermostat is not None and not isinstance(thermostat, str):
+        raise RoomError(ERR_INVALID, "thermostat must be a device id")
     return RoomConfig(
         id=str(data.get("id") or ""),
         name=name.strip(),
@@ -566,6 +589,8 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
         presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
+        thermostat=thermostat,
+        ac_units=tuple(a for a in _entity_ids(data.get("ac_units"), "ac_units") if a != thermostat),
     )
 
 
@@ -582,7 +607,10 @@ def merge_sensors(
     result: dict[str, RoomSensor] = {}
     for sensor in auto:
         if sensor.entity_id not in removed_ids:
-            result.setdefault(sensor.entity_id, RoomSensor(sensor.entity_id, sensor.type))
+            result.setdefault(
+                sensor.entity_id,
+                RoomSensor(sensor.entity_id, sensor.type, attribute=sensor.attribute),
+            )
     for sensor in chosen:
         if sensor.source == SOURCE_MANUAL and sensor.entity_id not in result:
             result[sensor.entity_id] = sensor
@@ -1074,6 +1102,47 @@ class PresenceKeeper:
                 held,
             )
         return self.state
+
+
+# ---- heating (shown only) ----
+
+HEAT_HEATING = "heating"
+HEAT_COOLING = "cooling"
+HEAT_IDLE = "idle"
+HEAT_OFF = "off"
+HEATING_STATES = (HEAT_HEATING, HEAT_COOLING, HEAT_IDLE, HEAT_OFF)
+
+# a climate entity's hvac_action that heats or cools
+HEATING_ACTIONS = ("heating", "preheating")
+COOLING_ACTIONS = ("cooling",)
+
+
+@dataclass(frozen=True)
+class Thermo:
+    """A thermostat or A/C unit now; mode and action None while it does not say."""
+
+    device_id: str
+    online: bool
+    mode: str | None = None  # its hvac mode: off, heat, cool, heat_cool, auto, dry, fan_only
+    action: str | None = None  # its hvac action: heating, cooling, idle, off ...
+
+
+def room_heating(main: Thermo | None, ac_units: Iterable[Thermo]) -> str | None:
+    """The room's heating: heating, cooling, idle or off; None without any that reports.
+
+    Heating while the main thermostat (or an A/C) heats, cooling while an A/C
+    cools; off while each that reports is off; else idle.
+    """
+    units = [u for u in (main, *ac_units) if u is not None and u.online]
+    if not units:
+        return None
+    if any(u.action in HEATING_ACTIONS for u in units):
+        return HEAT_HEATING
+    if any(u.action in COOLING_ACTIONS for u in units if u is not main):
+        return HEAT_COOLING
+    if all(u.mode == HEAT_OFF or (u.mode is None and u.action == HEAT_OFF) for u in units):
+        return HEAT_OFF
+    return HEAT_IDLE
 
 
 # ---- the room's AQI (US EPA) ----
