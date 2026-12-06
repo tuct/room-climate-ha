@@ -68,7 +68,7 @@ test("TVOC shows with its level word", () => {
     "sensor.tvoc": ["120"],
     "sensor.tvoc_level": ["2"],
   })._hero();
-  assert.match(hero, /<div class="t-label">TVOC<\/div><div class="t-val">120<span class="aqi-badge q2">Good<\/span>/);
+  assert.match(hero, /<div class="t-label">TVOC<\/div><div class="t-val">120<span class="aqi-badge q1">Good<\/span>/);
 });
 
 // auto clean, run by the ESP: the mode, its time, and in Auto the % and the use so far

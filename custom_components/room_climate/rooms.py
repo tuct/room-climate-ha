@@ -84,6 +84,7 @@ from homeassistant.util.percentage import ranged_value_to_percentage
 
 from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, LEVOIT_DOMAIN
 from .rooms_logic import (
+    AIR_QUALITY_NAMES,
     AIR_TYPES,
     AQ_FAST,
     AQ_MANUAL,
@@ -230,7 +231,8 @@ MIST_KEY = "number.mist_level"  # a mapped humidifier's mist, a number
 TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
-AQI_WORDS = {1: "Very good", 2: "Good", 3: "Moderate", 4: "Poor"}
+# the Levoit AQI level 1-4 is air quality 0-3
+AQI_WORDS = {n: AIR_QUALITY_NAMES[n - 1] for n in range(1, 5)}
 COMBINE_WORDS = {COMBINE_AVG: "average", COMBINE_MEDIAN: "median", COMBINE_MIN: "lowest"}
 
 STATUS_PAUSED = "paused"  # control switch off
@@ -990,7 +992,7 @@ class RoomManager:
             "status": STATUS_PAUSED if not config.enabled else STATUS_WATCHING,
             "aq_mode": config.aq_mode,
             "level": 0,
-            "sensor_level": 0,
+            "sensor_level": None,
             "override_until": None,
             "reason": None,
             "worst": None,
@@ -1021,6 +1023,7 @@ class RoomManager:
         return {
             "level": level,
             "sensor_level": result.sensor_level,
+            "air_quality": result.worst.level if result.worst else None,
             "reason": describe(self.hass, config, result),
             "worst": result.worst.top if result.worst else None,
             "worst_type": result.worst.type if result.worst else None,
@@ -1208,7 +1211,8 @@ def _name(hass: HomeAssistant, entity_id: str) -> str:
 def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None) -> str | None:
     """Why the room runs at its level: the worst sensor type (or one rising fast).
 
-    Quiet and Fast say so: they move the sensors' level.
+    The worst type's air quality is named; Quiet and Fast say so, since they
+    run the purifiers a level lower or higher for it.
     """
     if config.aq_mode == AQ_MANUAL:
         return "Manual: each purifier runs as it is set"
@@ -1230,7 +1234,8 @@ def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None)
         source = _name(hass, worst.top)
     else:
         source = f"{COMBINE_WORDS.get(worst.how, 'highest')} of {len(worst.sensors)}"
-    return f"{TYPE_LABELS[worst.type]} {value} ({source}){profile}"
+    quality = f", {AIR_QUALITY_NAMES[worst.level].lower()}" if worst.level is not None else ""
+    return f"{TYPE_LABELS[worst.type]} {value} ({source}){quality}{profile}"
 
 
 class RoomRunner:
@@ -1767,7 +1772,7 @@ class RoomRunner:
             "status": status,
             "aq_mode": config.aq_mode,
             "level": level,
-            "sensor_level": result.sensor_level if result else 0,
+            "sensor_level": result.sensor_level if result else None,
             "override_until": _iso(self.override[1]) if self.override else None,
             "reason": reason,
             "worst": result.worst.top if result and result.worst else None,

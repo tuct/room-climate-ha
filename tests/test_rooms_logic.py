@@ -70,16 +70,16 @@ def _config(**changes):
 
 def _steps(speeds: int, sleep: bool, lowest=1, highest=None) -> list:
     rng = MemberSpeeds(lowest, highest)
-    return [member_step(level, speeds, sleep, rng) for level in (1, 2, 3, 4)]
+    return [member_step(level, speeds, sleep, rng) for level in (1, 2, 3, 4, 5)]
 
 
 @pytest.mark.parametrize(
     ("speeds", "expected"),
     [
-        (4, [1, 2, 3, 4]),  # Core600S, Vital200S; Eleva 300X: 1, 2, 3, Turbo; Everest + Turbo
-        (3, [1, 2, 3, 3]),  # Core200S, Core300S
-        (2, [1, 2, 2, 2]),
-        (1, [1, 1, 1, 1]),
+        (4, [1, 2, 3, 4, 4]),  # Core600S, Vital200S; Eleva 300X: 1, 2, 3, Turbo; Everest + Turbo
+        (3, [1, 2, 3, 3, 3]),  # Core200S, Core300S
+        (2, [1, 2, 2, 2, 2]),
+        (1, [1, 1, 1, 1, 1]),
     ],
 )
 def test_member_step_default(speeds: int, expected: list[int]) -> None:
@@ -93,24 +93,26 @@ def test_member_step_off_and_sleep() -> None:
     assert member_ladder(3, True) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
     assert member_ladder(3, False) == [STEP_OFF, 1, 2, 3]
     # more steps than levels: even by speed (Sleep 0.5), bigger jumps on the left
-    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 2, 3, 4]
-    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 2, 3, 4]
-    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 2, 3, 4]
-    assert _steps(4, True, STEP_OFF, 3) == [STEP_OFF, 1, 2, 3]
+    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
+    assert _steps(6, False, STEP_OFF) == [STEP_OFF, 2, 3, 5, 6]
+    assert _steps(6, True, STEP_SLEEP) == [STEP_SLEEP, 2, 4, 5, 6]
     # as many steps as levels or fewer: one each, the rest at the highest
-    assert _steps(3, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3]
-    assert _steps(4, True, STEP_OFF, 2) == [STEP_OFF, STEP_SLEEP, 1, 2]
-    assert _steps(3, True, STEP_SLEEP, 2) == [STEP_SLEEP, 1, 2, 2]
-    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1]
-    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, 1, 1]
+    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
+    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3, 4]
+    assert _steps(4, True, STEP_OFF, 3) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
+    assert _steps(3, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3, 3]
+    assert _steps(4, True, STEP_OFF, 2) == [STEP_OFF, STEP_SLEEP, 1, 2, 2]
+    assert _steps(3, True, STEP_SLEEP, 2) == [STEP_SLEEP, 1, 2, 2, 2]
+    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1, 1]
+    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, 1, 1, 1]
 
 
 def test_member_step_narrowed() -> None:
     """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
-    assert _steps(3, False, STEP_SLEEP) == [1, 2, 3, 3]
-    assert _steps(3, True, 2, 6) == [2, 3, 3, 3]
-    assert _steps(3, True, 4) == [3, 3, 3, 3]
-    assert _steps(4, True, 2, 3) == [2, 3, 3, 3]
+    assert _steps(3, False, STEP_SLEEP) == [1, 2, 3, 3, 3]
+    assert _steps(3, True, 2, 6) == [2, 3, 3, 3, 3]
+    assert _steps(3, True, 4) == [3, 3, 3, 3, 3]
+    assert _steps(4, True, 2, 3) == [2, 3, 3, 3, 3]
 
 
 def test_speed_count() -> None:
@@ -123,19 +125,12 @@ def test_speed_count() -> None:
 
 
 def test_type_level() -> None:
-    """Level 1 below the first threshold; the Levoit AQI level is the level."""
+    """Very good (0) below the first threshold; the Levoit AQI level 1-4 is 0-3."""
     config = _config()
-    assert [type_level(config, PM25, v) for v in (0, 11.9, 12, 35, 54, 55, 783)] == [
-        1,
-        1,
-        2,
-        3,
-        3,
-        4,
-        4,
-    ]
-    assert [type_level(config, PM10, v) for v in (54, 55, 155, 300)] == [1, 2, 3, 4]
-    assert [type_level(config, AQI, v) for v in (0, 1, 2, 3, 4, 5)] == [1, 1, 2, 3, 4, 4]
+    values = (0, 11.9, 12, 35, 54, 55, 124, 125, 783)
+    assert [type_level(config, PM25, v) for v in values] == [0, 0, 1, 2, 2, 3, 3, 4, 4]
+    assert [type_level(config, PM10, v) for v in (54, 55, 155, 300, 355)] == [0, 1, 2, 3, 4]
+    assert [type_level(config, AQI, v) for v in (0, 1, 2, 3, 4, 5)] == [0, 0, 1, 2, 3, 3]
 
 
 def test_parse_defaults() -> None:
@@ -171,6 +166,8 @@ def test_parse_defaults() -> None:
         ({"levels_from": "guess"}, ERR_INVALID),
         ({"thresholds": {PM25: [35, 30, 150]}}, ERR_THRESHOLDS),
         ({"thresholds": {PM25: [12, 35]}}, ERR_INVALID),
+        ({"thresholds": {PM25: [12, 35, 55, 125, 200]}}, ERR_INVALID),
+        ({"thresholds": {PM25: [12, 35, 55, 50]}}, ERR_THRESHOLDS),
         ({"thresholds": {PM10: [-1, 35, 50]}}, ERR_INVALID),
         ({"sensors": [{"entity_id": "sensor.x", "type": "radon"}]}, ERR_INVALID),
         ({"combine": {PM25: "sum"}}, ERR_INVALID),
@@ -211,7 +208,7 @@ def test_parse_member_speeds() -> None:
 
 
 def test_parse_earlier_version() -> None:
-    """A group saved by 0.6: AQI index dropped, levels 2-4 kept, max speeds as highest."""
+    """A group saved by 0.6: AQI index dropped, levels kept, max speeds as highest."""
     config = parse_config(
         {"id": "g1", "name": "Living room", "members": MEMBERS},
         check=False,
@@ -219,19 +216,29 @@ def test_parse_earlier_version() -> None:
     assert config.purifiers == tuple(MEMBERS)
     assert config.aq_mode == AQ_NORMAL  # Auto is Normal
     assert config.area_id is None
-    config = _config(
-        max_speed=3,
-        member_max_speed={"fan.bedroom": 2},
-        thresholds={PM25: [12, 35, 55, 150], "aqi": [2, 3, 4, 4], "aqi_index": [50, 100, 150, 200]},
-        sensors=[
-            {"entity_id": "sensor.eleva_aqi", "type": "aqi_index", "source": "auto"},
-            {"entity_id": "sensor.hall_pm25", "type": PM25, "source": "manual"},
-        ],
-        rise={"enabled": True, "pm25": 15, "aqi_index": 25, "window_min": 5},
-        manual_level=3,
-        mode="manual",
+    config = parse_config(
+        {
+            "id": "g1",
+            "area_id": "living_room",
+            "members": MEMBERS,
+            "max_speed": 3,
+            "member_max_speed": {"fan.bedroom": 2},
+            "thresholds": {
+                PM25: [12, 35, 55, 100],
+                "aqi": [2, 3, 4, 4],
+                "aqi_index": [50, 100, 150, 200],
+            },
+            "sensors": [
+                {"entity_id": "sensor.eleva_aqi", "type": "aqi_index", "source": "auto"},
+                {"entity_id": "sensor.hall_pm25", "type": PM25, "source": "manual"},
+            ],
+            "rise": {"enabled": True, "pm25": 15, "aqi_index": 25, "window_min": 5},
+            "manual_level": 3,
+            "mode": "manual",
+        }
     )
-    assert config.thresholds[PM25] == (35, 55, 150)
+    # the first dropped, then hazardous added: good, moderate, bad start where they did
+    assert config.thresholds[PM25] == (35, 55, 100, 125)
     assert [s.entity_id for s in config.sensors] == ["sensor.hall_pm25"]
     assert config.member_speeds == {
         "fan.bedroom": MemberSpeeds(1, 2),
@@ -242,6 +249,15 @@ def test_parse_earlier_version() -> None:
     assert "manual_level" not in config.as_dict()
     # all speeds before: nothing to store
     assert _config(max_speed=4).member_speeds == {}
+
+
+def test_parse_room_before_hazardous() -> None:
+    """A room saved before 0.4.0 has 3 thresholds: hazardous is added, above them."""
+    config = _config(thresholds={PM25: [10, 30, 50], PM10: [55, 155, 400]})
+    assert config.thresholds[PM25] == (10, 30, 50, 125)
+    assert config.thresholds[PM10] == (55, 155, 400, 400)  # never below bad
+    assert config.thresholds[PM1] == DEFAULT_THRESHOLDS[PM1]
+    assert parse_config(config.as_dict()) == config
 
 
 def test_merge_sensors() -> None:
@@ -275,20 +291,20 @@ def test_level_up_at_once_down_one_per_hold() -> None:
     keeper.step(config, _pm(5), 0)
     assert keeper.level == 1  # very good air: level 1, not let go
     result = keeper.step(config, _pm(783), 10)
-    assert keeper.level == 4
+    assert keeper.level == 5
     assert result.worst is not None
     assert result.worst.value == 783
     keeper.step(config, _pm(5), 20)
-    assert keeper.level == 4  # holds
+    assert keeper.level == 5  # holds
     keeper.step(config, _pm(5), 10 + 10 * MIN)
-    assert keeper.level == 3  # one step at a time
+    assert keeper.level == 4  # one step at a time
     keeper.step(config, _pm(5), 10 + 15 * MIN)
-    assert keeper.level == 3
-    keeper.step(config, _pm(40), 10 + 16 * MIN)
-    assert keeper.level == 3  # target 3: stays, timer not reset
+    assert keeper.level == 4
+    keeper.step(config, _pm(60), 10 + 16 * MIN)
+    assert keeper.level == 4  # bad air, level 4: stays, timer not reset
     keeper.step(config, _pm(5), 10 + 20 * MIN)
-    assert keeper.level == 2
-    for minutes in (30, 40, 50):
+    assert keeper.level == 3
+    for minutes in (30, 40, 50, 60):
         keeper.step(config, _pm(5), 10 + minutes * MIN)
     assert keeper.level == 1  # never below level 1 while a sensor has a value
 
@@ -309,8 +325,8 @@ def test_worst_type_wins() -> None:
     result = keeper.step(
         config,
         [
-            Reading("sensor.a", PM25, 20),  # level 2
-            Reading("sensor.b", AQI, 3),  # level 3
+            Reading("sensor.a", PM25, 20),  # good
+            Reading("sensor.b", AQI, 3),  # moderate
             Reading("sensor.c", PM10, None),  # skipped
         ],
         0,
@@ -319,20 +335,20 @@ def test_worst_type_wins() -> None:
     assert result.worst is not None
     assert result.worst.type == AQI
     assert result.worst.top == "sensor.b"
-    assert result.levels == {"sensor.a": 2, "sensor.b": 3}
+    assert result.levels == {"sensor.a": 1, "sensor.b": 2}
     assert result.usable == 2
 
 
 @pytest.mark.parametrize(
-    ("how", "value", "level"),
+    ("how", "value", "quality", "level"),
     [
-        (COMBINE_MAX, 60, 4),
-        (COMBINE_AVG, 30, 2),
-        (COMBINE_MEDIAN, 20, 2),
-        (COMBINE_MIN, 10, 1),
+        (COMBINE_MAX, 60, 3, 4),
+        (COMBINE_AVG, 30, 1, 2),
+        (COMBINE_MEDIAN, 20, 1, 2),
+        (COMBINE_MIN, 10, 0, 1),
     ],
 )
-def test_combine(how: str, value: float, level: int) -> None:
+def test_combine(how: str, value: float, quality: int, level: int) -> None:
     """Several sensors of one type make one value, as the group says."""
     config = _config(rise={"enabled": False}, combine={PM25: how})
     readings = [
@@ -344,16 +360,16 @@ def test_combine(how: str, value: float, level: int) -> None:
     result = LevelKeeper().step(config, readings, 0)
     assert result.worst is not None
     assert result.worst.value == value
-    assert result.worst.level == level
+    assert result.worst.level == quality
     assert result.worst.sensors == ("sensor.a", "sensor.b", "sensor.c")
     assert result.worst.top == "sensor.c"
     assert result.target == level
     # each sensor's own level stays as if it were alone
-    assert result.levels == {"sensor.a": 1, "sensor.b": 2, "sensor.c": 4}
+    assert result.levels == {"sensor.a": 0, "sensor.b": 1, "sensor.c": 3}
 
 
 def test_rising_fast() -> None:
-    """A PM2.5 climb of rise.pm25 within the window jumps to level 4."""
+    """A PM2.5 climb of rise.pm25 within the window counts as hazardous: level 5."""
     config = _config()
     keeper = LevelKeeper()
     keeper.step(config, _pm(8), 0)
@@ -361,7 +377,7 @@ def test_rising_fast() -> None:
     assert keeper.level == 2
     assert result.rising is None
     result = keeper.step(config, _pm(28), 4 * MIN)  # +20 in 4 minutes
-    assert keeper.level == 4
+    assert keeper.level == 5
     assert result.rising is not None
 
 
@@ -372,7 +388,7 @@ def test_rising_counts_from_value_before_window() -> None:
     keeper.step(config, _pm(5), 0)
     keeper.step(config, _pm(5), 60 * MIN)  # same value, no new sample needed
     keeper.step(config, _pm(30), 61 * MIN)
-    assert keeper.level == 4
+    assert keeper.level == 5
 
 
 def test_slow_climb_is_not_rising() -> None:
@@ -410,21 +426,22 @@ def test_release_then_auto_takes_the_level_at_once() -> None:
 
 
 def test_air_quality() -> None:
-    """The worst type on the group's thresholds, 1-4."""
+    """The worst type on the room's thresholds, 0 very good to 4 hazardous."""
     config = _config()
     quality = air_quality(
         config,
         [
-            Reading("sensor.a", PM25, 40),  # level 3
-            Reading("sensor.b", AQI, 4),  # level 4
+            Reading("sensor.a", PM25, 40),  # moderate
+            Reading("sensor.b", AQI, 4),  # the purifier's poor: bad
             Reading("sensor.c", PM1, None),
         ],
     )
-    assert quality.level == 4
+    assert quality.level == 3
     assert quality.worst is not None
     assert quality.worst.top == "sensor.b"
-    assert quality.levels == {"sensor.a": 3, "sensor.b": 4}
-    assert air_quality(config, [Reading("sensor.a", PM25, 3)]).level == 1
+    assert quality.levels == {"sensor.a": 2, "sensor.b": 3}
+    assert air_quality(config, [Reading("sensor.a", PM25, 3)]).level == 0
+    assert air_quality(config, [Reading("sensor.a", PM25, 200)]).level == 4
     assert air_quality(config, [Reading("sensor.a", PM25, None)]).level is None
     assert air_quality(config, []).level is None
 
@@ -432,25 +449,26 @@ def test_air_quality() -> None:
 @pytest.mark.parametrize(
     ("mode", "levels"),
     [
-        (AQ_QUIET, [0, 1, 1, 2, 3]),
-        (AQ_NORMAL, [0, 1, 2, 3, 4]),
-        (AQ_FAST, [0, 2, 3, 4, 4]),
-        (AQ_MANUAL, [0, 1, 2, 3, 4]),
+        (AQ_QUIET, [0, 1, 1, 2, 3, 4]),
+        (AQ_NORMAL, [0, 1, 2, 3, 4, 5]),
+        (AQ_FAST, [0, 2, 3, 4, 5, 5]),
+        (AQ_MANUAL, [0, 1, 2, 3, 4, 5]),
     ],
 )
 def test_profile_level(mode: str, levels: list[int]) -> None:
-    """Quiet one lower (never 4), Fast one higher; 0 stays 0."""
-    assert [profile_level(level, mode) for level in range(5)] == levels
+    """Normal 1 (very good) to 5 (hazardous), Quiet one lower (never 5), Fast one higher."""
+    qualities = (None, 0, 1, 2, 3, 4)
+    assert [profile_level(quality, mode) for quality in qualities] == levels
 
 
 def test_profile_moves_the_target() -> None:
-    """The sensors' level moved by the profile; rising fast is 3 in Quiet, 4 in Fast."""
+    """The profile picks the level for the air; rising fast is 4 in Quiet, 5 in Fast."""
     for mode, target in ((AQ_QUIET, 2), (AQ_NORMAL, 3), (AQ_FAST, 4)):
         result = evaluate(_config(aq_mode=mode), _pm(40), History())
-        assert (result.sensor_level, result.target) == (3, target)
+        assert (result.sensor_level, result.target) == (2, target)  # moderate
     history = History()
     history.add(_pm(5), 0, 300)
-    for mode, target in ((AQ_QUIET, 3), (AQ_NORMAL, 4), (AQ_FAST, 4)):
+    for mode, target in ((AQ_QUIET, 4), (AQ_NORMAL, 5), (AQ_FAST, 5)):
         result = evaluate(_config(aq_mode=mode), _pm(30), history)
         assert result.rising is not None
         assert (result.sensor_level, result.target) == (4, target)
@@ -458,10 +476,11 @@ def test_profile_moves_the_target() -> None:
 
 def test_levels_from_the_aqi() -> None:
     """With levels from the AQI, PM2.5 and PM10 use the AQI categories, PM1 its own."""
-    config = _config(levels_from=LEVELS_AQI, thresholds={PM25: [1, 2, 3], PM1: [1, 2, 3]})
-    assert [type_level(config, PM25, v) for v in (9, 9.1, 35.4, 35.5, 55.5)] == [1, 2, 2, 3, 4]
-    assert [type_level(config, PM10, v) for v in (54, 55, 255)] == [1, 2, 4]
-    assert type_level(config, PM1, 2) == 3
+    config = _config(levels_from=LEVELS_AQI, thresholds={PM25: [1, 2, 3, 4], PM1: [1, 2, 3, 4]})
+    values = (9, 9.1, 35.4, 35.5, 55.5, 125.4, 125.5)
+    assert [type_level(config, PM25, v) for v in values] == [0, 1, 1, 2, 3, 3, 4]
+    assert [type_level(config, PM10, v) for v in (54, 55, 255, 355)] == [0, 1, 3, 4]
+    assert type_level(config, PM1, 2) == 2
     assert parse_config(config.as_dict()) == config
 
 
@@ -484,8 +503,8 @@ def test_other_types_are_shown_only() -> None:
     result = evaluate(config, readings, History())
     assert (result.usable, result.target, result.worst) == (0, 0, None)
     quality = air_quality(config, [*readings, *_pm(40)])
-    assert quality.level == 3
-    assert quality.levels == {"sensor.pm25": 3}
+    assert quality.level == 2
+    assert quality.levels == {"sensor.pm25": 2}
 
 
 @pytest.mark.parametrize(

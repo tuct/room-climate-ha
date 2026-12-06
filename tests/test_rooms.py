@@ -207,7 +207,7 @@ async def test_group_takes_over_and_steps_down(
         ("turn_on", "fan.living", {"percentage": 100}),
     ]
     level = hass.states.get(LEVEL)
-    assert level.state == "4"
+    assert level.state == "5"  # hazardous air
     assert level.attributes["status"] == "in_control"
     assert level.attributes["reason"].startswith("PM2.5 783 µg/m³")
     assert level.attributes["worst_sensor"] == "sensor.living_pm25"
@@ -217,12 +217,15 @@ async def test_group_takes_over_and_steps_down(
     calls.clear()
     _pm(hass, 3)
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "4"  # holds
+    assert hass.states.get(LEVEL).state == "5"  # holds
     assert calls == []
 
     await _later(hass, freezer, 10)
+    assert hass.states.get(LEVEL).state == "4"
+    # 4 and 3 speeds for 5 levels: one each, the levels above stay at the top
+    assert calls == []
+    await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "3"
-    # 3 speeds for 4 levels: one each, level 4 stays at the top
     assert calls == [("turn_on", "fan.bedroom", {"percentage": 75})]  # living stays on 3
     calls.clear()
     await _later(hass, freezer, 10)
@@ -292,14 +295,14 @@ async def test_manual_change_pauses_that_member(
     assert calls == []  # not set back
     assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.living"]
 
-    _pm(hass, 20)  # level 2, a level down per hold (level 3 keeps living on 3)
-    await _later(hass, freezer, 10)
-    await _later(hass, freezer, 10)
+    _pm(hass, 20)  # good air, level 2: a level down per hold (4 and 3 keep living on 3)
+    for _ in range(3):
+        await _later(hass, freezer, 5)
     assert hass.states.get(LEVEL).state == "2"
     assert calls == [("turn_on", "fan.living", {"percentage": 66})]
     calls.clear()
 
-    await _later(hass, freezer, 15)  # 35 minutes after the change: pause over
+    await _later(hass, freezer, 20)  # 35 minutes after the change: pause over
     assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]
     assert hass.states.get(LEVEL).attributes["members_in_control"] == MEMBERS
 
@@ -330,7 +333,7 @@ async def test_control_switch_and_manual_mode(
 
     await hass.services.async_call("switch", "turn_on", {"entity_id": CONTROL}, blocking=True)
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "4"
+    assert hass.states.get(LEVEL).state == "5"
     calls.clear()
 
     # Manual is hands off: nothing is sent, the purifiers run as they are
@@ -345,12 +348,12 @@ async def test_control_switch_and_manual_mode(
 
     # a speed on the room's fan runs that level for one hold time (2 minutes)
     await hass.services.async_call(
-        "fan", "set_percentage", {"entity_id": GROUP_FAN, "percentage": 50}, blocking=True
+        "fan", "set_percentage", {"entity_id": GROUP_FAN, "percentage": 40}, blocking=True
     )
     await _settle(hass)
     assert hass.states.get(LEVEL).state == "2"
     assert hass.states.get(LEVEL).attributes["status"] == "override"
-    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 50
+    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 40
     assert calls == [
         ("turn_on", "fan.bedroom", {"percentage": 50}),
         ("turn_on", "fan.living", {"percentage": 66}),
@@ -415,14 +418,14 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
             "type": "pm25",
             "source": "auto",
             "value": 40.0,
-            "level": 3,
+            "level": 2,  # moderate
         }
     ]
     assert preview["types"] == [
         {
             "type": "pm25",
             "value": 40.0,
-            "level": 3,
+            "level": 2,
             "sensors": ["sensor.living_pm25"],
             "min": 40.0,
             "max": 40.0,
@@ -527,20 +530,20 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert fan.state == "on"
     assert fan.attributes["preset_modes"] == ["Manual", "Quiet", "Normal", "Fast"]
     assert fan.attributes["preset_mode"] == "Normal"
-    assert fan.attributes["percentage"] == 25  # very good air: level 1
-    assert fan.attributes["percentage_step"] == 25
+    assert fan.attributes["percentage"] == 20  # very good air: level 1 of 5
+    assert fan.attributes["percentage_step"] == 20
 
-    _pm(hass, 40)  # level 3 in Auto
+    _pm(hass, 40)  # moderate: level 3 in Normal
     await _settle(hass)
-    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 75
+    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 60
 
     await hass.services.async_call(
-        "fan", "set_percentage", {"entity_id": GROUP_FAN, "percentage": 50}, blocking=True
+        "fan", "set_percentage", {"entity_id": GROUP_FAN, "percentage": 40}, blocking=True
     )
     await _settle(hass)
     fan = hass.states.get(GROUP_FAN)
     assert fan.attributes["preset_mode"] == "Normal"  # for one hold time, then on as before
-    assert fan.attributes["percentage"] == 50
+    assert fan.attributes["percentage"] == 40
     assert hass.states.get(LEVEL).state == "2"
 
     # Quiet: one level lower (3 -> 2); a new mode ends the speed set on the fan
@@ -555,9 +558,9 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     )
     await _settle(hass)
     assert hass.states.get(LEVEL).state == "4"  # down one level per hold time
-    assert hass.states.get(LEVEL).attributes["sensor_level"] == 3
+    assert hass.states.get(LEVEL).attributes["sensor_level"] == 2  # moderate air
     assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
-    assert hass.states.get(LEVEL).attributes["reason"].endswith(" · Quiet")
+    assert hass.states.get(LEVEL).attributes["reason"].endswith(", moderate · Quiet")
 
     await hass.services.async_call("fan", "turn_off", {"entity_id": GROUP_FAN}, blocking=True)
     await _settle(hass)
@@ -584,23 +587,25 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 
 
 async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
-    """1-4 from the worst sensor type, in Manual and with the group off too."""
+    """0-4 from the worst sensor type, in Manual and with the group off too."""
     _purifiers(hass)
     await _setup(hass)
     client = await hass_ws_client(hass)
     group = await _save(client, members=MEMBERS, mode="manual", manual_level=2)
     await _settle(hass)
     quality = hass.states.get(AIR_QUALITY)
-    assert quality.state == "1"
+    assert quality.state == "0"
+    assert quality.attributes["quality"] == "Very good"
     assert quality.attributes["sensor_levels"] == {
-        "sensor.bedroom_pm25": 1,
-        "sensor.living_pm25": 1,
+        "sensor.bedroom_pm25": 0,
+        "sensor.living_pm25": 0,
     }
 
-    _pm(hass, 40)  # level 3
+    _pm(hass, 40)
     await _settle(hass)
     quality = hass.states.get(AIR_QUALITY)
-    assert quality.state == "3"
+    assert quality.state == "2"
+    assert quality.attributes["quality"] == "Moderate"
     assert quality.attributes["worst_sensor"] == "sensor.living_pm25"
     assert hass.states.get(LEVEL).state == "0"  # Manual: hands off
 
@@ -608,6 +613,7 @@ async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketG
     _pm(hass, 160)
     await _settle(hass)
     assert hass.states.get(AIR_QUALITY).state == "4"
+    assert hass.states.get(AIR_QUALITY).attributes["quality"] == "Hazardous"
     assert hass.states.get(LEVEL).state == "0"
 
     hass.states.async_set("sensor.bedroom_pm25", "unavailable")
@@ -734,7 +740,7 @@ async def test_off_and_sleep_as_lowest(
     ]
     calls.clear()
     _pm(hass, 3)
-    for _ in range(3):
+    for _ in range(4):
         await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "1"
     assert calls[-2:] == [
@@ -755,7 +761,7 @@ async def test_combined_sensors(hass: HomeAssistant, hass_ws_client: WebSocketGe
     _pm(hass, 10, "sensor.bedroom_pm25")
     _pm(hass, 60)
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "4"  # the highest: 60
+    assert hass.states.get(LEVEL).state == "4"  # the highest: 60, bad
 
     await _save(
         client, id=group["id"], members=MEMBERS, rise={"enabled": False}, combine={"pm25": "avg"}
@@ -764,8 +770,8 @@ async def test_combined_sensors(hass: HomeAssistant, hass_ws_client: WebSocketGe
     level = hass.states.get(LEVEL)
     assert level.state == "4"  # holds: down one level per hold time
     quality = hass.states.get(AIR_QUALITY)
-    assert quality.state == "3"  # the average: 35
-    assert level.attributes["reason"] == "PM2.5 35 µg/m³ (average of 2)"
+    assert quality.state == "2"  # the average: 35, moderate
+    assert level.attributes["reason"] == "PM2.5 35 µg/m³ (average of 2), moderate"
 
 
 async def test_apply_now(
@@ -783,9 +789,9 @@ async def test_apply_now(
     hass.states.async_set(
         "fan.bedroom", "on", {**bedroom.attributes, "percentage": 25}, context=Context()
     )
-    _pm(hass, 20)  # level 2, but the hold keeps level 4
+    _pm(hass, 20)  # good air, level 2, but the hold keeps level 5
     await _later(hass, freezer, 1)
-    assert hass.states.get(LEVEL).state == "4"
+    assert hass.states.get(LEVEL).state == "5"
     calls.clear()
 
     msg = await _call(client, {"type": "room_climate/groups/apply", "group_id": group["id"]})
@@ -837,7 +843,8 @@ async def test_group_saved_by_0_6(
     client = await hass_ws_client(hass)
     (group,) = (await _call(client, {"type": "room_climate/groups/list"}))["result"]["groups"]
     assert [s["entity_id"] for s in group["sensors"]] == ["sensor.bedroom_pm25"]
-    assert group["thresholds"]["pm25"] == [35, 55, 150]
+    # the first dropped; hazardous added, never below bad
+    assert group["thresholds"]["pm25"] == [35, 55, 150, 150]
     assert group["member_speeds"] == {
         "fan.bedroom": {"lowest": 1, "highest": 2},
         "fan.living": {"lowest": 1, "highest": 3},
@@ -859,7 +866,7 @@ async def test_group_value_sensors(hass: HomeAssistant, hass_ws_client: WebSocke
     assert pm25.state == "5.0"
     assert pm25.attributes["combine"] == "max"
     assert pm25.attributes["sensors"] == ["sensor.bedroom_pm25", "sensor.living_pm25"]
-    assert pm25.attributes["level"] == 1
+    assert pm25.attributes["level"] == 0  # very good
     assert hass.states.get("sensor.living_room_cadr").state == "120.0"
     assert hass.states.get("sensor.living_room_pm1") is None  # no PM1 sensor
     assert hass.states.get("sensor.living_room_pm10") is None

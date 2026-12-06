@@ -71,16 +71,23 @@ groups. The other types are shown only.
 
 ### Quiet, Normal, Fast
 
-The sensors give a level from 1 (very good air) to 4 (poor), as in groups.
-The profile moves it before each purifier picks its speed from its range:
+The sensors give the room's air quality: 0 very good, 1 good, 2 moderate,
+3 bad, 4 hazardous. That is what the air is like, nothing else: no profile,
+no hold time, the same in Manual and with the room off. A Levoit unit's own
+AQI 1–4 (very good to poor) is 0–3; it never says hazardous.
 
-| Level from the sensors | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| Quiet | 1 | 1 | 2 | 3 |
-| Normal | 1 | 2 | 3 | 4 |
-| Fast | 2 | 3 | 4 | 4 |
+The profile picks the purifiers' level, 1 to 5, for each air quality; then
+each purifier picks its speed from its range:
 
-Rising fast (PM2.5 climbing quickly) jumps to 4, or to 3 in Quiet.
+| Air quality | Very good | Good | Moderate | Bad | Hazardous |
+|---|---|---|---|---|---|
+| Quiet | 1 | 1 | 2 | 3 | 4 |
+| Normal | 1 | 2 | 3 | 4 | 5 |
+| Fast | 2 | 3 | 4 | 5 | 5 |
+
+Rising fast (PM2.5 climbing quickly) counts as hazardous: 5, or 4 in Quiet.
+The level is a number and never named with the air quality's words: level 2
+in Fast is very good air, not good air.
 Thresholds and speed ranges stay one set per room, so the three profiles
 need no settings of their own.
 
@@ -116,15 +123,17 @@ revised in May 2024), from the room's combined PM2.5 and PM10:
   level (PM2.5 at 12, 35 and 55: the EPA's bands before 2024), and the
   Eleva a 0–500 index of its own. The room shows them as the devices'
   sensors, and does not mix them into its AQI.
-- **Levels from the AQI (optional):** the levels that run the purifiers
-  keep their thresholds (PM2.5 from 12, 35 and 55 by default). The editor
+- **Air quality from the AQI (optional):** the air quality keeps the room's
+  own thresholds (PM2.5 from 12, 35, 55 and 125 by default). The editor
   offers a preset that takes them from the AQI categories instead:
 
-  | AQI category | Good | Moderate | Unhealthy for sensitive groups | Unhealthy or worse |
-  |---|---|---|---|---|
-  | Level | 1 | 2 | 3 | 4 |
+  | AQI category | Good | Moderate | Unhealthy for sensitive groups | Unhealthy | Very unhealthy or worse |
+  |---|---|---|---|---|---|
+  | Air quality | Very good | Good | Moderate | Bad | Hazardous |
 
-  With PM2.5 that means thresholds of 9.1, 35.5 and 55.5 (9.0 is still Good).
+  With PM2.5 that means thresholds of 9.1, 35.5, 55.5 and 125.5 (9.0 is
+  still Good); with PM10 55, 155, 255 and 355. Rooms saved before 0.4.0 had
+  3 thresholds: hazardous is added at the default, never below bad.
 
 ### Humidity
 
@@ -149,8 +158,8 @@ The 3, 6 and 10 % are `hum_steps`, set on a slider in the editor.
   one step per hold time (`hum_hold`, 2 minutes by default).
 - **Each humidifier, at the level:**
   - a Levoit humidifier runs in its Manual mode, at a mist level between
-    its lowest and highest for the room (level 1 its lowest, level 4 its
-    highest), spread like a purifier's speeds;
+    its lowest and highest for the room (humidity level 1 its lowest, level
+    4 its highest), spread like a purifier's speeds;
   - a humidifier with warm mist (the OasisMist 450S) also gets a warm
     setting per level: Off, Warm 1, 2 or 3 (`warm_levels`; by default off
     at level 1, then Warm 1, 2 and 3);

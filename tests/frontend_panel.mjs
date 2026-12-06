@@ -129,16 +129,16 @@ const ROOM = {
   hum_steps: [3, 6, 10], mist_ranges: {}, warm_levels: {}, hum_hold_min: 2, hum_turn_on: true,
   hum_respect_manual: true, hum_manual_pause_min: 30,
   state: {
-    status: "in_control", aq_mode: "quiet", level: 1, sensor_level: 2, override_until: null,
+    status: "in_control", aq_mode: "quiet", level: 1, sensor_level: 0, override_until: null,
     reason: "PM2.5 7 µg/m³ (PM 2.5) · Quiet", worst: "sensor.bedroom_pm25",
     worst_type: "pm25", rising: null, sensor_levels: { "sensor.bedroom_pm25": 1 },
     members: [
       { entity_id: "fan.bedroom", speed: 1, in_control: true, paused_until: null },
       { entity_id: "fan.living", speed: null, in_control: false, paused_until: "2026-12-05T12:00:00+00:00" },
     ],
-    air_quality: 1, air_quality_sensor: "sensor.bedroom_pm25", air_quality_levels: {},
+    air_quality: 0, air_quality_sensor: "sensor.bedroom_pm25", air_quality_levels: {},
     values: {
-      pm25: { value: 7, level: 1, how: "max", sensors: ["sensor.bedroom_pm25"], min: 7, max: 7, avg: 7 },
+      pm25: { value: 7, level: 0, how: "max", sensors: ["sensor.bedroom_pm25"], min: 7, max: 7, avg: 7 },
       humidity: { value: 44, level: null, how: "avg", sensors: ["sensor.office_humidity"], min: 44, max: 44, avg: 44 },
       temperature: { value: 21.43, level: null, how: "avg", sensors: ["sensor.living_temperature", "sensor.office_temperature"], min: 20.8, max: 22.1, avg: 21.43 },
     },
@@ -251,7 +251,8 @@ test("a room's card: values, both modes with Off, the target, its devices", () =
   for (const mode of ["off", "manual", "quiet", "normal", "fast"])
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
-  assert.match(html, /Quiet · level 1 of 4/);
+  assert.match(html, /Air quality · <i class="gd-dot q0"><\/i> Very good/);
+  assert.match(html, /Quiet · level 1 of 5/);
   assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
   assert.match(html, /Target 50 %/);
   assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
@@ -295,7 +296,9 @@ test("Off switches the control off, a mode switches it on", async () => {
 
 test("a room's page: modes, AQI, values with their range, devices and sensors", () => {
   const html = rendered("/rooms/r1");
-  assert.match(html, /Quiet · Level 1 · Very good/);
+  // what the air is like, and apart from it what the purifiers do
+  assert.match(html, /<div class="rd-title"><i class="gd-dot q0"><\/i> Very good<\/div>/);
+  assert.match(html, /Quiet · purifiers at level 1 of 5/);
   assert.match(html, /Room AQI · mostly PM2\.5/);
   assert.match(html, /min 20\.8 · max 22\.1/);
   assert.match(html, /Average of 2/);
@@ -308,9 +311,9 @@ test("a room's page: modes, AQI, values with their range, devices and sensors", 
 test("the editor: devices, sensors, the purifiers' and the humidifiers' settings", () => {
   const [p, root] = renderer("/rooms/r1/edit");
   p._edit.preview = {
-    level: 1, sensor_level: 2, reason: "PM2.5 7", aqi: { value: 29, category: "good" },
-    types: [{ type: "pm25", value: 7, level: 1, sensors: ["sensor.bedroom_pm25"] }],
-    sensors: [{ entity_id: "sensor.bedroom_pm25", type: "pm25", source: "auto", value: 7, level: 1 }],
+    level: 1, sensor_level: 0, air_quality: 0, reason: "PM2.5 7", aqi: { value: 29, category: "good" },
+    types: [{ type: "pm25", value: 7, level: 0, sensors: ["sensor.bedroom_pm25"] }],
+    sensors: [{ entity_id: "sensor.bedroom_pm25", type: "pm25", source: "auto", value: 7, level: 0 }],
     members: [{ entity_id: "fan.bedroom", speeds: 4, speed: 1 }, { entity_id: "fan.living", speeds: 3, speed: 1 }],
     humidity: { humidity: 44, deficit: 6, level: 3, units: [
       { entity_id: "humidifier.office", step: 7, warm: 2 }, { entity_id: "switch.mist_plug", step: true, warm: null }] },
@@ -323,8 +326,13 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /data-humidifier="switch\.mist_plug" checked/);
   assert.match(html, /Air purifiers/);
   assert.match(html, /data-action="ed-aq" data-field="aq_mode" data-value="off"/);
-  assert.match(html, /Levels from/);
-  assert.match(html, /Quiet · Fast/);
+  assert.match(html, /Air quality from/);
+  // each profile picks the purifiers' level for each air quality
+  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="lmap q0" title="Very good">Very good → level 1<\/span>/);
+  assert.match(html, /<span class="lmap q4" title="Hazardous">Hazardous → level 5<\/span><\/div>/);
+  assert.match(html, /Now: level 1</);
+  assert.match(html, /<div class="now-row"><span>Air quality<\/span><b><i class="gd-dot q0"><\/i> Very good<\/b>/);
+  assert.match(html, /<span class="hint">→ very good<\/span>/);
   assert.match(html, /Humidifiers/);
   assert.match(html, /Mist levels/);
   assert.match(html, /data-warm="humidifier\.office" data-warm-level="2"/);

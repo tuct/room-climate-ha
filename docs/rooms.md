@@ -28,15 +28,24 @@ restart. They replace the purifier groups of 0.1.0.
 *Off* turns the room's purifiers off. *Manual* is hands off: each purifier runs
 as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
-* **The level:** 1 (very good) to 4 (poor). Each PM type gives a level, on the
-  room's thresholds or on the US AQI (set in the editor); the purifiers' AQI
-  1–4 counts as it is. The worst type sets the room's level. It goes up at
-  once and down one step per hold time (2 minutes); a fast rise in PM2.5 jumps
-  straight to level 4.
-* **The profile:** Quiet runs one level lower (at least 1, a fast rise up to
-  3), Fast one higher (at most 4), Normal as it is.
+* **The air quality:** what the air is like, and nothing else. 0 *Very good*,
+  1 *Good*, 2 *Moderate*, 3 *Bad*, 4 *Hazardous*. Each PM type gives one, on
+  the room's thresholds or on the US AQI (set in the editor); a purifier's own
+  AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
+  quality. It is the same in every mode, and with the room off.
+* **The level:** what the purifiers do about it, 1 to 5. The profile picks
+  one for each air quality:
+
+  | Air quality | Very good | Good | Moderate | Bad | Hazardous |
+  |---|---|---|---|---|---|
+  | Quiet | 1 | 1 | 2 | 3 | 4 |
+  | Normal | 1 | 2 | 3 | 4 | 5 |
+  | Fast | 2 | 3 | 4 | 5 | 5 |
+
+  The level goes up at once and down one step per hold time (2 minutes); a
+  fast rise in PM2.5 counts as hazardous.
 * **Each purifier its own range:** a lowest and a highest step (Off, Sleep or
-  a speed). Level 1 runs at the lowest, level 4 at the highest, levels 2 and 3
+  a speed). Level 1 runs at the lowest, level 5 at the highest, levels 2 to 4
   in between. A purifier with a Sleep preset can use it as its lowest step,
   and a Turbo preset counts as its top speed, whatever their case (VeSync
   names them `sleep` and `turbo`).
@@ -88,11 +97,11 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 | Entity | What it shows / does |
 |--------|----------------------|
-| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level. Setting a speed runs every purifier at that level for one hold time |
+| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level (5 speeds). Setting a speed runs every purifier at that level for one hold time |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
-| **Level** (sensor) | 1–4, the level the room runs at, with the reason; 0 while it lets go |
-| **Air quality** (sensor) | 1–4, the worst sensor type; also in Manual or with the room off |
+| **Level** (sensor) | 1–5, the level the purifiers run at, with the reason; 0 while it lets go |
+| **Air quality** (sensor) | 0–4 (very good, good, moderate, bad, hazardous), the worst sensor type, with its word in `quality`; also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
 | **Window** (binary sensor) | On while any of its window and door sensors is open, with `open` (which ones) and `since`. Only with such a sensor |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |

@@ -80,10 +80,12 @@ can add any other: PM1, PM2.5, PM10, temperature, humidity, pressure, CO₂ or
 VOC. Rooms run inside the integration, so they keep working with the page
 closed and after a restart.
 
-- **Air quality:** *Quiet*, *Normal* and *Fast* follow the air. The worst
-  sensor type sets a level from 1 (very good) to 4 (poor), and each purifier
-  spreads the levels over its own speeds. Quiet runs one level lower, Fast one
-  higher. A fast rise in PM2.5 jumps straight up.
+- **Air quality:** the worst sensor type is the room's air quality, from 0
+  (very good) through good, moderate and bad to 4 (hazardous). *Quiet*,
+  *Normal* and *Fast* pick what the purifiers do about it: a level from 1 to
+  5, which each purifier spreads over its own speeds. Normal runs very good air
+  at level 1 and hazardous at 5, Quiet one level lower, Fast one higher. A fast
+  rise in PM2.5 counts as hazardous.
 - **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
   start 2 % below the target and turn off at it; the further below, the
   higher the mist. A humidifier on a smart plug is switched on and off.
