@@ -13,7 +13,7 @@ from custom_components.room_climate.const import (
     LEVOIT_SERVICE_ENTITY_NAMES,
     RESCAN_DELAY,
 )
-from custom_components.room_climate.devices import is_component_version
+from custom_components.room_climate.profiles.levoit_esphome import is_component_version
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
