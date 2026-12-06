@@ -54,8 +54,17 @@ A room puts it together:
 | Combine | `combine` | per type: max, min, average or median |
 | Air quality | `aq_mode` | `manual`, `quiet`, `normal`, `fast` |
 | Humidity | `hum_mode`, `hum_target` | `manual` or `auto`; target in % |
-| Humidity rules | `hum_hysteresis`, `hum_steps`, `mist_range` | when to start, how far below the target each mist level starts, and per humidifier its lowest and highest mist level |
-| Air rules | as groups today | thresholds, hold, rising fast, speed range per purifier, turn on, respect manual changes |
+| Air rules | as groups today, plus `levels_from` | speed range per purifier, thresholds, rising fast, hold, turn on, respect manual changes; `levels_from` is `thresholds` or `aqi` |
+| Humidity rules | `hum_steps`, `mist_range`, `warm_levels`, `hum_hold`, `hum_turn_on`, `hum_respect_manual`, `hum_manual_pause_min` | how far below the target levels 2, 3 and 4 start (3, 6 and 10 %); per humidifier its lowest and highest mist, and its warm mist per level; then hold, turn on and respect manual changes, as for air |
+
+The **Off** in the panel's mode switches is not a mode: it is the room's air
+or humidity control turned off (`fan.<room>` or `humidifier.<room>` off),
+and the mode stays as it was for when it is turned on again.
+
+The **humidity target** is not a rule either. It is set next to Auto (in
+the editor's Humidifiers header, on the room's page and card, or with
+`humidifier.set_humidity`), so it can be changed often, by hand or by an
+automation, without opening the rules.
 
 The air-quality level comes from PM1, PM2.5, PM10 and the Levoit AQI, as in
 groups. The other types are shown only.
@@ -130,25 +139,34 @@ How far the room is below the target gives a level, like the air quality's:
 |---|---|---|---|---|---|
 | Level | 0 (off) | 1 | 2 | 3 | 4 |
 
-- **Starting and stopping:** the humidifiers start once the room is
-  `hum_hysteresis` (default 2 %) below the target, and stop when it reaches
-  the target. In between they keep what they do, so they don't switch on
-  and off every minute.
+The 3, 6 and 10 % are `hum_steps`, set on a slider in the editor.
+
+- **Starting and stopping:** the humidifiers start once the room is 2 %
+  below the target, and stop when it reaches the target. In between they
+  keep what they do, so they don't switch on and off every minute. The
+  2 % is fixed, not a setting.
 - **Going down:** as with air quality, the level goes up at once and down
-  one step per hold time.
+  one step per hold time (`hum_hold`, 2 minutes by default).
 - **Each humidifier, at the level:**
   - a Levoit humidifier runs in its Manual mode, at a mist level between
     its lowest and highest for the room (level 1 its lowest, level 4 its
-    highest), like a purifier's speed range;
+    highest), spread like a purifier's speeds;
+  - a humidifier with warm mist (the OasisMist 450S) also gets a warm
+    setting per level: Off, Warm 1, 2 or 3 (`warm_levels`; by default off
+    at level 1, then Warm 1, 2 and 3);
   - a unit that can only be switched on and off (a `switch`, or another
     `humidifier` entity) is on at any level above 0;
   - level 0 turns it off.
+- **Turn on:** with `hum_turn_on`, a humidifier that is off is turned on
+  when the room needs it; without it, units that are off stay off.
 - **No humidity value** (every sensor unavailable): the room lets go and
   leaves the humidifiers as they are, as groups do without air sensors.
-- **A person changes a unit** (power, mode or mist level): the room leaves
-  that unit alone for the pause time, as groups do with purifiers.
-- **Out of water** or tank removed: the room skips the unit until it is
-  back.
+- **A person changes a unit** (power, mode, mist or warm level): with
+  `hum_respect_manual`, the room leaves that unit alone for
+  `hum_manual_pause_min` (30 minutes by default), as groups do with
+  purifiers.
+- **Out of water** or tank removed: the room always skips the unit until
+  it is refilled.
 
 The room calls the units' services itself, with its own context, as groups
 do for purifiers, so it can tell its own changes from a person's.
@@ -195,26 +213,48 @@ working on the room's fan.
   - tiles for temperature, humidity and PM2.5, with their min and max;
   - the room's AQI and its category;
   - air quality: Off, Manual, Quiet, Normal, Fast, plus the level and why;
-  - humidity: Off, Manual, Auto with the target;
+  - humidity: Off, Manual, Auto, and in Auto the target;
   - its devices, with their power and whether they are online.
 - **Suggested from your areas:** areas with a purifier or humidifier and no
   room yet.
 - **A room's page:**
   - the controls and tiles;
+  - the AQI: the number, its category on the EPA scale, and the PM2.5 and
+    PM10 sub-indices;
   - 12 hours of temperature, humidity and PM2.5;
   - its devices;
   - its sensors, with min, max and average, and which of them count now.
-- **The editor:**
-  1. the area;
-  2. the area's devices to pick from, each with the sensors it brings;
-  3. sensors: the devices' own, the area's (its assigned temperature and
-     humidity sensors picked already), and any other;
-  4. air quality: speeds, thresholds and hold, under Advanced;
-  5. humidity: the target, when to start, and each humidifier's mist
-     range.
+- **The editor,** laid out like today's group editor, with nothing folded
+  away:
+  1. **General:** the area (the name and icon come from it).
+  2. **Devices:** the area's purifiers and humidifiers to pick from, each
+     with the sensors it brings; devices in another room or offline say so.
+  3. **Sensors:** per type, the devices' own, the area's (its assigned
+     temperature and humidity sensors picked already) and any other, with
+     the type's combine.
+  4. **Air purifiers,** with Off · Manual · Quiet · Normal · Fast in the
+     header:
+     - *Speeds:* each purifier's lowest and highest speed, and the speed
+       it runs at for each level;
+     - *When to step in:* levels from thresholds or from the AQI
+       categories, the thresholds per type, what Quiet and Fast do to the
+       level, rising fast;
+     - *When the air is clean again:* hold, turn purifiers on, respect
+       manual changes.
+  5. **Humidifiers,** with Off · Manual · Auto and, in Auto, the target in
+     the header:
+     - *Mist levels:* each humidifier's lowest and highest mist, the mist
+       and warm mist it runs at for each level;
+     - *When to step in:* the levels' steps below the target;
+     - *When the target is reached:* hold, turn humidifiers on, respect
+       manual changes, and that a unit without water is skipped.
 
-A dashboard card, `room-climate-room-card`, shows one room's tiles and both
-controls.
+  Next to them, *Right now* shows what the room would do with these
+  settings: the level and why, the AQI, the humidity, and each device's
+  speed or mist.
+
+A dashboard card, `room-climate-room-card`, shows one room's tiles (with
+`aqi` among them, the AQI and its category) and both controls.
 
 ## Later
 
@@ -235,6 +275,6 @@ automations can do the same with `fan.set_preset_mode` and
    ids, Quiet/Normal/Fast, the new sensor types, the room AQI, and the websocket
    commands (`room_climate/rooms/*`; `groups/*` stay one release).
 3. Humidity: Auto on the room's humidity (levels, start and stop, mist
-   ranges, on/off units), and the room's humidifier entity.
+   ranges and warm mist, on/off units), and the room's humidifier entity.
 4. The panel: the Rooms tab, a room's page, the editor and suggestions.
 5. The room card, the list card, the docs, and Room Climate 0.2.0.
