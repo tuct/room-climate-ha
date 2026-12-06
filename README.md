@@ -10,11 +10,12 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. Windows, heating and
 A/C come later.
 
-**Status: 0.2.0, rooms.** Levoit units running the
-[tuct/levoit](https://github.com/tuct/levoit) ESPHome component are found
-by themselves. They get a page each, dashboard cards, and a humidifier entity
-for the humidifiers. Rooms run them on the room's sensors. Other brands come
-next.
+**Status: 0.3.0, any purifier or humidifier.** Levoit units running the
+[tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
+units on VeSync and Xiaomi units are found by themselves; any other
+purifier or humidifier can be mapped by hand. They get a page each,
+dashboard cards, and a place in rooms, which run them on the room's
+sensors.
 
 ## Where it comes from
 
@@ -31,11 +32,11 @@ only it does: putting Levoit units on ESPHome and updating them.
   or Auto in Quiet, Normal or Fast), its humidity (Manual, or Auto with a
   target) and its temperature in one place. Rooms replace the purifier
   groups, keeping their entity ids. See [Rooms](docs/rooms.md).
-- **After that:**
-  - **profiles,** which map known devices without a step by the user: Levoit
-    on VeSync first, then Xiaomi;
-  - **mapping by hand** for any other purifier or humidifier;
-  - **custom sections** on the device page.
+- **0.3.0: any purifier or humidifier.** Profiles map known devices
+  without a step by you (Levoit on VeSync, Xiaomi); any other purifier or
+  humidifier is mapped by hand, from suggestions. Every device gets
+  firmware updates on its page, and custom sections. See
+  [Other devices](docs/mapping.md).
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)

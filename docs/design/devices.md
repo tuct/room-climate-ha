@@ -1,9 +1,8 @@
 # Design: our purifier and humidifier, and mapping any device onto them
 
-Status: draft for discussion
+Status: built, in Room Climate 0.3.0. Discussed in
 [#87](https://github.com/tuct/levoit-esphome-ha/discussions/87), written in
 [levoit-esphome-ha#122](https://github.com/tuct/levoit-esphome-ha/pull/122).
-Nothing here is implemented yet.
 
 ## Why
 
