@@ -529,15 +529,17 @@ const groupFans = (hass) =>
     (id) => id.startsWith("fan.") && hass.entities?.[id]?.platform === "room_climate",
   );
 
-// A group as the cards show it, from its fan (on = in control, Auto / Manual,
-// 4 levels as 25 % steps) and its air quality sensor (1-4).
+// A room's air quality as the cards show it, from its fan (on = in control;
+// Manual (hands off) or Auto in Quiet, Normal or Fast; 4 levels as 25 % steps)
+// and its air quality sensor (1-4).
+const ROOM_MODES = ["Quiet", "Normal", "Fast", "Manual"];
 const groupView = (hass, group) => {
   const e = group?.entities || {};
   const st = hass.states[e.fan];
   const a = st?.attributes || {};
   const offline = !usable(st);
   const on = st?.state === "on";
-  const mode = a.preset_mode === "Manual" ? "Manual" : "Auto";
+  const mode = a.preset_mode || "Normal";
   const level = on ? Math.round((Number(a.percentage) || 0) / 25) : 0;
   const quality = levelOf(numberOf(hass.states[e.air_quality]));
   const state = offline
@@ -546,8 +548,10 @@ const groupView = (hass, group) => {
       ? "Off"
       : level
         ? `${mode} · Level ${level}`
-        : `${mode} · no sensor value`;
-  return { offline, on, mode, auto: mode === "Auto", level, quality, state };
+        : mode === "Manual"
+          ? "Manual"
+          : `${mode} · no sensor value`;
+  return { offline, on, mode, auto: mode !== "Manual", level, quality, state };
 };
 
 // a combined value sensor of a group: its value, how and of how many sensors
@@ -716,7 +720,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
             }" data-value="${esc(it.value)}" ${dis}>${esc(it.label)}</button>`,
         )
         .join("")}</div>`;
-    const modeItems = ["Auto", "Manual"].map((m) => ({ act: "mode", value: m, label: m, on: v.on && v.mode === m }));
+    const modeItems = ROOM_MODES.map((m) => ({ act: "mode", value: m, label: m, on: v.on && v.mode === m }));
     const levelItems = GROUP_LEVELS.map((n) => ({
       act: "level",
       value: n,
@@ -739,9 +743,9 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
       </div>`;
     }
     if (layout === "small") {
-      // Auto and the levels in one row: a level is Manual at that level
+      // Auto (Normal) and the levels in one row: a level runs for one hold time
       const one = [
-        ...(controls.has("mode") ? [{ act: "mode", value: "Auto", label: "Auto", on: v.on && v.auto }] : []),
+        ...(controls.has("mode") ? [{ act: "mode", value: "Normal", label: "Auto", on: v.on && v.auto }] : []),
         ...(controls.has("level") ? levelItems.map((it) => ({ ...it, on: v.on && !v.auto && v.level === it.value })) : []),
       ];
       return `<div class="small">
@@ -1334,7 +1338,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
         quality: v.quality,
         pm: pmId ? numberOf(hass.states[pmId]) : null,
         hasPm: Boolean(pmId),
-        modes: ["Auto", "Manual"],
+        modes: ROOM_MODES,
         mode: v.on ? v.mode : "",
         speeds: GROUP_LEVELS.map((n) => ({ value: String(n), label: `Level ${n}` })),
         speed: v.on && v.level ? String(v.level) : "",

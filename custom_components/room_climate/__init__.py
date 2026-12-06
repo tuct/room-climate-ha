@@ -1,9 +1,9 @@
 """Room Climate: purifiers and humidifiers of any brand, as one kind of device.
 
 It finds the devices (devices.py), gives each humidifier a humidifier entity
-(humidifier.py) and runs the purifier groups (groups.py). The sidebar panel
+(humidifier.py) and runs the rooms (rooms.py). The sidebar panel
 and the dashboard cards (panel.py, frontend/) show them, through the
-WebSocket commands (websocket.py, groups_websocket.py). All of it moved here
+WebSocket commands (websocket.py, rooms_websocket.py). All of it moved here
 from Levoit ESPHome, which hands its entities over (handover.py); see
 docs/design/devices.md.
 """
@@ -21,10 +21,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
-from . import groups_websocket, websocket
+from . import rooms_websocket, websocket
 from .const import DOMAIN, SIGNAL_INDEX
 from .devices import DeviceIndex
-from .groups import GroupManager
 from .handover import ISSUE_LEVOIT_TOO_OLD, async_check_levoit, async_take_over
 from .panel import (
     async_register_cards,
@@ -33,14 +32,15 @@ from .panel import (
     async_remove_panel,
 )
 from .photos import Photos
+from .rooms import RoomManager, async_migrate_ids
 
 
 @dataclass
 class RoomClimateData:
-    """What the entry runs: the devices, the purifier groups and the devices' photos."""
+    """What the entry runs: the devices, the rooms and the devices' photos."""
 
     index: DeviceIndex
-    groups: GroupManager
+    rooms: RoomManager
     photos: Photos
 
 
@@ -60,12 +60,12 @@ PLATFORMS: list[Platform] = [
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the panel's commands, once."""
     websocket.async_register(hass)
-    groups_websocket.async_register(hass)
+    rooms_websocket.async_register(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) -> bool:
-    """Set up Room Climate; once Home Assistant has started, find the devices, run the groups.
+    """Set up Room Climate; once Home Assistant has started, find the devices, run the rooms.
 
     Not next to a Levoit ESPHome that still runs the same groups (before
     0.14). Its group and humidifier entities are taken over first, so the
@@ -78,27 +78,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
             translation_placeholders={"version": version},
         )
     await async_take_over(hass, entry)
+    # the purifier groups' entities are the rooms' now (same entity ids)
+    async_migrate_ids(hass, entry)
     index = DeviceIndex(hass)
     await index.async_load()
-    groups = GroupManager(hass, entry, index)
-    await groups.async_load()
+    rooms = RoomManager(hass, entry, index)
+    await rooms.async_load()
     photos = Photos(hass)
-    entry.runtime_data = RoomClimateData(index, groups, photos)
+    entry.runtime_data = RoomClimateData(index, rooms, photos)
 
     async def _start(_hass: HomeAssistant) -> None:
         index.async_start()
         await index.async_refresh()
-        # the groups need the purifiers: run them once those are found
-        entry.async_on_unload(index.async_add_listener(groups.async_devices_changed))
-        groups.async_start()
+        # the rooms need the purifiers: run them once those are found
+        entry.async_on_unload(index.async_add_listener(rooms.async_devices_changed))
+        rooms.async_start()
         # the panel's group list shows the photos too
-        entry.async_on_unload(photos.async_add_listener(groups.async_notify))
+        entry.async_on_unload(photos.async_add_listener(rooms.async_notify))
         entry.async_on_unload(photos.async_start())
         entry.async_create_background_task(hass, photos.async_refresh(), f"{DOMAIN} photos")
 
     entry.async_on_unload(index.async_stop)
-    entry.async_on_unload(groups.async_stop)
-    entry.async_on_unload(groups.async_stop_with_hass())
+    entry.async_on_unload(rooms.async_stop)
+    entry.async_on_unload(rooms.async_stop_with_hass())
+    entry.async_on_unload(rooms.async_follow_areas())
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_at_started(hass, _start))
     await async_register_cards(hass)
@@ -106,7 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     await async_register_panel(hass)
     # kept for a reload: see async_remove_panel
     entry.async_on_unload(lambda: async_remove_panel(hass, later=True))
-    # open panels follow the new index and groups
+    # open panels follow the new index and rooms
     async_dispatcher_send(hass, SIGNAL_INDEX)
     return True
 
@@ -118,5 +121,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) -> bool:
-    """Unload Room Climate; the purifiers stay as the groups left them."""
+    """Unload Room Climate; the purifiers stay as the rooms left them."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

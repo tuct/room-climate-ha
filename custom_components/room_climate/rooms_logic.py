@@ -1,13 +1,18 @@
-"""Purifier groups: the rules, without Home Assistant.
+"""Rooms: the rules, without Home Assistant.
 
-A group ties two or more purifiers to shared air sensors. The sensors of one
-type (PM1, PM2.5, PM10, the Levoit AQI level) are combined into one value, by
-default the highest; each type's value gives a level from 1 (very good air) to
-4 (poor), and the worst type sets the group level. Each member runs at a step
-between its lowest (Off, Sleep or a speed) and its highest speed for that
-level. The level goes up at once and down one step per hold time; without any
-sensor value the group lets go and leaves the purifiers as they are.
-groups.py runs this against Home Assistant states and services.
+A room is a Home Assistant area with its purifiers and sensors. The sensors
+of one type are combined into one value (by default the highest for air
+quality, the average for the rest). The air-quality types (PM1, PM2.5, PM10,
+the Levoit AQI level) each give a level from 1 (very good air) to 4 (poor),
+and the worst type sets the room's level; Quiet moves it one down and Fast
+one up (profile_level). Each purifier runs at a step between its lowest (Off,
+Sleep or a speed) and its highest speed for that level. The level goes up at
+once and down one step per hold time; without any air-quality value the room
+lets go and leaves the purifiers as they are. In Manual the room lets go too.
+
+The room also has a US AQI (0-500) from its PM2.5 and PM10, as the EPA
+defines it, over a 10-minute average (room_aqi, Smoother). It is shown only.
+rooms.py runs this against Home Assistant states and services.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
+import math
 from statistics import fmean, median
 from typing import Any
 
@@ -23,7 +29,14 @@ PM1 = "pm1"
 PM25 = "pm25"
 PM10 = "pm10"
 AQI = "aqi"  # Levoit air quality level 1-4 (1 very good ... 4 poor), a level as it is
-SENSOR_TYPES = (PM1, PM25, PM10, AQI)
+TEMPERATURE = "temperature"
+HUMIDITY = "humidity"
+PRESSURE = "pressure"
+CO2 = "co2"
+VOC = "voc"
+# the types that set the air-quality level; the others are shown only
+AIR_TYPES = (PM1, PM25, PM10, AQI)
+SENSOR_TYPES = (*AIR_TYPES, TEMPERATURE, HUMIDITY, PRESSURE, CO2, VOC)
 THRESHOLD_TYPES = (PM1, PM25, PM10)
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
@@ -31,8 +44,19 @@ LEGACY_TYPES = ("aqi_index",)
 SOURCE_AUTO = "auto"  # picked from a member
 SOURCE_MANUAL = "manual"  # added by the user
 
-MODE_AUTO = "auto"  # the sensors pick the level
-MODE_MANUAL = "manual"  # the user picks one level for all members
+# air quality: hands off, or Auto in one of three profiles
+AQ_MANUAL = "manual"  # the room lets go: each purifier runs as it is set
+AQ_QUIET = "quiet"  # one level lower, never 4
+AQ_NORMAL = "normal"
+AQ_FAST = "fast"  # one level higher
+AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
+# a group's mode, before rooms: Auto became Normal, Manual (one level) Manual
+LEGACY_AUTO = "auto"
+
+# where the levels' thresholds come from
+LEVELS_THRESHOLDS = "thresholds"  # the room's own, per type
+LEVELS_AQI = "aqi"  # the AQI categories: Good 1, Moderate 2, USG 3, worse 4
+LEVELS_FROM = (LEVELS_THRESHOLDS, LEVELS_AQI)
 
 # how the sensors of one type make one value
 COMBINE_MAX = "max"
@@ -41,13 +65,18 @@ COMBINE_MEDIAN = "median"
 COMBINE_MIN = "min"
 COMBINES = (COMBINE_MAX, COMBINE_AVG, COMBINE_MEDIAN, COMBINE_MIN)
 
+
+def default_combine(kind: str) -> str:
+    """The highest for air quality (the worst air counts), the average for the rest."""
+    return COMBINE_MAX if kind in AIR_TYPES else COMBINE_AVG
+
+
 # a member's steps: Off, Sleep (fans with that preset), then its speeds
 STEP_OFF = "off"
 STEP_SLEEP = "sleep"
 type Step = int | str
 
 MAX_LEVEL = 4
-MIN_MEMBERS = 2
 MAX_FAN_SPEEDS = 10
 
 # Where levels 2, 3 and 4 start per sensor type, in µg/m³; level 1 is below.
@@ -59,14 +88,21 @@ DEFAULT_THRESHOLDS: dict[str, tuple[float, ...]] = {
     PM10: (55, 155, 255),
 }
 THRESHOLD_COUNT = MAX_LEVEL - 1
+# levels from the AQI: where Moderate, Unhealthy for sensitive groups and
+# Unhealthy start (PM2.5 as revised in 2024)
+AQI_THRESHOLDS: dict[str, tuple[float, ...]] = {
+    PM25: (9.1, 35.5, 55.5),
+    PM10: (55, 155, 255),
+}
 
 ERR_INVALID = "invalid"
 ERR_MEMBERS = "members"
 ERR_THRESHOLDS = "thresholds"
+ERR_AREA = "area"
 
 
-class GroupError(ValueError):
-    """A group config that cannot be saved."""
+class RoomError(ValueError):
+    """A room config that cannot be saved."""
 
     def __init__(self, code: str, message: str) -> None:
         """Initialize."""
@@ -75,8 +111,8 @@ class GroupError(ValueError):
 
 
 @dataclass(frozen=True)
-class GroupSensor:
-    """An air sensor of a group."""
+class RoomSensor:
+    """A sensor of a room."""
 
     entity_id: str
     type: str
@@ -94,7 +130,7 @@ class Rise:
 
 @dataclass(frozen=True)
 class MemberSpeeds:
-    """A member's range in the group: level 1 runs at lowest, level 4 at highest."""
+    """A purifier's range in the room: level 1 runs at lowest, level 4 at highest."""
 
     lowest: Step = 1  # STEP_OFF, STEP_SLEEP or a speed
     highest: int | None = None  # None: its fastest speed
@@ -108,35 +144,45 @@ DEFAULT_MEMBER_SPEEDS = MemberSpeeds()
 
 
 @dataclass(frozen=True)
-class GroupConfig:
-    """One purifier group, as saved."""
+class RoomConfig:
+    """One room, as saved.
+
+    `name` is kept for a room without an area (a group moved over); a room
+    with an area takes the area's name.
+    """
 
     id: str
     name: str
-    members: tuple[str, ...]
+    purifiers: tuple[str, ...]
     area_id: str | None = None
-    enabled: bool = True
-    sensors: tuple[GroupSensor, ...] = ()
+    enabled: bool = True  # the air control: off turns the purifiers off
+    sensors: tuple[RoomSensor, ...] = ()
     removed_sensors: tuple[str, ...] = ()
     combine: Mapping[str, str] = field(
-        default_factory=lambda: dict.fromkeys(SENSOR_TYPES, COMBINE_MAX)
+        default_factory=lambda: {kind: default_combine(kind) for kind in SENSOR_TYPES}
     )
     thresholds: Mapping[str, tuple[float, ...]] = field(
         default_factory=lambda: dict(DEFAULT_THRESHOLDS)
     )
+    levels_from: str = LEVELS_THRESHOLDS
     rise: Rise = Rise()
     hold_min: int = 2
     turn_on: bool = True
     respect_manual: bool = True
     manual_pause_min: int = 30
-    mode: str = MODE_AUTO
-    manual_level: int = 1
-    # per member: its lowest and highest step (absent: speed 1 to its fastest)
+    aq_mode: str = AQ_NORMAL
+    # per purifier: its lowest and highest step (absent: speed 1 to its fastest)
     member_speeds: Mapping[str, MemberSpeeds] = field(default_factory=dict)
 
     def speeds_of(self, member: str) -> MemberSpeeds:
-        """A member's range (the default when it has none)."""
+        """A purifier's range (the default when it has none)."""
         return self.member_speeds.get(member, DEFAULT_MEMBER_SPEEDS)
+
+    def thresholds_for(self, kind: str) -> tuple[float, ...]:
+        """Where levels 2, 3 and 4 start for a PM type: the room's, or the AQI's."""
+        if self.levels_from == LEVELS_AQI and kind in AQI_THRESHOLDS:
+            return AQI_THRESHOLDS[kind]
+        return self.thresholds[kind]
 
     def as_dict(self) -> dict[str, Any]:
         """The config as saved and sent to the panel."""
@@ -145,13 +191,14 @@ class GroupConfig:
             "name": self.name,
             "area_id": self.area_id,
             "enabled": self.enabled,
-            "members": list(self.members),
+            "purifiers": list(self.purifiers),
             "sensors": [
                 {"entity_id": s.entity_id, "type": s.type, "source": s.source} for s in self.sensors
             ],
             "removed_sensors": list(self.removed_sensors),
             "combine": dict(self.combine),
             "thresholds": {t: list(self.thresholds[t]) for t in THRESHOLD_TYPES},
+            "levels_from": self.levels_from,
             "rise": {
                 "enabled": self.rise.enabled,
                 "pm25": self.rise.pm25,
@@ -161,8 +208,7 @@ class GroupConfig:
             "turn_on": self.turn_on,
             "respect_manual": self.respect_manual,
             "manual_pause_min": self.manual_pause_min,
-            "mode": self.mode,
-            "manual_level": self.manual_level,
+            "aq_mode": self.aq_mode,
             "member_speeds": {m: s.as_dict() for m, s in self.member_speeds.items()},
         }
 
@@ -170,30 +216,30 @@ class GroupConfig:
 def _int(data: Mapping[str, Any], key: str, default: int, low: int, high: int) -> int:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
-        raise GroupError(ERR_INVALID, f"{key} must be a whole number")
+        raise RoomError(ERR_INVALID, f"{key} must be a whole number")
     if not low <= value <= high:
-        raise GroupError(ERR_INVALID, f"{key} must be {low} to {high}")
+        raise RoomError(ERR_INVALID, f"{key} must be {low} to {high}")
     return int(value)
 
 
 def _number(data: Mapping[str, Any], key: str, default: float) -> float:
     value = data.get(key, default)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise GroupError(ERR_INVALID, f"{key} must be a number of 0 or more")
+        raise RoomError(ERR_INVALID, f"{key} must be a number of 0 or more")
     return value
 
 
 def _bool(data: Mapping[str, Any], key: str, default: bool) -> bool:
     value = data.get(key, default)
     if not isinstance(value, bool):
-        raise GroupError(ERR_INVALID, f"{key} must be true or false")
+        raise RoomError(ERR_INVALID, f"{key} must be true or false")
     return value
 
 
 def _choice(data: Mapping[str, Any], key: str, default: str, choices: Iterable[str]) -> str:
     value = data.get(key, default)
     if value not in choices:
-        raise GroupError(ERR_INVALID, f"{key} must be one of {', '.join(choices)}")
+        raise RoomError(ERR_INVALID, f"{key} must be one of {', '.join(choices)}")
     return value
 
 
@@ -206,7 +252,7 @@ def _thresholds(data: Any) -> dict[str, tuple[float, ...]]:
     if data is None:
         data = {}
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, "thresholds must be per sensor type")
+        raise RoomError(ERR_INVALID, "thresholds must be per sensor type")
     result: dict[str, tuple[float, ...]] = {}
     for kind in THRESHOLD_TYPES:
         values = data.get(kind, DEFAULT_THRESHOLDS[kind])
@@ -217,11 +263,11 @@ def _thresholds(data: Any) -> dict[str, tuple[float, ...]]:
             or len(values) != THRESHOLD_COUNT
             or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 for v in values)
         ):
-            raise GroupError(
+            raise RoomError(
                 ERR_INVALID, f"thresholds.{kind} must be {THRESHOLD_COUNT} numbers of 0 or more"
             )
         if any(b < a for a, b in pairwise(values)):
-            raise GroupError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from level 2 to 4")
+            raise RoomError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from level 2 to 4")
         result[kind] = tuple(values)
     return result
 
@@ -230,20 +276,20 @@ def _combine(data: Any) -> dict[str, str]:
     if data is None:
         data = {}
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, "combine must be per sensor type")
-    return {kind: _choice(data, kind, COMBINE_MAX, COMBINES) for kind in SENSOR_TYPES}
+        raise RoomError(ERR_INVALID, "combine must be per sensor type")
+    return {kind: _choice(data, kind, default_combine(kind), COMBINES) for kind in SENSOR_TYPES}
 
 
-def _sensors(data: Any) -> tuple[GroupSensor, ...]:
+def _sensors(data: Any) -> tuple[RoomSensor, ...]:
     if data is None:
         return ()
     if not isinstance(data, (list, tuple)):
-        raise GroupError(ERR_INVALID, "sensors must be a list")
-    sensors: list[GroupSensor] = []
+        raise RoomError(ERR_INVALID, "sensors must be a list")
+    sensors: list[RoomSensor] = []
     seen: set[str] = set()
     for item in data:
         if not isinstance(item, Mapping) or not isinstance(item.get("entity_id"), str):
-            raise GroupError(ERR_INVALID, "each sensor needs an entity_id")
+            raise RoomError(ERR_INVALID, "each sensor needs an entity_id")
         if item.get("type") in LEGACY_TYPES:
             continue
         kind = _choice(item, "type", "", SENSOR_TYPES)
@@ -251,7 +297,7 @@ def _sensors(data: Any) -> tuple[GroupSensor, ...]:
         if item["entity_id"] in seen:
             continue
         seen.add(item["entity_id"])
-        sensors.append(GroupSensor(item["entity_id"], kind, source))
+        sensors.append(RoomSensor(item["entity_id"], kind, source))
     return tuple(sensors)
 
 
@@ -259,13 +305,13 @@ def _entity_ids(data: Any, key: str) -> tuple[str, ...]:
     if data is None:
         return ()
     if not isinstance(data, (list, tuple)) or not all(isinstance(e, str) for e in data):
-        raise GroupError(ERR_INVALID, f"{key} must be a list of entity ids")
+        raise RoomError(ERR_INVALID, f"{key} must be a list of entity ids")
     return tuple(dict.fromkeys(data))
 
 
 def _member_range(member: str, data: Any) -> MemberSpeeds:
     if not isinstance(data, Mapping):
-        raise GroupError(ERR_INVALID, f"member_speeds.{member} must have lowest and highest")
+        raise RoomError(ERR_INVALID, f"member_speeds.{member} must have lowest and highest")
     lowest = data.get("lowest", DEFAULT_MEMBER_SPEEDS.lowest)
     if lowest not in (STEP_OFF, STEP_SLEEP):
         lowest = _int(data, "lowest", 1, 1, MAX_FAN_SPEEDS)
@@ -273,7 +319,7 @@ def _member_range(member: str, data: Any) -> MemberSpeeds:
     if highest is not None:
         highest = _int(data, "highest", MAX_FAN_SPEEDS, 1, MAX_FAN_SPEEDS)
     if isinstance(lowest, int) and highest is not None and lowest > highest:
-        raise GroupError(ERR_INVALID, f"{member}: the lowest speed is above the highest")
+        raise RoomError(ERR_INVALID, f"{member}: the lowest speed is above the highest")
     return MemberSpeeds(lowest, highest)
 
 
@@ -296,41 +342,59 @@ def _member_speeds(data: Mapping[str, Any], members: Iterable[str]) -> dict[str,
                 result[member] = MemberSpeeds(1, max(1, top))
         return result
     if not isinstance(raw, Mapping):
-        raise GroupError(ERR_INVALID, "member_speeds must be per purifier")
+        raise RoomError(ERR_INVALID, "member_speeds must be per purifier")
     ranges = {m: _member_range(m, raw[m]) for m in members if m in raw}
     return {m: r for m, r in ranges.items() if r != DEFAULT_MEMBER_SPEEDS}
 
 
-def parse_config(data: Mapping[str, Any], *, check_members: bool = True) -> GroupConfig:
-    """A group config from what the panel sends or the store holds.
+def _aq_mode(data: Mapping[str, Any]) -> str:
+    """The air-quality mode; a group's mode (before rooms) is moved over.
 
-    Raises GroupError. `check_members=False` lets an unfinished group through
-    (the editor's preview).
+    A group's Auto becomes Normal. Its Manual held one level; a room's Manual
+    is hands off.
     """
-    name = data.get("name")
-    if not isinstance(name, str) or not name.strip():
-        if check_members:
-            raise GroupError(ERR_INVALID, "The group needs a name")
-        name = ""
-    members = _entity_ids(data.get("members"), "members")
-    if check_members and len(members) < MIN_MEMBERS:
-        raise GroupError(ERR_MEMBERS, f"Pick at least {MIN_MEMBERS} purifiers")
-    rise = data.get("rise") or {}
-    if not isinstance(rise, Mapping):
-        raise GroupError(ERR_INVALID, "rise must be an object")
+    if "aq_mode" in data:
+        return _choice(data, "aq_mode", AQ_NORMAL, AQ_MODES)
+    mode = data.get("mode", LEGACY_AUTO)
+    if mode == AQ_MANUAL:
+        return AQ_MANUAL
+    if mode == LEGACY_AUTO:
+        return AQ_NORMAL
+    raise RoomError(ERR_INVALID, "mode must be auto or manual")
+
+
+def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
+    """A room config from what the panel sends or the store holds.
+
+    Raises RoomError. `check=False` lets an unfinished room through (the
+    editor's preview, and what is stored). A group's config (before rooms)
+    is read too: its `members` are the purifiers, its mode the profile.
+    """
     area_id = data.get("area_id")
     if area_id is not None and not isinstance(area_id, str):
-        raise GroupError(ERR_INVALID, "area_id must be text")
-    return GroupConfig(
+        raise RoomError(ERR_INVALID, "area_id must be text")
+    name = data.get("name")
+    if not isinstance(name, str):
+        name = ""
+    if check and not area_id and not name.strip():
+        raise RoomError(ERR_AREA, "Pick the room's area")
+    purifiers = _entity_ids(
+        data["purifiers"] if "purifiers" in data else data.get("members"), "purifiers"
+    )
+    rise = data.get("rise") or {}
+    if not isinstance(rise, Mapping):
+        raise RoomError(ERR_INVALID, "rise must be an object")
+    return RoomConfig(
         id=str(data.get("id") or ""),
         name=name.strip(),
-        members=members,
+        purifiers=purifiers,
         area_id=area_id or None,
         enabled=_bool(data, "enabled", True),
         sensors=_sensors(data.get("sensors")),
         removed_sensors=_entity_ids(data.get("removed_sensors"), "removed_sensors"),
         combine=_combine(data.get("combine")),
         thresholds=_thresholds(data.get("thresholds")),
+        levels_from=_choice(data, "levels_from", LEVELS_THRESHOLDS, LEVELS_FROM),
         rise=Rise(
             enabled=_bool(rise, "enabled", True),
             pm25=_number(rise, "pm25", Rise.pm25),
@@ -340,26 +404,25 @@ def parse_config(data: Mapping[str, Any], *, check_members: bool = True) -> Grou
         turn_on=_bool(data, "turn_on", True),
         respect_manual=_bool(data, "respect_manual", True),
         manual_pause_min=_int(data, "manual_pause_min", 30, 1, 1440),
-        mode=_choice(data, "mode", MODE_AUTO, (MODE_AUTO, MODE_MANUAL)),
-        manual_level=_int(data, "manual_level", 1, 1, MAX_LEVEL),
-        member_speeds=_member_speeds(data, members),
+        aq_mode=_aq_mode(data),
+        member_speeds=_member_speeds(data, purifiers),
     )
 
 
 def merge_sensors(
-    auto: Iterable[GroupSensor],
-    chosen: Iterable[GroupSensor],
+    auto: Iterable[RoomSensor],
+    chosen: Iterable[RoomSensor],
     removed: Iterable[str],
-) -> tuple[GroupSensor, ...]:
-    """The group's sensors: its members' (minus removed ones), then the user's own.
+) -> tuple[RoomSensor, ...]:
+    """The room's sensors: its devices' (minus removed ones), then the user's own.
 
-    Auto sensors of former members drop out; ones the user added stay.
+    Auto sensors of former devices drop out; ones the user added stay.
     """
     removed_ids = set(removed)
-    result: dict[str, GroupSensor] = {}
+    result: dict[str, RoomSensor] = {}
     for sensor in auto:
         if sensor.entity_id not in removed_ids:
-            result.setdefault(sensor.entity_id, GroupSensor(sensor.entity_id, sensor.type))
+            result.setdefault(sensor.entity_id, RoomSensor(sensor.entity_id, sensor.type))
     for sensor in chosen:
         if sensor.source == SOURCE_MANUAL and sensor.entity_id not in result:
             result[sensor.entity_id] = sensor
@@ -391,8 +454,23 @@ def _step_value(step: Step) -> int:
     return 2 * int(step)
 
 
+def profile_level(level: int, aq_mode: str) -> int:
+    """The room's level for the sensors' level, in a profile.
+
+    Quiet runs one level lower (at least 1, so it never reaches 4), Fast one
+    higher (at most 4). Level 0 (let go) stays 0.
+    """
+    if level <= 0:
+        return 0
+    if aq_mode == AQ_QUIET:
+        return max(1, level - 1)
+    if aq_mode == AQ_FAST:
+        return min(MAX_LEVEL, level + 1)
+    return level
+
+
 def member_step(level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds) -> Step | None:
-    """The member's step for a group level; None at level 0 (let go).
+    """The purifier's step for a room level; None at level 0 (let go).
 
     Level 1 runs at the lowest step and level 4 at the highest. With as many
     steps in the range as levels or fewer, each level takes the next step and
@@ -422,15 +500,15 @@ def member_step(level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds) -> 
     return next(step for step in steps if _step_value(step) * gaps >= target)
 
 
-def type_level(config: GroupConfig, kind: str, value: float) -> int:
-    """The level 1-4 a value of this type gives.
+def type_level(config: RoomConfig, kind: str, value: float) -> int:
+    """The level 1-4 an air-quality value of this type gives.
 
     The Levoit AQI level is the level; a PM value is 1 plus the number of the
     type's thresholds it meets.
     """
     if kind == AQI:
         return min(max(round(value), 1), MAX_LEVEL)
-    return 1 + sum(1 for threshold in config.thresholds[kind] if value >= threshold)
+    return 1 + sum(1 for threshold in config.thresholds_for(kind) if value >= threshold)
 
 
 def combine(values: Sequence[float], how: str) -> float:
@@ -446,7 +524,7 @@ def combine(values: Sequence[float], how: str) -> float:
 
 @dataclass(frozen=True)
 class Reading:
-    """A group sensor's state now; value None while it has no number."""
+    """A room sensor's state now; value None while it has no number."""
 
     entity_id: str
     type: str
@@ -455,18 +533,21 @@ class Reading:
 
 @dataclass(frozen=True)
 class TypeValue:
-    """A sensor type's combined value and level."""
+    """A sensor type's combined value, its spread and (air quality) its level."""
 
     type: str
     value: float
-    level: int
+    level: int | None  # air quality only
     how: str  # the combine used; it makes no difference with one sensor
     sensors: tuple[str, ...]  # the sensors with a number
     top: str  # the sensor with the highest value
+    min: float = 0
+    max: float = 0
+    avg: float = 0
 
 
-def type_values(config: GroupConfig, readings: Iterable[Reading]) -> list[TypeValue]:
-    """Per sensor type with a number: its value, combined as the group says."""
+def type_values(config: RoomConfig, readings: Iterable[Reading]) -> list[TypeValue]:
+    """Per sensor type with a number: its value, combined as the room says."""
     by_type: dict[str, list[Reading]] = {}
     for reading in readings:
         if reading.value is not None and reading.type in SENSOR_TYPES:
@@ -475,35 +556,41 @@ def type_values(config: GroupConfig, readings: Iterable[Reading]) -> list[TypeVa
     for kind in SENSOR_TYPES:
         if not (found := by_type.get(kind)):
             continue
-        how = config.combine.get(kind, COMBINE_MAX)
-        value = combine([r.value for r in found if r.value is not None], how)
+        how = config.combine.get(kind, default_combine(kind))
+        numbers = [r.value for r in found if r.value is not None]
+        value = combine(numbers, how)
         top = max(found, key=lambda r: r.value or 0)
         result.append(
             TypeValue(
                 type=kind,
                 value=value,
-                level=type_level(config, kind, value),
+                level=type_level(config, kind, value) if kind in AIR_TYPES else None,
                 how=how,
                 sensors=tuple(r.entity_id for r in found),
                 top=top.entity_id,
+                min=min(numbers),
+                max=max(numbers),
+                avg=fmean(numbers),
             )
         )
     return result
 
 
-def _sensor_levels(config: GroupConfig, readings: Iterable[Reading]) -> dict[str, int]:
-    """Each sensor's own level, as if it were alone."""
+def _sensor_levels(config: RoomConfig, readings: Iterable[Reading]) -> dict[str, int]:
+    """Each air-quality sensor's own level, as if it were alone."""
     return {
         r.entity_id: type_level(config, r.type, r.value)
         for r in readings
-        if r.value is not None and r.type in SENSOR_TYPES
+        if r.value is not None and r.type in AIR_TYPES
     }
 
 
 def _worst(values: Iterable[TypeValue]) -> TypeValue | None:
     worst: TypeValue | None = None
     for value in values:
-        if worst is None or value.level > worst.level:
+        if value.level is None:
+            continue
+        if worst is None or worst.level is None or value.level > worst.level:
             worst = value
     return worst
 
@@ -512,12 +599,13 @@ def _worst(values: Iterable[TypeValue]) -> TypeValue | None:
 class Evaluation:
     """What the sensors ask for now."""
 
-    target: int  # 1-4; 4 while rising fast; 0 without any sensor value
-    levels: dict[str, int]  # per sensor with a number, on its own
+    target: int  # 1-4 in the room's profile; 0 without any air-quality value
+    levels: dict[str, int]  # per air-quality sensor with a number, on its own
     types: tuple[TypeValue, ...]  # per sensor type with a number
     worst: TypeValue | None  # the type that sets the target
     rising: Reading | None  # a PM2.5 sensor climbing fast, if any
-    usable: int  # sensors with a number
+    usable: int  # air-quality sensors with a number
+    sensor_level: int = 0  # the sensors' level before the profile (4 rising fast)
 
 
 class History:
@@ -555,7 +643,7 @@ class History:
 
 @dataclass(frozen=True)
 class AirQuality:
-    """The group's air quality on its own thresholds."""
+    """The room's air quality on its own thresholds."""
 
     level: int | None  # 1-4; None while no sensor has a number
     worst: TypeValue | None
@@ -563,25 +651,28 @@ class AirQuality:
     types: tuple[TypeValue, ...] = ()  # per sensor type with a number
 
 
-def air_quality(config: GroupConfig, readings: Iterable[Reading]) -> AirQuality:
-    """The worst type's level, 1-4, on the group's thresholds.
+def air_quality(config: RoomConfig, readings: Iterable[Reading]) -> AirQuality:
+    """The worst type's level, 1-4, on the room's thresholds.
 
-    What the air is like, not what the group does: no hold time, no rising
-    fast, and the same in Manual or when disabled.
+    What the air is like, not what the room does: no hold time, no rising
+    fast, no profile, and the same in Manual or when off.
     """
     readings = list(readings)
     types = type_values(config, readings)
     worst = _worst(types)
     return AirQuality(
-        level=worst.level if worst else None,
+        level=worst.level if worst else None,  # set: _worst skips types without one
         worst=worst,
         levels=_sensor_levels(config, readings),
         types=tuple(types),
     )
 
 
-def evaluate(config: GroupConfig, readings: Iterable[Reading], history: History) -> Evaluation:
-    """The level the sensors ask for (Auto mode)."""
+def evaluate(config: RoomConfig, readings: Iterable[Reading], history: History) -> Evaluation:
+    """The level the sensors ask for (Auto), moved by the room's profile.
+
+    Rising fast asks for 4: in Quiet that is 3.
+    """
     readings = list(readings)
     types = type_values(config, readings)
     worst = _worst(types)
@@ -597,19 +688,20 @@ def evaluate(config: GroupConfig, readings: Iterable[Reading], history: History)
             ),
             None,
         )
-    target = MAX_LEVEL if rising is not None else (worst.level if worst else 0)
+    sensor_level = MAX_LEVEL if rising is not None else (worst.level or 0 if worst else 0)
     return Evaluation(
-        target=target,
+        target=profile_level(sensor_level, config.aq_mode),
+        sensor_level=sensor_level,
         levels=_sensor_levels(config, readings),
         types=tuple(types),
         worst=worst,
         rising=rising,
-        usable=sum(1 for r in readings if r.value is not None and r.type in SENSOR_TYPES),
+        usable=sum(1 for r in readings if r.value is not None and r.type in AIR_TYPES),
     )
 
 
 class LevelKeeper:
-    """The group's current level: up at once, down one level per hold time."""
+    """The room's current level: up at once, down one level per hold time."""
 
     def __init__(self, level: int = 0, since: float | None = None) -> None:
         """Initialize; `since` None lets the next evaluation step down at once."""
@@ -618,15 +710,14 @@ class LevelKeeper:
         self.history = History()
         self._no_data_since: float | None = None
 
-    def manual(self, config: GroupConfig) -> None:
-        """Manual mode: the user's level, for all members."""
-        self.level = min(max(config.manual_level, 1), MAX_LEVEL)
-        # back in Auto, the first evaluation may step down without waiting
+    def release(self) -> None:
+        """Manual or off: no level; back in Auto the sensors' level is taken at once."""
+        self.level = 0
         self.since = None
         self._no_data_since = None
 
     def step(
-        self, config: GroupConfig, readings: list[Reading], now: float, *, now_level: bool = False
+        self, config: RoomConfig, readings: list[Reading], now: float, *, now_level: bool = False
     ) -> Evaluation:
         """Evaluate the sensors and move the level (Auto mode).
 
@@ -655,3 +746,120 @@ class LevelKeeper:
         elif self.since is None:
             self.since = now
         return result
+
+
+# ---- the room's AQI (US EPA) ----
+
+# (concentration low, high, AQI low, high) per band; PM2.5 as revised in 2024
+AQI_BANDS: dict[str, tuple[tuple[float, float, int, int], ...]] = {
+    PM25: (
+        (0.0, 9.0, 0, 50),
+        (9.1, 35.4, 51, 100),
+        (35.5, 55.4, 101, 150),
+        (55.5, 125.4, 151, 200),
+        (125.5, 225.4, 201, 300),
+        (225.5, 325.4, 301, 500),
+    ),
+    PM10: (
+        (0, 54, 0, 50),
+        (55, 154, 51, 100),
+        (155, 254, 101, 150),
+        (255, 354, 151, 200),
+        (355, 424, 201, 300),
+        (425, 604, 301, 500),
+    ),
+}
+AQI_MAX = 500
+AQI_WINDOW_S = 600  # the room's AQI averages the last 10 minutes
+
+# the AQI categories, by their highest AQI
+AQI_CATEGORIES = (
+    (50, "good"),
+    (100, "moderate"),
+    (150, "unhealthy_sensitive"),
+    (200, "unhealthy"),
+    (300, "very_unhealthy"),
+    (AQI_MAX, "hazardous"),
+)
+
+
+def aqi_index(kind: str, concentration: float) -> int:
+    """The AQI of one pollutant (PM2.5 or PM10), 0-500.
+
+    PM2.5 is cut to one decimal and PM10 to a whole number, then
+    interpolated within its band; above the last band it stays 500.
+    """
+    bands = AQI_BANDS[kind]
+    value = (
+        math.floor(max(concentration, 0) * 10) / 10
+        if kind == PM25
+        else math.floor(max(concentration, 0))
+    )
+    for c_lo, c_hi, i_lo, i_hi in bands:
+        if value <= c_hi:
+            return round((i_hi - i_lo) / (c_hi - c_lo) * (max(value, c_lo) - c_lo) + i_lo)
+    return AQI_MAX
+
+
+def aqi_category(aqi: int) -> str:
+    """The category of an AQI: good to hazardous."""
+    return next(name for top, name in AQI_CATEGORIES if aqi <= top or top == AQI_MAX)
+
+
+@dataclass(frozen=True)
+class RoomAqi:
+    """The room's AQI: the higher of its PM2.5 and PM10 ones."""
+
+    value: int
+    category: str
+    main: str  # the pollutant it comes from: PM25 or PM10
+    pm25: int | None
+    pm10: int | None
+
+
+def room_aqi(pm25: float | None, pm10: float | None) -> RoomAqi | None:
+    """The AQI from PM2.5 and PM10 (either may be missing); None without both."""
+    sub = {
+        kind: aqi_index(kind, value)
+        for kind, value in ((PM25, pm25), (PM10, pm10))
+        if value is not None
+    }
+    if not sub:
+        return None
+    main = max(sub, key=lambda kind: (sub[kind], kind == PM25))
+    return RoomAqi(sub[main], aqi_category(sub[main]), main, sub.get(PM25), sub.get(PM10))
+
+
+class Smoother:
+    """A value's average over a time window, each sample counting for as long as it held."""
+
+    def __init__(self, window_s: float = AQI_WINDOW_S) -> None:
+        """Initialize."""
+        self.window_s = window_s
+        self._samples: deque[tuple[float, float]] = deque()
+
+    def add(self, now: float, value: float | None) -> None:
+        """Record the value now; None (no sensor value) starts over."""
+        if value is None:
+            self._samples.clear()
+            return
+        if not self._samples or self._samples[-1][1] != value:
+            self._samples.append((now, value))
+        start = now - self.window_s
+        # the newest sample from before the window stays: it held when the window opened
+        while len(self._samples) > 1 and self._samples[1][0] <= start:
+            self._samples.popleft()
+
+    def mean(self, now: float) -> float | None:
+        """The average over the window up to now; None without a value."""
+        if not self._samples:
+            return None
+        start = now - self.window_s
+        total = weight = 0.0
+        samples = list(self._samples)
+        for (t, value), nxt in zip(samples, [*samples[1:], (now, 0.0)], strict=True):
+            span = nxt[0] - max(t, start)
+            if span > 0:
+                total += value * span
+                weight += span
+        return total / weight if weight > 0 else samples[-1][1]

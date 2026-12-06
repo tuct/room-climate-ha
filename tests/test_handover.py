@@ -23,8 +23,8 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.room_climate.const import DOMAIN, LEVOIT_DOMAIN
-from custom_components.room_climate.groups import LEVOIT_STORAGE_KEY
 from custom_components.room_climate.handover import ISSUE_LEVOIT_TOO_OLD
+from custom_components.room_climate.rooms import LEVOIT_STORAGE_KEY
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import Platform
@@ -163,11 +163,11 @@ async def test_taken_over_while_levoit_runs(
     entry = await setup_room_climate(hass)
     assert levoit.state is ConfigEntryState.LOADED
 
-    # the group's fan: Room Climate's now, under Levoit ESPHome's entity id
+    # the group's fan: Room Climate's room now (room_<id>), under Levoit ESPHome's entity id
     fan = ent_reg.async_get(GROUP_FAN)
     assert fan.platform == DOMAIN
     assert fan.config_entry_id == entry.entry_id
-    assert ent_reg.async_get_entity_id("fan", DOMAIN, "group_g1_fan") == GROUP_FAN
+    assert ent_reg.async_get_entity_id("fan", DOMAIN, "room_g1_fan") == GROUP_FAN
     assert entity_sources(hass)[GROUP_FAN]["domain"] == DOMAIN
     assert "restored" not in hass.states.get(GROUP_FAN).attributes
     assert hass.states.get("fan.living_room") is None
@@ -175,7 +175,8 @@ async def test_taken_over_while_levoit_runs(
     assert fan.device_id == group_device
     device = dev_reg.async_get(group_device)
     assert device.config_entry_id == entry.entry_id
-    assert device.identifiers == {(DOMAIN, "group_g1")}
+    assert device.identifiers == {(DOMAIN, "room_g1")}
+    assert device.model == "Room"
     assert device.area_id == ar.async_get(hass).async_get_area_by_name("Living room").id
 
     # the humidifier: Room Climate's device, with the area and name of Levoit ESPHome's
@@ -266,6 +267,6 @@ async def test_already_room_climates(hass: HomeAssistant, hass_storage: dict[str
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     assert ent_reg.async_get(GROUP_FAN).platform == LEVOIT_DOMAIN
-    assert ent_reg.async_get_entity_id("fan", DOMAIN, "group_g1_fan") == ours.entity_id
+    assert ent_reg.async_get_entity_id("fan", DOMAIN, "room_g1_fan") == ours.entity_id
     # the humidifier, not taken yet, moves
     assert ent_reg.async_get(HUMIDIFIER).platform == DOMAIN

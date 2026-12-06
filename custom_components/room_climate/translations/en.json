@@ -46,6 +46,44 @@
       },
       "group_cadr": {
         "name": "CADR"
+      },
+      "room_temperature": {
+        "name": "Temperature"
+      },
+      "room_humidity": {
+        "name": "Humidity"
+      },
+      "room_pressure": {
+        "name": "Pressure"
+      },
+      "room_co2": {
+        "name": "CO2"
+      },
+      "room_voc": {
+        "name": "VOC"
+      },
+      "room_aqi": {
+        "name": "AQI",
+        "state_attributes": {
+          "category": {
+            "name": "Category",
+            "state": {
+              "good": "Good",
+              "moderate": "Moderate",
+              "unhealthy_sensitive": "Unhealthy for sensitive groups",
+              "unhealthy": "Unhealthy",
+              "very_unhealthy": "Very unhealthy",
+              "hazardous": "Hazardous"
+            }
+          },
+          "main_pollutant": {
+            "name": "Main pollutant",
+            "state": {
+              "pm25": "PM2.5",
+              "pm10": "PM10"
+            }
+          }
+        }
       }
     },
     "switch": {

@@ -1,20 +1,26 @@
-"""Purifier groups: levels, member steps, combining, hold and rising fast (no Home Assistant)."""
+"""Rooms: levels, profiles, purifier steps, combining, hold, rising fast and the AQI (no HA)."""
 
 from __future__ import annotations
 
 import pytest
 
-from custom_components.room_climate.groups_logic import (
+from custom_components.room_climate.rooms_logic import (
+    AQ_FAST,
+    AQ_MANUAL,
+    AQ_NORMAL,
+    AQ_QUIET,
     AQI,
+    CO2,
     COMBINE_AVG,
     COMBINE_MAX,
     COMBINE_MEDIAN,
     COMBINE_MIN,
     DEFAULT_THRESHOLDS,
+    ERR_AREA,
     ERR_INVALID,
-    ERR_MEMBERS,
     ERR_THRESHOLDS,
-    MODE_MANUAL,
+    HUMIDITY,
+    LEVELS_AQI,
     PM1,
     PM10,
     PM25,
@@ -22,18 +28,28 @@ from custom_components.room_climate.groups_logic import (
     SOURCE_MANUAL,
     STEP_OFF,
     STEP_SLEEP,
-    GroupError,
-    GroupSensor,
+    TEMPERATURE,
+    VOC,
+    History,
     LevelKeeper,
     MemberSpeeds,
     Reading,
+    RoomError,
+    RoomSensor,
+    Smoother,
     air_quality,
+    aqi_category,
+    aqi_index,
+    evaluate,
     member_ladder,
     member_step,
     merge_sensors,
     parse_config,
+    profile_level,
+    room_aqi,
     speed_count,
     type_level,
+    type_values,
 )
 
 MEMBERS = ["fan.bedroom", "fan.living_room"]
@@ -41,7 +57,7 @@ MIN = 60
 
 
 def _config(**changes):
-    return parse_config({"id": "g1", "name": "Living room", "members": MEMBERS, **changes})
+    return parse_config({"id": "g1", "area_id": "living_room", "purifiers": MEMBERS, **changes})
 
 
 def _steps(speeds: int, sleep: bool, lowest=1, highest=None) -> list:
@@ -118,13 +134,19 @@ def test_parse_defaults() -> None:
     """Defaults; as_dict round-trips."""
     config = _config()
     assert config.hold_min == 2
-    assert config.mode == "auto"
+    assert config.aq_mode == AQ_NORMAL
     assert config.thresholds == DEFAULT_THRESHOLDS
+    # the highest for air quality, the average for the rest
     assert config.combine == {
         PM1: COMBINE_MAX,
         PM25: COMBINE_MAX,
         PM10: COMBINE_MAX,
         AQI: COMBINE_MAX,
+        TEMPERATURE: COMBINE_AVG,
+        HUMIDITY: COMBINE_AVG,
+        "pressure": COMBINE_AVG,
+        CO2: COMBINE_AVG,
+        VOC: COMBINE_AVG,
     }
     assert config.rise.pm25 == 20
     assert config.member_speeds == {}
@@ -134,14 +156,15 @@ def test_parse_defaults() -> None:
 @pytest.mark.parametrize(
     ("changes", "code"),
     [
-        ({"members": ["fan.bedroom"]}, ERR_MEMBERS),
-        ({"name": " "}, ERR_INVALID),
-        ({"manual_level": 5}, ERR_INVALID),
+        ({"area_id": None, "name": " "}, ERR_AREA),
+        ({"area_id": 3}, ERR_INVALID),
+        ({"aq_mode": "party"}, ERR_INVALID),
         ({"mode": "party"}, ERR_INVALID),
+        ({"levels_from": "guess"}, ERR_INVALID),
         ({"thresholds": {PM25: [35, 30, 150]}}, ERR_THRESHOLDS),
         ({"thresholds": {PM25: [12, 35]}}, ERR_INVALID),
         ({"thresholds": {PM10: [-1, 35, 50]}}, ERR_INVALID),
-        ({"sensors": [{"entity_id": "sensor.x", "type": "co2"}]}, ERR_INVALID),
+        ({"sensors": [{"entity_id": "sensor.x", "type": "radon"}]}, ERR_INVALID),
         ({"combine": {PM25: "sum"}}, ERR_INVALID),
         ({"rise": {"pm25": -1}}, ERR_INVALID),
         ({"member_speeds": {"fan.bedroom": {"lowest": 3, "highest": 2}}}, ERR_INVALID),
@@ -151,16 +174,18 @@ def test_parse_defaults() -> None:
 )
 def test_parse_rejects(changes: dict, code: str) -> None:
     """What the editor would refuse to save."""
-    with pytest.raises(GroupError) as err:
+    with pytest.raises(RoomError) as err:
         _config(**changes)
     assert err.value.code == code
 
 
 def test_parse_lenient_preview() -> None:
-    """The preview takes an unfinished group."""
-    config = parse_config({"members": ["fan.bedroom"]}, check_members=False)
-    assert config.members == ("fan.bedroom",)
+    """The preview takes an unfinished room; one purifier, or none, is a room."""
+    config = parse_config({"purifiers": ["fan.bedroom"]}, check=False)
+    assert config.purifiers == ("fan.bedroom",)
     assert config.name == ""
+    assert config.area_id is None
+    assert _config(purifiers=[]).purifiers == ()
 
 
 def test_parse_member_speeds() -> None:
@@ -179,6 +204,13 @@ def test_parse_member_speeds() -> None:
 
 def test_parse_earlier_version() -> None:
     """A group saved by 0.6: AQI index dropped, levels 2-4 kept, max speeds as highest."""
+    config = parse_config(
+        {"id": "g1", "name": "Living room", "members": MEMBERS},
+        check=False,
+    )
+    assert config.purifiers == tuple(MEMBERS)
+    assert config.aq_mode == AQ_NORMAL  # Auto is Normal
+    assert config.area_id is None
     config = _config(
         max_speed=3,
         member_max_speed={"fan.bedroom": 2},
@@ -189,6 +221,7 @@ def test_parse_earlier_version() -> None:
         ],
         rise={"enabled": True, "pm25": 15, "aqi_index": 25, "window_min": 5},
         manual_level=3,
+        mode="manual",
     )
     assert config.thresholds[PM25] == (35, 55, 150)
     assert [s.entity_id for s in config.sensors] == ["sensor.hall_pm25"]
@@ -197,7 +230,8 @@ def test_parse_earlier_version() -> None:
         "fan.living_room": MemberSpeeds(1, 3),
     }
     assert config.rise.pm25 == 15
-    assert config.manual_level == 3
+    assert config.aq_mode == AQ_MANUAL  # hands off now: the level goes
+    assert "manual_level" not in config.as_dict()
     # all speeds before: nothing to store
     assert _config(max_speed=4).member_speeds == {}
 
@@ -205,14 +239,14 @@ def test_parse_earlier_version() -> None:
 def test_merge_sensors() -> None:
     """Members' sensors minus removed ones, then the user's; no duplicates."""
     auto = [
-        GroupSensor("sensor.bedroom_pm25", PM25),
-        GroupSensor("sensor.bedroom_aqi", AQI),
-        GroupSensor("sensor.living_pm25", PM25),
+        RoomSensor("sensor.bedroom_pm25", PM25),
+        RoomSensor("sensor.bedroom_aqi", AQI),
+        RoomSensor("sensor.living_pm25", PM25),
     ]
     chosen = [
-        GroupSensor("sensor.old_member_pm25", PM25, SOURCE_AUTO),  # member left
-        GroupSensor("sensor.hall_pm25", PM25, SOURCE_MANUAL),
-        GroupSensor("sensor.living_pm25", PM25, SOURCE_MANUAL),
+        RoomSensor("sensor.old_member_pm25", PM25, SOURCE_AUTO),  # member left
+        RoomSensor("sensor.hall_pm25", PM25, SOURCE_MANUAL),
+        RoomSensor("sensor.living_pm25", PM25, SOURCE_MANUAL),
     ]
     merged = merge_sensors(auto, chosen, removed=["sensor.bedroom_aqi"])
     assert [(s.entity_id, s.source) for s in merged] == [
@@ -355,16 +389,16 @@ def test_no_data_holds_then_lets_go() -> None:
     assert keeper.level == 0
 
 
-def test_manual_then_auto_steps_down_at_once() -> None:
-    """Manual sets its level; back in Auto the first step down does not wait."""
-    keeper = LevelKeeper()
-    keeper.manual(_config(mode=MODE_MANUAL, manual_level=4))
-    assert keeper.level == 4
+def test_release_then_auto_takes_the_level_at_once() -> None:
+    """Manual or off lets go: level 0; back in Auto the sensors' level comes at once."""
     config = _config(rise={"enabled": False})
-    keeper.step(config, _pm(5), 0)
-    assert keeper.level == 3
-    keeper.step(config, _pm(5), 1 * MIN)
-    assert keeper.level == 3  # now it holds
+    keeper = LevelKeeper()
+    keeper.step(config, _pm(80), 0)
+    assert keeper.level == 4
+    keeper.release()
+    assert keeper.level == 0
+    keeper.step(config, _pm(20), 1)
+    assert keeper.level == 2
 
 
 def test_air_quality() -> None:
@@ -385,3 +419,122 @@ def test_air_quality() -> None:
     assert air_quality(config, [Reading("sensor.a", PM25, 3)]).level == 1
     assert air_quality(config, [Reading("sensor.a", PM25, None)]).level is None
     assert air_quality(config, []).level is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "levels"),
+    [
+        (AQ_QUIET, [0, 1, 1, 2, 3]),
+        (AQ_NORMAL, [0, 1, 2, 3, 4]),
+        (AQ_FAST, [0, 2, 3, 4, 4]),
+        (AQ_MANUAL, [0, 1, 2, 3, 4]),
+    ],
+)
+def test_profile_level(mode: str, levels: list[int]) -> None:
+    """Quiet one lower (never 4), Fast one higher; 0 stays 0."""
+    assert [profile_level(level, mode) for level in range(5)] == levels
+
+
+def test_profile_moves_the_target() -> None:
+    """The sensors' level moved by the profile; rising fast is 3 in Quiet, 4 in Fast."""
+    for mode, target in ((AQ_QUIET, 2), (AQ_NORMAL, 3), (AQ_FAST, 4)):
+        result = evaluate(_config(aq_mode=mode), _pm(40), History())
+        assert (result.sensor_level, result.target) == (3, target)
+    history = History()
+    history.add(_pm(5), 0, 300)
+    for mode, target in ((AQ_QUIET, 3), (AQ_NORMAL, 4), (AQ_FAST, 4)):
+        result = evaluate(_config(aq_mode=mode), _pm(30), history)
+        assert result.rising is not None
+        assert (result.sensor_level, result.target) == (4, target)
+
+
+def test_levels_from_the_aqi() -> None:
+    """With levels from the AQI, PM2.5 and PM10 use the AQI categories, PM1 its own."""
+    config = _config(levels_from=LEVELS_AQI, thresholds={PM25: [1, 2, 3], PM1: [1, 2, 3]})
+    assert [type_level(config, PM25, v) for v in (9, 9.1, 35.4, 35.5, 55.5)] == [1, 2, 2, 3, 4]
+    assert [type_level(config, PM10, v) for v in (54, 55, 255)] == [1, 2, 4]
+    assert type_level(config, PM1, 2) == 3
+    assert parse_config(config.as_dict()) == config
+
+
+def test_other_types_are_shown_only() -> None:
+    """Temperature, humidity and the rest have a value and spread, no level."""
+    config = _config()
+    readings = [
+        Reading("sensor.t1", TEMPERATURE, 20),
+        Reading("sensor.t2", TEMPERATURE, 23),
+        Reading("sensor.t3", TEMPERATURE, None),
+        Reading("sensor.h", HUMIDITY, 41),
+    ]
+    (temperature, humidity) = type_values(config, readings)
+    assert temperature.type == TEMPERATURE
+    assert (temperature.value, temperature.how) == (21.5, COMBINE_AVG)
+    assert (temperature.min, temperature.max, temperature.avg) == (20, 23, 21.5)
+    assert temperature.sensors == ("sensor.t1", "sensor.t2")
+    assert temperature.level is None
+    assert humidity.value == 41
+    result = evaluate(config, readings, History())
+    assert (result.usable, result.target, result.worst) == (0, 0, None)
+    quality = air_quality(config, [*readings, *_pm(40)])
+    assert quality.level == 3
+    assert quality.levels == {"sensor.pm25": 3}
+
+
+@pytest.mark.parametrize(
+    ("kind", "concentration", "aqi"),
+    [
+        (PM25, 0, 0),
+        (PM25, 9.0, 50),
+        (PM25, 9.09, 50),  # cut to 9.0
+        (PM25, 9.1, 51),
+        (PM25, 17.4, 66),
+        (PM25, 35.4, 100),
+        (PM25, 55.5, 151),
+        (PM25, 325.4, 500),
+        (PM25, 900, 500),
+        (PM10, 26, 24),
+        (PM10, 54.9, 50),  # cut to 54
+        (PM10, 155, 101),
+        (PM10, 604, 500),
+    ],
+)
+def test_aqi_index(kind: str, concentration: float, aqi: int) -> None:
+    """The EPA's bands (PM2.5 as revised in 2024), interpolated."""
+    assert aqi_index(kind, concentration) == aqi
+
+
+def test_room_aqi() -> None:
+    """The higher of PM2.5 and PM10; either alone; none without both."""
+    aqi = room_aqi(17.4, 26)
+    assert aqi is not None
+    assert (aqi.value, aqi.category, aqi.main, aqi.pm25, aqi.pm10) == (66, "moderate", PM25, 66, 24)
+    aqi = room_aqi(3, 200)
+    assert aqi is not None
+    assert (aqi.value, aqi.main) == (123, PM10)
+    assert room_aqi(None, 40) is not None
+    assert room_aqi(None, None) is None
+    assert [aqi_category(v) for v in (0, 50, 51, 150, 151, 201, 301, 500)] == [
+        "good",
+        "good",
+        "moderate",
+        "unhealthy_sensitive",
+        "unhealthy",
+        "very_unhealthy",
+        "hazardous",
+        "hazardous",
+    ]
+
+
+def test_smoother() -> None:
+    """Each value counts for as long as it held, over the last 10 minutes."""
+    smoother = Smoother()
+    assert smoother.mean(0) is None
+    smoother.add(0, 10)
+    assert smoother.mean(0) == 10
+    smoother.add(5 * MIN, 30)
+    assert smoother.mean(10 * MIN) == 20  # 5 minutes each
+    assert smoother.mean(15 * MIN) == 30  # the 10 only held before the window
+    smoother.add(16 * MIN, 30)
+    assert smoother.mean(16 * MIN) == 30
+    smoother.add(17 * MIN, None)  # no value: starts over
+    assert smoother.mean(17 * MIN) is None
