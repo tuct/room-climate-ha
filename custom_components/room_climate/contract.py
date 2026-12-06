@@ -257,6 +257,12 @@ ROLES: dict[str, Role] = _roles(
     ("binary_sensor.humidifying", (HUMIDIFIER,), "hero", "On while the unit humidifies."),
     ("binary_sensor.dry_active", (HUMIDIFIER,), "dry", "On while the unit dries itself."),
     ("number.warm_level", (HUMIDIFIER,), "mist", "Warm mist: 0 off, then its levels."),
+    (
+        "number.mist_level",
+        (HUMIDIFIER,),
+        "mist",
+        "The mist level to run at, where it is a number of its own (VeSync), not the fan's speed.",
+    ),
     ("switch.auto_off", (HUMIDIFIER,), "target", "Turns off at the target."),
     ("binary_sensor.target_reached", (HUMIDIFIER,), "hero", "On at the target."),
     ("sensor.temperature", BOTH, "hero", "Temperature."),

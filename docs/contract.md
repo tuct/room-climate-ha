@@ -109,6 +109,7 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `binary_sensor.humidifying` | binary_sensor |  | hero | On while the unit humidifies. | yes |
 | `binary_sensor.dry_active` | binary_sensor |  | dry | On while the unit dries itself. | yes |
 | `number.warm_level` | number |  | mist | Warm mist: 0 off, then its levels. | yes |
+| `number.mist_level` | number |  | mist | The mist level to run at, where it is a number of its own (VeSync), not the fan's speed. | yes |
 | `switch.auto_off` | switch |  | target | Turns off at the target. | yes |
 | `binary_sensor.target_reached` | binary_sensor |  | hero | On at the target. | yes |
 | `sensor.temperature` | sensor |  | hero | Temperature. | yes |

@@ -34,7 +34,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, KIND_HUMIDIFIER, SIGNAL_INDEX
-from .rooms import CADR, ROOM_AQI, has_sleep, room_unique_id, speeds_of
+from .rooms import CADR, ROOM_AQI, has_sleep, mist_values, room_unique_id, speeds_of
 from .rooms_logic import AQ_MANUAL, AQ_NORMAL, LEGACY_AUTO, SENSOR_TYPES, RoomError
 from .websocket import entry_data
 
@@ -184,7 +184,11 @@ def _humidifiers(manager: RoomManager) -> list[dict[str, Any]]:
                 "device_id": unit.device_id,
                 "area_id": unit.area_id,
                 "fan": unit.fan,
-                "speeds": speeds_of(hass, unit.fan) if unit.fan else 0,
+                "speeds": speeds_of(hass, unit.fan)
+                if unit.fan
+                else len(mist_values(hass.states.get(unit.mist)))
+                if unit.mist
+                else 0,
                 "sleep": bool(fan and has_sleep(fan)),
                 "warm": unit.warm is not None,
                 "sensors": [{"entity_id": s.entity_id, "type": s.type} for s in unit.sensors],

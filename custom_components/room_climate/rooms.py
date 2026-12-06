@@ -110,6 +110,7 @@ from .rooms_logic import (
     HumidityEvaluation,
     HumidityKeeper,
     LevelKeeper,
+    MemberSpeeds,
     Reading,
     RoomAqi,
     RoomConfig,
@@ -203,6 +204,7 @@ PROFILE_WORDS = {AQ_QUIET: "Quiet", AQ_FAST: "Fast"}
 # mist, tank and own sensors
 HUMIDIFIER_FAN_KEYS = ("fan.humidifier", "fan.fan")
 WARM_KEY = "number.warm_level"
+MIST_KEY = "number.mist_level"  # a mapped humidifier's mist, a number
 TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
@@ -295,7 +297,11 @@ class Purifier:
 
 @dataclass(frozen=True)
 class Humidifier:
-    """A Levoit humidifier that can be in a room: its entity, fan and sensors."""
+    """A humidifier that can be in a room: its entity, fan or mist number, and sensors.
+
+    A Levoit one has Room Climate's humidifier entity and its fan; a mapped one
+    its own humidifier entity and maybe a mist level number.
+    """
 
     entity_id: str  # Room Climate's humidifier entity
     name: str
@@ -307,6 +313,32 @@ class Humidifier:
     warm: str | None  # its warm mist number (OasisMist 450S)
     tank: tuple[str, ...]  # tank empty / removed
     sensors: tuple[RoomSensor, ...]
+    mist: str | None = None  # its mist level number, when it has no fan (mapped)
+
+
+def mist_values(state: State | None) -> list[float]:
+    """The values a mist level number takes, lowest first; none while it is offline."""
+    if state is None or state.state in OFFLINE:
+        return []
+    try:
+        low = float(state.attributes["min"])
+        high = float(state.attributes["max"])
+        step = float(state.attributes.get("step") or 1)
+    except (KeyError, TypeError, ValueError):
+        return []
+    if step <= 0 or high < low:
+        return []
+    count = min(round((high - low) / step) + 1, 100)
+    return [low + i * step for i in range(count)]
+
+
+def mist_step(state: State | None, level: int, rng: MemberSpeeds) -> int | None:
+    """The mist number's step (1 its lowest value) for a room level, as a fan's speed."""
+    values = mist_values(state)
+    if not values or level <= 0:
+        return None
+    step = member_step(level, len(values), False, rng)
+    return step if isinstance(step, int) else None
 
 
 def _number(state: State | None) -> float | None:
@@ -611,6 +643,7 @@ class RoomManager:
                 area_id=device.area_id,
                 fan=next((controls[k] for k in HUMIDIFIER_FAN_KEYS if k in controls), None),
                 warm=controls.get(WARM_KEY),
+                mist=controls.get(MIST_KEY),
                 tank=tuple(controls[k] for k in TANK_KEYS if k in controls),
                 sensors=tuple(
                     RoomSensor(controls[key], kind)
@@ -980,8 +1013,11 @@ class RoomManager:
         for unit in config.humidifiers:
             info = units.get(unit)
             state = self.hass.states.get(info.fan) if info and info.fan else None
-            if info is None:
+            if info is None or (info.fan is None and not info.mist):
                 step: Step | bool | None = level > 0  # on or off
+            elif info.fan is None:
+                mist = self.hass.states.get(info.mist) if info.mist else None
+                step = mist_step(mist, level, config.mist_of(unit)) if level else None
             elif state is None or not level:
                 step = None
             else:
@@ -1144,7 +1180,7 @@ class RoomRunner:
         self._hum_watch = {}
         for unit in self.config.humidifiers:
             info = units.get(unit)
-            watched = (unit, info.fan, info.warm, *info.tank) if info else (unit,)
+            watched = (unit, info.fan, info.warm, info.mist, *info.tank) if info else (unit,)
             for entity_id in watched:
                 if entity_id:
                     self._hum_watch[entity_id] = unit
@@ -1249,10 +1285,10 @@ class RoomRunner:
                 not isinstance(target, bool) and _at_step(new, target)
             ):
                 return
-        elif info is not None and entity_id == info.warm:
+        elif info is not None and entity_id in (info.warm, info.mist):
             if old.state == new.state:
                 return
-        elif info is None and entity_id == unit:
+        elif (info is None or info.fan is None) and entity_id == unit:
             if old.state == new.state or (new.state == STATE_ON) == target:
                 return
         else:
@@ -1363,8 +1399,8 @@ class RoomRunner:
         units = self.manager.humidifiers()
         for unit in self.config.humidifiers:
             info = units.get(unit)
-            entity_id = info.fan if info is not None else unit
-            state = self.hass.states.get(entity_id) if entity_id else None
+            entity_id = (info.fan or unit) if info is not None else unit
+            state = self.hass.states.get(entity_id)
             if entity_id and state is not None and state.state == STATE_ON:
                 await self._async_call(
                     SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, _domain(entity_id)
@@ -1458,6 +1494,24 @@ class RoomRunner:
             service = SERVICE_TURN_ON if want_on else SERVICE_TURN_OFF
             await self._async_call(service, {ATTR_ENTITY_ID: unit}, _domain(unit))
 
+    async def _async_set_without_fan(self, unit: str, info: Humidifier, level: int) -> None:
+        """A humidifier with no fan of ours (mapped): on or off, and its mist number."""
+        if self._tank_empty(unit, info):
+            self._hum_targets.pop(unit, None)
+            return
+        await self._async_set_on_off(unit, level)
+        if not info.mist or self._hum_targets.get(unit) is not True:
+            return
+        state = self.hass.states.get(info.mist)
+        step = mist_step(state, level, self.config.mist_of(unit))
+        if step is None:
+            return
+        value = mist_values(state)[step - 1]
+        if _number(state) != value:
+            await self._async_call(
+                SERVICE_SET_VALUE, {ATTR_ENTITY_ID: info.mist, ATTR_VALUE: value}, NUMBER_DOMAIN
+            )
+
     async def _async_set_humidifier(self, unit: str, info: Humidifier | None, level: int) -> None:
         """Put a humidifier at its mist for the level (off at 0), or a unit on or off."""
         config = self.config
@@ -1471,6 +1525,7 @@ class RoomRunner:
                 await self._async_set_on_off(unit, level)
             return
         if info.fan is None:
+            await self._async_set_without_fan(unit, info, level)
             return
         state = self.hass.states.get(info.fan)
         if state is None or state.state in OFFLINE:
