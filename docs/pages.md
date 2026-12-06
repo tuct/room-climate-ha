@@ -79,6 +79,17 @@ The night light stays a Home Assistant light entity; the page only calls it.
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.1.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 
+### Custom sections
+
+An entity of the device the page doesn't show, for example an ionizer switch
+or a sensor you added to its ESPHome config, can get a section of its own:
+*Add a section* at the end of the page, a title, and the device's entities
+in the order you like, each with an optional label and hint. A row shows the
+entity by its kind: a switch, a slider or − / + for a number, choices for a
+select, *Press* for a button, the reading of a sensor, or the state, which
+opens Home Assistant's dialog. *Edit* on a section changes or deletes it.
+Sections are stored per device and go when the device is deleted.
+
 ## Dashboard cards
 
 Cards for any Home Assistant dashboard, for every user (not only admins). The

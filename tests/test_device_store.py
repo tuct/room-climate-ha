@@ -11,7 +11,14 @@ from custom_components.room_climate.device_store import StoreError, parse_record
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
-from .conftest import MAC, OTHER_MAC, add_entities, add_esphome_device, setup_room_climate
+from .conftest import (
+    MAC,
+    OTHER_MAC,
+    add_entities,
+    add_esphome_device,
+    setup_room_climate,
+    subscribe,
+)
 
 IONIZER = {
     "title": "Ionizer",
@@ -141,3 +148,27 @@ async def test_loaded_and_forgotten_with_the_device(
     await hass.async_block_till_done()
     assert store.records == {}
     assert hass_storage["room_climate.device_store"]["data"]["devices"] == {}
+
+
+async def test_the_devices_list_has_the_sections(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    device_id = add_esphome_device(
+        hass, "bedroom", MAC, "Bedroom", "1.9.0 esphome", model="CORE300S"
+    )
+    ids = add_entities(hass, MAC, {"fan.fan": "Fan", "switch.bedroom_ion": "Ionizer"})
+    await setup_room_climate(hass)
+    client = await hass_ws_client(hass)
+    devices = await subscribe(client)
+    assert devices[0]["sections"] == []
+
+    record = {
+        "sections": [{"title": "Ionizer", "rows": [{"entity_id": ids["switch.bedroom_ion"]}]}]
+    }
+    await client.send_json_auto_id(
+        {"type": "room_climate/device_store/save", "device_id": device_id, "record": record}
+    )
+    # the devices come again with it, then the save's answer
+    event = await client.receive_json()
+    assert event["event"]["devices"][0]["sections"][0]["title"] == "Ionizer"
+    assert (await client.receive_json())["success"]
