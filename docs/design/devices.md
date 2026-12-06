@@ -535,6 +535,9 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     the action through `update.install` or the mapped button. The badge is on
     the device list; the mappings list gets it with mapping by hand (13).
 11. Groups accept mapped purifiers (a test only, if PR 6 already covers it).
+    Done with rooms: a VeSync and a hand-mapped purifier in one room; the
+    room matches Sleep and Turbo presets with case ignored, as VeSync spells
+    them in lower case.
 12. Mapping by hand: suggestion rules, features included.
 13. Mapping by hand: the panel flow.
 14. The `xiaomi` profile.
