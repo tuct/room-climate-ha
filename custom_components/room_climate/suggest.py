@@ -288,7 +288,15 @@ def contract() -> dict[str, Any]:
             for f in FEATURES.values()
             if f.mappable
         ],
-        "options": dict(OPTIONS),
+        "options": {
+            o.key: {
+                "kinds": list(o.kinds),
+                "meaning": o.meaning,
+                "values": list(o.values),
+                "default": o.default,
+            }
+            for o in OPTIONS.values()
+        },
         "sections": dict(SECTIONS),
     }
 

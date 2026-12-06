@@ -38,7 +38,7 @@ class ClimateDevice:
     humidifier: str | None = None  # Room Climate's humidifier entity of it
     update: str | None = None  # Levoit ESPHome's firmware update entity of it
     # model behaviour that is no role (contract.OPTIONS): option -> on
-    options: Mapping[str, bool] = field(default_factory=dict)
+    options: Mapping[str, Any] = field(default_factory=dict)
     # maybe the old record of one of our ESPHome devices (that device's id), flashed
     superseded_by: str | None = None
 

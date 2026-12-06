@@ -6,13 +6,17 @@ from custom_components.room_climate.contract import (
     FEATURES,
     HUMIDIFIER,
     KINDS,
+    OPTIONS,
     PURIFIER,
     REQUIRED,
     ROLES,
     SECTIONS,
+    THERMOSTAT,
+    default_options,
     features_of,
     markdown,
     missing_required,
+    options_of,
     roles_of,
 )
 from custom_components.room_climate.controls import DEFAULT_NAMES, MODEL_NAMES
@@ -42,6 +46,7 @@ def test_domains() -> None:
     assert ROLES["datetime.auto_clean_time"].domain == "time"
     assert ROLES["humidifier.humidifier"].domain == "humidifier"
     assert ROLES["update.firmware"].domain == "update"
+    assert ROLES["climate.climate"].domain == "climate"
 
 
 def test_levoit_only_roles_are_not_mappable() -> None:
@@ -66,6 +71,46 @@ def test_required_roles() -> None:
     assert missing_required(HUMIDIFIER, {}) == ("humidifier.humidifier",)
 
 
+def test_thermostat_roles() -> None:
+    """A climate entity, or a reading and a target; no purifier or humidifier role."""
+    assert missing_required(THERMOSTAT, {"climate.climate": "climate.den"}) == ()
+    reading = {"sensor.current_temperature": "sensor.den_temperature"}
+    assert missing_required(THERMOSTAT, {**reading, "number.target_temperature": "n"}) == ()
+    assert missing_required(THERMOSTAT, {**reading, "sensor.target_temperature": "s"}) == ()
+    assert missing_required(THERMOSTAT, reading) == ("sensor.target_temperature",)
+    assert missing_required(THERMOSTAT, {}) == ("climate.climate",)
+    keys = {r.key for r in roles_of(THERMOSTAT)}
+    assert {"switch.child_lock", "sensor.humidity", "sensor.valve_position"} <= keys
+    assert "fan.fan" not in keys
+    assert "sensor.temperature" not in keys  # its reading is sensor.current_temperature
+    assert all(r.mappable for r in roles_of(THERMOSTAT))
+    assert "climate.climate" not in {r.key for r in roles_of(PURIFIER)}
+
+
+def test_options() -> None:
+    """Per kind; flags off by default, the rest one of their values."""
+    assert [o.key for o in options_of(PURIFIER)] == ["top_speed_turbo", "timer_needs_power"]
+    assert [o.key for o in options_of(THERMOSTAT)] == ["type", "room_level", "target_step"]
+    assert default_options(PURIFIER, {"top_speed_turbo"}) == {
+        "top_speed_turbo": True,
+        "timer_needs_power": False,
+    }
+    assert default_options(THERMOSTAT, {"room_level"}) == {
+        "type": "heating",
+        "room_level": True,
+        "target_step": None,
+    }
+    for option in OPTIONS.values():
+        assert option.kinds and set(option.kinds) <= set(KINDS), option.key
+        assert option.takes(option.default), option.key
+        assert option.meaning.endswith("."), option.key
+    assert OPTIONS["type"].takes("ac")
+    assert not OPTIONS["type"].takes("cool")
+    assert OPTIONS["target_step"].takes(0.5)
+    assert not OPTIONS["target_step"].takes(True)  # True == 1, but no step
+    assert not OPTIONS["room_level"].takes(1)
+
+
 def test_features() -> None:
     for feature in FEATURES.values():
         assert feature.main
@@ -77,6 +122,10 @@ def test_features() -> None:
     controls = {"fan.fan": "fan.a", "switch.self_clean": "switch.a", "number.vent_angle": "n"}
     assert features_of(PURIFIER, controls) == ["self_clean", "vent_angle"]
     assert features_of(HUMIDIFIER, {"binary_sensor.update_available": "b"}) == ["firmware"]
+    controls = {"climate.climate": "c", "switch.child_lock": "s", "binary_sensor.window_open": "w"}
+    assert features_of(THERMOSTAT, controls) == ["window_detection", "child_lock"]
+    # the child lock is a section of its own for a thermostat only
+    assert features_of(PURIFIER, {"fan.fan": "f", "switch.child_lock": "s"}) == []
 
 
 def test_the_doc_is_made_from_the_code() -> None:

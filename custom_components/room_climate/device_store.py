@@ -29,7 +29,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .contract import KINDS, OPTIONS, ROLES, missing_required
+from .contract import BOTH, OPTIONS, ROLES, missing_required
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ class DeviceRecord:
     sections: tuple[Section, ...] = ()
     kind: str | None = None  # set: the device is mapped by hand
     roles: Mapping[str, str] = field(default_factory=dict)  # role key -> entity id
-    options: Mapping[str, bool] = field(default_factory=dict)
+    options: Mapping[str, Any] = field(default_factory=dict)
     ignored: bool = False  # no profile maps it
 
     def as_dict(self) -> dict[str, Any]:
@@ -154,11 +154,14 @@ def _section(item: Any) -> Section:
     return Section(section_id.strip(), title, tuple(_row(r) for r in rows))
 
 
-def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[str, bool]]:
-    """The kind, roles and options of a record, checked against the contract."""
+def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[str, Any]]:
+    """The kind, roles and options of a record, checked against the contract.
+
+    Thermostats are in the contract, but not mapped by hand yet.
+    """
     kind = data.get("kind")
-    if kind is not None and kind not in KINDS:
-        raise StoreError(ERR_INVALID, f"kind must be one of {', '.join(KINDS)}")
+    if kind is not None and kind not in BOTH:
+        raise StoreError(ERR_INVALID, f"kind must be one of {', '.join(BOTH)}")
     roles = data.get("roles") or {}
     options = data.get("options") or {}
     if not isinstance(roles, Mapping) or not isinstance(options, Mapping):
@@ -177,8 +180,11 @@ def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[
     if len(set(roles.values())) != len(roles):
         raise StoreError(ERR_INVALID, "an entity fills one role only")
     for key, value in options.items():
-        if key not in OPTIONS or not isinstance(value, bool):
-            raise StoreError(ERR_INVALID, f"unknown option {key}, or not true or false")
+        option = OPTIONS.get(key)
+        if option is None or (kind is not None and kind not in option.kinds):
+            raise StoreError(ERR_INVALID, f"{key} is no option of a {kind or 'device'}")
+        if not option.takes(value):
+            raise StoreError(ERR_INVALID, f"{key} takes {option.values}, not {value!r}")
     if kind is not None and (missing := missing_required(kind, roles)):
         raise StoreError(ERR_REQUIRED, f"a {kind} needs {', '.join(missing)}")
     return kind, dict(roles), dict(options)

@@ -77,12 +77,16 @@ Added to [the contract](devices.md#the-contract):
 | `sensor.mode` | `sensor` | no | the system's own mode (schedule, manual, …) |
 | `binary_sensor.override` | `binary_sensor` | no | on while a manual target overrides the schedule |
 | `sensor.override_until` | `sensor` (timestamp) | no | when the system goes back to its schedule |
-| `sensor.valve_position` | `sensor` (%) | no | how far the valve is open; a room-level thermostat can have one per valve |
+| `sensor.valve_position` | `sensor` (%) | no | how far the valve is open; one per device for now, a room-level thermostat's several valves come with its profile |
 | `sensor.humidity` | `sensor` (humidity) | no | the thermostat's own humidity reading |
 | `sensor.battery` | `sensor` (battery) | no | |
 
 **Required:** `climate.climate`; or `sensor.current_temperature` and a
 target role.
+
+Roles, features and options are in [the contract](../contract.md) since PR 3.
+The device store takes no thermostat yet: mapping one by hand comes with
+PR 8.
 
 ### Features
 

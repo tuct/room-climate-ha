@@ -19,7 +19,11 @@ const CONTRACT = {
   ],
   required: { purifier: [["fan.fan"]], humidifier: [["humidifier.humidifier"]] },
   features: [],
-  options: { top_speed_turbo: "Turbo.", timer_needs_power: "Timer." },
+  options: {
+    top_speed_turbo: { kinds: ["purifier", "humidifier"], meaning: "Turbo.", values: [false, true], default: false },
+    timer_needs_power: { kinds: ["purifier", "humidifier"], meaning: "Timer.", values: [false, true], default: false },
+    room_level: { kinds: ["thermostat"], meaning: "A room.", values: [false, true], default: false },
+  },
   sections: { hero: "Top", display: "Display and panel" },
 };
 const SUGGEST = {
@@ -98,6 +102,9 @@ test("the editor starts from the suggestion; required roles first", async () => 
   assert.match(html, /<option value="fan\.den" selected>Den \(suggested\)<\/option>/);
   assert.match(html, /<h2>Display and panel<\/h2>/);
   assert.doesNotMatch(html, /Humidifier<\/div>/); // a humidifier's role: not for a purifier
+  // the purifier's options, not a thermostat's
+  assert.match(html, /data-map-option="top_speed_turbo"/);
+  assert.doesNotMatch(html, /data-map-option="room_level"/);
   assert.deepEqual(p._mapMissing(), []);
   assert.doesNotMatch(p._mapToolbar(), /data-action="map-save" disabled/);
   assert.doesNotMatch(p._mapToolbar(), /map-copy/); // not mapped yet: nothing to copy

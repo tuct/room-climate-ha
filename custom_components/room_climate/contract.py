@@ -1,32 +1,43 @@
-"""The contract: what a purifier and a humidifier are, role by role.
+"""The contract: what a purifier, a humidifier and a thermostat are, role by role.
 
 A device becomes one of ours by filling roles: `fan.fan` is a purifier's fan,
 `sensor.pm25` its PM2.5, and so on. The levoit_esphome profile (controls.py)
 fills them by entity name; later profiles and mapping by hand fill the same
 roles. The device page, the cards and the rooms read roles only.
 
-Each role has a kind (purifier, humidifier or both), a Home Assistant domain,
-the page section that shows it, and what it means. Roles that configure
-Levoit firmware itself are not offered for mapping. A feature is a named group
-of optional roles with a section of its own, shown once its main role is
-filled.
+Each role has its kinds (purifier, humidifier, thermostat), a Home Assistant
+domain, the page section that shows it, and what it means. Roles that
+configure Levoit firmware itself are not offered for mapping. A feature is a
+named group of optional roles with a section of its own, shown once its main
+role is filled. An option is model behaviour that is no role: a flag, or one
+of a few values, per kind.
+
+A thermostat is a radiator valve, a room thermostat, a heating circuit or an
+A/C unit: a `climate` entity, or for a system without one its reading and
+target as sensors or numbers (docs/design/heating.md).
 
 docs/contract.md is made from these tables (scripts/contract_doc.py).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
-from .const import KIND_HUMIDIFIER as HUMIDIFIER, KIND_PURIFIER as PURIFIER
+from .const import (
+    KIND_HUMIDIFIER as HUMIDIFIER,
+    KIND_PURIFIER as PURIFIER,
+    KIND_THERMOSTAT as THERMOSTAT,
+)
 from .controls import PLATFORM_DOMAINS, TIMER_REMAINING
 
-KINDS = (PURIFIER, HUMIDIFIER)
-BOTH = KINDS
+KINDS = (PURIFIER, HUMIDIFIER, THERMOSTAT)
+BOTH = (PURIFIER, HUMIDIFIER)  # the air devices: purifier and humidifier
+ALL = KINDS
 
 # role keys of domains no ESPHome platform has: their domain is their prefix
-_OWN_DOMAINS = ("humidifier", "update")
+_OWN_DOMAINS = ("humidifier", "update", "climate")
 
 # device page sections, in page order
 SECTIONS = {
@@ -45,6 +56,10 @@ SECTIONS = {
     "self_clean": "Self clean",
     "filter": "Filter",
     "firmware": "Firmware update",
+    "heating": "The target, and the override of the schedule",
+    "boost": "Boost and eco",
+    "window": "Window detection",
+    "valves": "Valve positions",
     "info": "Info",
 }
 
@@ -176,7 +191,7 @@ ROLES: dict[str, Role] = _roles(
     ),
     # Display and panel
     ("switch.display", BOTH, "display", "The unit's display."),
-    ("switch.child_lock", BOTH, "display", "Child lock: the buttons do nothing."),
+    ("switch.child_lock", ALL, "display", "Child lock: the buttons do nothing."),
     (
         "switch.light_detect",
         (PURIFIER,),
@@ -253,7 +268,7 @@ ROLES: dict[str, Role] = _roles(
     ("text_sensor.model", BOTH, "info", "The Levoit model id.", LEVOIT),
     # Humidifiers
     ("number.humidity_target", (HUMIDIFIER,), "target", "Target humidity, in %."),
-    ("sensor.humidity", (HUMIDIFIER,), "hero", "Humidity, in %."),
+    ("sensor.humidity", (HUMIDIFIER, THERMOSTAT), "hero", "Humidity, in %."),
     ("binary_sensor.humidifying", (HUMIDIFIER,), "hero", "On while the unit humidifies."),
     ("binary_sensor.dry_active", (HUMIDIFIER,), "dry", "On while the unit dries itself."),
     ("number.warm_level", (HUMIDIFIER,), "mist", "Warm mist: 0 off, then its levels."),
@@ -308,6 +323,69 @@ ROLES: dict[str, Role] = _roles(
     ("sensor.firmware_version", BOTH, "firmware", "The installed firmware version."),
     ("sensor.firmware_latest", BOTH, "firmware", "The latest firmware version."),
     ("button.firmware_install", BOTH, "firmware", "Starts the update (device_class update)."),
+    # Thermostats: radiator valves, room thermostats, heating circuits, A/C units
+    (
+        "climate.climate",
+        (THERMOSTAT,),
+        "hero",
+        "A climate entity: its mode (hvac_mode), what it does (hvac_action), its"
+        " target, its own reading and its presets.",
+    ),
+    (
+        "sensor.current_temperature",
+        (THERMOSTAT,),
+        "hero",
+        "Its own temperature reading (device_class temperature), without a climate entity.",
+    ),
+    (
+        "sensor.target_temperature",
+        (THERMOSTAT,),
+        "heating",
+        "The target temperature, read only, without a climate entity.",
+    ),
+    (
+        "number.target_temperature",
+        (THERMOSTAT,),
+        "heating",
+        "The target temperature as a number, without a climate entity.",
+    ),
+    ("binary_sensor.heating", (THERMOSTAT,), "hero", "On while it heats (calls for heat)."),
+    (
+        "sensor.hvac_action",
+        (THERMOSTAT,),
+        "hero",
+        "What it does: heating, cooling, idle or off, without a climate entity.",
+    ),
+    ("sensor.mode", (THERMOSTAT,), "hero", "The system's own mode: schedule, manual and so on."),
+    (
+        "binary_sensor.override",
+        (THERMOSTAT,),
+        "heating",
+        "On while a target set by hand overrides the schedule.",
+    ),
+    (
+        "sensor.override_until",
+        (THERMOSTAT,),
+        "heating",
+        "When it goes back to the schedule (device_class timestamp).",
+    ),
+    ("switch.boost", (THERMOSTAT,), "boost", "Boost on or off, where it is no preset."),
+    ("sensor.boost_remaining", (THERMOSTAT,), "boost", "Boost time left."),
+    ("switch.eco", (THERMOSTAT,), "boost", "Eco on or off, where it is no preset."),
+    (
+        "binary_sensor.window_open",
+        (THERMOSTAT,),
+        "window",
+        "On while the device itself sees an open window (device_class window).",
+    ),
+    ("switch.window_detection", (THERMOSTAT,), "window", "The device's window detection."),
+    (
+        "sensor.valve_position",
+        (THERMOSTAT,),
+        "valves",
+        "How far the valve is open, in %.",
+    ),
+    ("sensor.battery", (THERMOSTAT,), "info", "Battery, in % (device_class battery)."),
 )
 
 # Per kind, the sets of roles of which a device needs one complete set.
@@ -319,18 +397,87 @@ REQUIRED: dict[str, tuple[tuple[str, ...], ...]] = {
         # the Superior 6000S: its mist fan is "Fan"
         ("fan.fan", "number.humidity_target"),
     ),
-}
-
-
-# Model behaviour that is no role: options on the device, which a profile or
-# a mapping sets. Levoit devices get them from their model.
-OPTIONS: dict[str, str] = {
-    "top_speed_turbo": "The highest speed is named Turbo (Eleva 300X, Everest Air).",
-    "timer_needs_power": (
-        "A timer can be set only while the unit is on (OasisMist 450S, Classic 300S,"
-        " Vital Pet Pro)."
+    THERMOSTAT: (
+        ("climate.climate",),
+        # a system without a climate entity: its reading and its target
+        ("sensor.current_temperature", "sensor.target_temperature"),
+        ("sensor.current_temperature", "number.target_temperature"),
     ),
 }
+
+
+@dataclass(frozen=True)
+class Option:
+    """Model behaviour that is no role: a flag (off by default) or one of a few values."""
+
+    key: str
+    kinds: tuple[str, ...]
+    meaning: str
+    values: tuple[Any, ...] = (False, True)
+    default: Any = False
+
+    @property
+    def flag(self) -> bool:
+        """True for an on / off option."""
+        return self.values == (False, True)
+
+    def takes(self, value: Any) -> bool:
+        """Whether the value is one of the option's (True is no 1, nor 1 True)."""
+        if self.flag:
+            return isinstance(value, bool)
+        return not isinstance(value, bool) and value in self.values
+
+
+# Options on the device, which a profile or a mapping sets. Levoit devices get
+# them from their model.
+OPTIONS: dict[str, Option] = {
+    o.key: o
+    for o in (
+        Option(
+            "top_speed_turbo",
+            BOTH,
+            "The highest speed is named Turbo (Eleva 300X, Everest Air).",
+        ),
+        Option(
+            "timer_needs_power",
+            BOTH,
+            "A timer can be set only while the unit is on (OasisMist 450S, Classic 300S,"
+            " Vital Pet Pro).",
+        ),
+        Option(
+            "type",
+            (THERMOSTAT,),
+            "How a room uses it: heating, or an A/C unit, which the room controls."
+            " A/C where the climate entity can cool, dry or fan, else heating.",
+            ("heating", "ac"),
+            "heating",
+        ),
+        Option(
+            "room_level",
+            (THERMOSTAT,),
+            "It stands for a whole room (a room climate control, a wall thermostat),"
+            " not one radiator.",
+        ),
+        Option(
+            "target_step",
+            (THERMOSTAT,),
+            "The step of an A/C's - and +, in °C; none: the climate entity's own, else 0.5.",
+            (None, 0.1, 0.5, 1),
+            None,
+        ),
+    )
+}
+
+
+def options_of(kind: str) -> list[Option]:
+    """The options a device of this kind can have, in contract order."""
+    return [o for o in OPTIONS.values() if kind in o.kinds]
+
+
+def default_options(kind: str, on: Iterable[str] = ()) -> dict[str, Any]:
+    """Every option of a kind at its default, the flags in `on` on."""
+    on = set(on)
+    return {o.key: (o.key in on) if o.flag else o.default for o in options_of(kind)}
 
 
 @dataclass(frozen=True)
@@ -428,6 +575,19 @@ FEATURES: dict[str, Feature] = {
             ("update.firmware", "binary_sensor.update_available"),
             ("sensor.firmware_version", "sensor.firmware_latest", "button.firmware_install"),
         ),
+        # thermostats: a climate entity's boost and eco presets are its own,
+        # and shown from it; these are for the devices with a switch
+        Feature("boost", "Boost", (THERMOSTAT,), ("switch.boost",), ("sensor.boost_remaining",)),
+        Feature("eco", "Eco", (THERMOSTAT,), ("switch.eco",), ()),
+        Feature(
+            "window_detection",
+            "Window detection",
+            (THERMOSTAT,),
+            ("binary_sensor.window_open",),
+            ("switch.window_detection",),
+        ),
+        Feature("child_lock", "Child lock", (THERMOSTAT,), ("switch.child_lock",), ()),
+        Feature("valves", "Valve positions", (THERMOSTAT,), ("sensor.valve_position",), ()),
     )
 }
 
@@ -467,6 +627,26 @@ def features_of(kind: str, controls: Mapping[str, str]) -> list[str]:
     ]
 
 
+def _kinds_text(kinds: tuple[str, ...]) -> str:
+    if kinds == ALL:
+        return "all"
+    if kinds == BOTH:
+        return "both"
+    return ", ".join(kinds)
+
+
+def _value_text(value: Any) -> str:
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return f"`{value}`"
+
+
+def _values_text(option: Option) -> str:
+    return "on, off" if option.flag else ", ".join(_value_text(v) for v in option.values)
+
+
 def markdown() -> str:
     """docs/contract.md: the tables above as a page."""
     out = [
@@ -474,10 +654,12 @@ def markdown() -> str:
         "",
         "<!-- made by scripts/contract_doc.py from contract.py: do not edit -->",
         "",
-        "What a purifier and a humidifier are to Room Climate, role by role. A role is",
-        "filled by one entity of the device. Levoit ESPHome devices fill them by entity",
-        "name; other integrations will fill the same roles. Roles marked *no* under",
-        "Mappable configure Levoit firmware and stay with Levoit devices.",
+        "What a purifier, a humidifier and a thermostat are to Room Climate, role by",
+        "role. A role is filled by one entity of the device. Levoit ESPHome devices fill",
+        "them by entity name; profiles and mapping by hand fill the same roles. Roles",
+        "marked *no* under Mappable configure Levoit firmware and stay with Levoit",
+        "devices. A thermostat is a radiator valve, a room thermostat, a heating circuit",
+        "or an A/C unit.",
     ]
     for kind in KINDS:
         sets = " or ".join(" with ".join(f"`{key}`" for key in option) for option in REQUIRED[kind])
@@ -507,12 +689,24 @@ def markdown() -> str:
         "|---|---|---|---|---|",
     ]
     for f in FEATURES.values():
-        kinds = "both" if f.kinds == BOTH else f.kinds[0]
+        kinds = _kinds_text(f.kinds)
         main = ", or ".join(f"`{key}`" for key in f.main)
         others = ", ".join(f"`{key}`" for key in f.others)
         out.append(f"| {f.name} | {kinds} | {main} | {others} | {'yes' if f.mappable else 'no'} |")
-    out += ["", "## Options", "", "| Option | Meaning |", "|---|---|"]
-    out += [f"| `{key}` | {text} |" for key, text in OPTIONS.items()]
+    out += [
+        "",
+        "## Options",
+        "",
+        "Model behaviour that is no role. A profile sets them, or the mapping.",
+        "",
+        "| Option | Kind | Values | Default | Meaning |",
+        "|---|---|---|---|---|",
+    ]
+    out += [
+        f"| `{o.key}` | {_kinds_text(o.kinds)} | {_values_text(o)} | {_value_text(o.default)} "
+        f"| {o.meaning} |"
+        for o in OPTIONS.values()
+    ]
     out += ["", "## Sections", "", "| Section | On the device page |", "|---|---|"]
     out += [f"| {key} | {text} |" for key, text in SECTIONS.items()]
     return "\n".join(out) + "\n"
