@@ -12,6 +12,7 @@ KIND_HUMIDIFIER: Final = "humidifier"
 
 # Profiles: how a device became one of ours
 SOURCE_LEVOIT_ESPHOME: Final = "levoit_esphome"
+SOURCE_LEVOIT_VESYNC: Final = "levoit_vesync"  # Levoit units on HA's VeSync
 SOURCE_MAPPED: Final = "mapped"  # mapped by hand, from the device store
 
 # The ESPHome integration, and Levoit ESPHome, which gets Levoit units onto
@@ -60,3 +61,6 @@ RESCAN_INTERVAL: Final = timedelta(minutes=5)
 
 # the entry was set up again: panel subscriptions follow its new index and groups
 SIGNAL_INDEX: Final = f"{DOMAIN}_index"
+
+# The entry option: the shipped profiles the user turned off, by source
+CONF_DISABLED_PROFILES: Final = "disabled_profiles"

@@ -10,9 +10,10 @@ from .base import ClimateDevice, Profile
 from .levoit_esphome import LevoitEsphome
 from .mapped import Mapped
 from .rules import ProfileSpec, RuleProfile
+from .vesync import LEVOIT_VESYNC
 
 # the profiles we write and ship, one per integration, in the order they apply
-RULE_PROFILES: tuple[ProfileSpec, ...] = ()
+RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC,)
 
 if TYPE_CHECKING:
     from ..device_store import DeviceStore

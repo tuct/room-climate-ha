@@ -55,6 +55,10 @@ const DEVICE_SHAPES = {
   // Philips: a rounded block with a fan
   philips: `<rect x="11" y="9" width="26" height="34" rx="10"/><circle cx="24" cy="19" r="5"/><path d="M18 34h12"/>`,
 };
+// our shipped profiles (profiles/), by source: the name the page shows
+const PROFILE_NAMES = { levoit_vesync: "VeSync" };
+const profileName = (source) => PROFILE_NAMES[source] || source;
+const byProfile = (source) => !!source && source !== "levoit_esphome" && source !== "mapped";
 const deviceShape = (model) => {
   const m = model || "";
   if (m.startsWith("CORE")) return "core";
@@ -1344,6 +1348,9 @@ class RoomClimatePanel extends HTMLElement {
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
       d.source === "mapped"
         ? `<span class="chip info" title="Mapped by hand: its entities are picked in Room Climate">Mapped</span>`
+        : "",
+      byProfile(d.source)
+        ? `<span class="chip info" title="Found by the ${esc(profileName(d.source))} profile">${esc(profileName(d.source))}</span>`
         : "",
     ].join("");
     const groupChip = this._roomChip(d);
@@ -3492,7 +3499,7 @@ class RoomClimatePanel extends HTMLElement {
   // maybe the old record of a unit that runs ESPHome now
   _profileNotice() {
     const page = this._page;
-    if (!page?.source || page.source === "levoit_esphome" || page.source === "mapped") return "";
+    if (!byProfile(page?.source)) return "";
     const twin = page.superseded_by ? this._data?.devices.find((d) => d.id === page.superseded_by) : null;
     const old = twin
       ? `<div class="notice warn">All its entities are unavailable: this may be the old record of <b>${esc(
@@ -3500,7 +3507,7 @@ class RoomClimatePanel extends HTMLElement {
         )}</b>, from before it ran ESPHome. If so, delete it on its Home Assistant device page.
           <button class="btn text" data-action="navigate" data-path="/config/devices/device/${esc(page.id)}">Open it</button></div>`
       : "";
-    return `${old}<div class="notice">Found by the <b>${esc(page.source)}</b> profile.
+    return `${old}<div class="notice">Found by the <b>${esc(profileName(page.source))}</b> profile.
       <button class="btn text" data-action="ignore-device">Don't map this device</button></div>`;
   }
 

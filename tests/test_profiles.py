@@ -16,8 +16,12 @@ from homeassistant.core import HomeAssistant, State
 async def test_levoit_esphome_comes_first(hass: HomeAssistant) -> None:
     found = profiles(hass, DeviceStore(hass))
     assert isinstance(found[0], LevoitEsphome)
-    assert [p.source for p in found] == ["levoit_esphome", "mapped"]
+    assert [p.source for p in found] == ["levoit_esphome", "levoit_vesync", "mapped"]
     assert found[0].integration == "esphome"
+    assert found[1].integration == "vesync"
+    # a profile turned off is left out
+    off = profiles(hass, DeviceStore(hass), frozenset({"levoit_vesync"}))
+    assert [p.source for p in off] == ["levoit_esphome", "mapped"]
 
 
 def test_kind_by_model() -> None:
