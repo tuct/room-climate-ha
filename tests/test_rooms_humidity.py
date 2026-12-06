@@ -1,0 +1,260 @@
+"""Room humidity: Auto on the room's humidity, mist and warm mist per level, on/off units."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from freezegun.api import FrozenDateTimeFactory
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
+
+from custom_components.room_climate.const import DOMAIN
+from homeassistant.core import Context, HomeAssistant, ServiceCall
+from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util.percentage import ranged_value_to_percentage
+
+from .conftest import MAC, add_entities, add_esphome_device
+from .test_rooms import Calls, _call, _fake_fans, _later, _settle, _setup
+
+ROOM = "humidifier.living_room"
+HYGROMETER = "sensor.living_humidity"
+PLUG = "switch.mist_plug"
+MIST_STEP = 100 / 9
+
+
+def _mist(level: int) -> int:
+    """The percentage of a mist level, of 9."""
+    return ranged_value_to_percentage((1, 9), level)
+
+
+async def _fake_others(hass: HomeAssistant, calls: Calls) -> None:
+    """Switch and number services that act like the devices, with the call's context.
+
+    The switch integration (one of ours) is set up first, so it does not replace them.
+    """
+    for domain in ("switch",):
+        assert await async_setup_component(hass, domain, {})
+
+    async def handle(call: ServiceCall) -> None:
+        entity_id = call.data["entity_id"]
+        calls.append(
+            (
+                f"{call.domain}.{call.service}",
+                entity_id,
+                {k: v for k, v in call.data.items() if k != "entity_id"},
+            )
+        )
+        state = hass.states.get(entity_id)
+        if call.domain == "number":
+            value = str(call.data["value"])
+        else:
+            value = "on" if call.service == "turn_on" else "off"
+        hass.states.async_set(entity_id, value, state.attributes, context=call.context)
+
+    for domain, service in (("switch", "turn_on"), ("switch", "turn_off"), ("number", "set_value")):
+        hass.services.async_register(domain, service, handle)
+
+
+async def _oasismist(hass: HomeAssistant) -> dict[str, str]:
+    """An OasisMist 450S in the living room, off: 9 mist levels, warm mist, a tank."""
+    hass.config.components.add("esphome")
+    add_esphome_device(
+        hass, "living-humidifier", MAC, "Living mist", "1.9.0 esphome", model="OASISMIST450S"
+    )
+    ids = add_entities(
+        hass,
+        MAC,
+        {
+            "fan.humidifier": "Humidifier",
+            "number.warm_level": "Warm Mist Level",
+            "binary_sensor.water_tank_empty": "Water Tank Empty",
+        },
+    )
+    hass.states.async_set(
+        ids["fan.humidifier"],
+        "off",
+        {
+            "preset_mode": "Manual",
+            "preset_modes": ["Manual", "Sleep", "Auto"],
+            "percentage": 0,
+            "percentage_step": MIST_STEP,
+        },
+    )
+    hass.states.async_set(ids["number.warm_level"], "0", {"min": 0, "max": 3})
+    hass.states.async_set(ids["binary_sensor.water_tank_empty"], "off")
+    hass.states.async_set(
+        HYGROMETER, "44", {"device_class": "humidity", "unit_of_measurement": "%"}
+    )
+    hass.states.async_set(PLUG, "off")
+    return ids
+
+
+def _humidity(hass: HomeAssistant, value: float) -> None:
+    hass.states.async_set(
+        HYGROMETER, str(value), {"device_class": "humidity", "unit_of_measurement": "%"}
+    )
+
+
+async def _room(hass: HomeAssistant, client: Any, **room: Any) -> dict[str, Any]:
+    area = ar.async_get(hass).async_get_or_create("Living room")
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/rooms/save",
+            "room": {
+                "area_id": area.id,
+                "sensors": [{"entity_id": HYGROMETER, "type": "humidity", "source": "manual"}],
+                **room,
+            },
+        },
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    return msg["result"]
+
+
+def _unit(hass: HomeAssistant) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id("humidifier", DOMAIN, f"{MAC}-humidifier")
+    assert entity_id is not None
+    return entity_id
+
+
+async def test_humidity_auto(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """Levels from how far below the target; mist and warm mist per level; off at the target."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls)
+    ids = await _oasismist(hass)
+    fan, warm = ids["fan.humidifier"], ids["number.warm_level"]
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    unit = _unit(hass)
+
+    await _room(hass, client, humidifiers=[unit], hum_target=50)
+    # 6 % below: level 3 -> mist 7 of 9 (the levels spread over 1..9), warm 2
+    assert calls == [
+        ("turn_on", fan, {"percentage": _mist(7)}),
+        ("number.set_value", warm, {"value": 2}),
+    ]
+    state = hass.states.get(ROOM)
+    assert state.state == "on"
+    assert state.attributes["mode"] == "Auto"
+    assert state.attributes["humidity"] == 50
+    assert state.attributes["current_humidity"] == 44
+    assert state.attributes["action"] == "humidifying"
+    assert state.attributes["level"] == 3
+    assert state.attributes["reason"] == "Room 44 %, 6 % below the target 50 %"
+    assert state.attributes["humidifiers_in_control"] == [unit]
+    calls.clear()
+
+    # 1 % below: down one level per hold time
+    _humidity(hass, 49)
+    await _settle(hass)
+    assert calls == []
+    await _later(hass, freezer, 3)
+    assert calls == [
+        ("turn_on", fan, {"percentage": _mist(4)}),
+        ("number.set_value", warm, {"value": 1}),
+    ]
+    calls.clear()
+
+    # at the target: off at once; and not on again until 2 % below
+    _humidity(hass, 50)
+    await _settle(hass)
+    assert calls == [("turn_off", fan, {})]
+    assert hass.states.get(ROOM).attributes["action"] == "idle"
+    calls.clear()
+    _humidity(hass, 48.5)
+    await _settle(hass)
+    assert calls == []
+    assert hass.states.get(ROOM).attributes["reason"] == "Room 48.5 %: starts below 48 %"
+    _humidity(hass, 47.5)
+    await _settle(hass)
+    # level 1: mist 1, warm mist off
+    assert calls == [
+        ("turn_on", fan, {"percentage": _mist(1)}),
+        ("number.set_value", warm, {"value": 0}),
+    ]
+    calls.clear()
+
+
+async def test_humidity_by_hand_and_room_entity(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A change by hand pauses the unit; the room's humidifier sets the target and control."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls)
+    ids = await _oasismist(hass)
+    fan = ids["fan.humidifier"]
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    room = await _room(hass, client, humidifiers=[_unit(hass)], hum_target=50)
+    calls.clear()
+
+    # a mist level set by hand: the room leaves that unit alone
+    state = hass.states.get(fan)
+    hass.states.async_set(fan, "on", {**state.attributes, "percentage": 55}, context=Context())
+    _humidity(hass, 40)
+    await _settle(hass)
+    assert calls == []
+    assert hass.states.get(ROOM).attributes["humidifiers_in_control"] == []
+
+    # the target and the control through the room's humidifier
+    await hass.services.async_call(
+        "humidifier", "set_humidity", {"entity_id": ROOM, "humidity": 45}, blocking=True
+    )
+    await _settle(hass)
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert (listed["id"], listed["hum_target"]) == (room["id"], 45)
+    assert listed["state"]["humidity"]["target"] == 45
+    await hass.services.async_call("humidifier", "turn_off", {"entity_id": ROOM}, blocking=True)
+    await _settle(hass)
+    assert ("turn_off", fan, {}) in calls  # off means off, the paused unit too
+    assert hass.states.get(ROOM).state == "off"
+
+
+async def test_on_off_units_tank_and_manual(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A plug is on at any level; a unit without water is skipped; Manual lets go."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls)
+    ids = await _oasismist(hass)
+    hass.states.async_set(ids["binary_sensor.water_tank_empty"], "on")
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    unit = _unit(hass)
+
+    room = await _room(hass, client, humidifiers=[unit, PLUG], hum_target=50)
+    assert calls == [("switch.turn_on", PLUG, {})]
+    humidity = hass.states.get(ROOM).attributes
+    assert humidity["humidifiers_in_control"] == [PLUG]
+    calls.clear()
+
+    _humidity(hass, 51)
+    await _settle(hass)
+    assert calls == [("switch.turn_off", PLUG, {})]
+    calls.clear()
+
+    # Manual: hands off
+    await hass.services.async_call(
+        "humidifier", "set_mode", {"entity_id": ROOM, "mode": "Manual"}, blocking=True
+    )
+    _humidity(hass, 30)
+    await _settle(hass)
+    assert calls == []
+    assert hass.states.get(ROOM).attributes["status"] == "manual"
+
+    # without a humidifier the room has no humidifier entity
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/rooms/save",
+            "room": {"id": room["id"], "area_id": room["area_id"], "humidifiers": []},
+        },
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert er.async_get(hass).async_get(ROOM) is None

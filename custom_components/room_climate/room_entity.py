@@ -21,6 +21,7 @@ from .rooms_logic import RoomConfig
 # a new entity's object id after the room's name, as the groups' had them:
 # Home Assistant would put the area's name first, and a room is named as its area
 OBJECT_ID_SUFFIXES = {
+    "humidifier": "",
     "fan": "",
     "pm25": "pm2_5",
     "aqi": "aqi_index",

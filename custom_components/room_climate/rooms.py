@@ -11,7 +11,12 @@ that leaves the room, and with every one of a deleted room.
 Changes the room made carry its own Context; any other change to a purifier
 it controls is a person's, and pauses the room for that purifier.
 
-The purifiers come from the device index (devices.py). Rooms replaced the
+Humidity in Auto runs each humidifier for the room's humidity: a Levoit
+humidifier through its fan (Off, or Manual at a mist level) and its warm
+mist, any other unit (a switch, a humidifier entity) on or off. A unit whose
+tank is empty is skipped; a change by hand pauses the room for that unit.
+
+The purifiers and humidifiers come from the device index (devices.py). Rooms replaced the
 purifier groups: the first start reads the stored groups
 (`room_climate.groups`, or before them Levoit ESPHome's
 `levoit_esphome.groups`) once, with their ids, and leaves those files as
@@ -36,6 +41,11 @@ from homeassistant.components.fan import (
     ATTR_PRESET_MODE,
     ATTR_PRESET_MODES,
     DOMAIN as FAN_DOMAIN,
+)
+from homeassistant.components.number import (
+    ATTR_VALUE,
+    DOMAIN as NUMBER_DOMAIN,
+    SERVICE_SET_VALUE,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -69,7 +79,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.percentage import ranged_value_to_percentage
 
-from .const import DOMAIN, KIND_PURIFIER, LEVOIT_DOMAIN
+from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, LEVOIT_DOMAIN
 from .rooms_logic import (
     AIR_TYPES,
     AQ_FAST,
@@ -82,6 +92,8 @@ from .rooms_logic import (
     COMBINE_MIN,
     ERR_AREA,
     ERR_MEMBERS,
+    HUM_MANUAL,
+    HUM_START,
     HUMIDITY,
     MAX_LEVEL,
     PM1,
@@ -95,6 +107,8 @@ from .rooms_logic import (
     VOC,
     Evaluation,
     History,
+    HumidityEvaluation,
+    HumidityKeeper,
     LevelKeeper,
     Reading,
     RoomAqi,
@@ -183,6 +197,14 @@ DEVICE_CLASS_TYPES = {
     "volatile_organic_compounds_parts": VOC,
 }
 PROFILE_WORDS = {AQ_QUIET: "Quiet", AQ_FAST: "Fast"}
+
+# controls.py keys of a humidifier: its fan (power, mist level, modes), warm
+# mist, tank and own sensors
+HUMIDIFIER_FAN_KEYS = ("fan.humidifier", "fan.fan")
+WARM_KEY = "number.warm_level"
+TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
+HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
+ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
 AQI_WORDS = {1: "Very good", 2: "Good", 3: "Moderate", 4: "Poor"}
 COMBINE_WORDS = {COMBINE_AVG: "average", COMBINE_MEDIAN: "median", COMBINE_MIN: "lowest"}
 
@@ -192,8 +214,11 @@ STATUS_OVERRIDE = "override"  # a level set on the room's fan, for one hold time
 STATUS_IN_CONTROL = "in_control"
 STATUS_WATCHING = "watching"  # air is clean
 STATUS_NO_SENSORS = "no_sensors"  # no sensor with a number: never takes control
+STATUS_REACHED = "reached"  # humidity: at the target (or not 2 % below it yet)
 
 OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
+# humidifiers that are only switched on and off, by their domain
+ON_OFF_DOMAINS = ("switch", "humidifier", "fan")
 
 
 def signal_room(room_id: str) -> str:
@@ -241,6 +266,10 @@ def async_migrate_ids(hass: HomeAssistant, entry: ConfigEntry) -> int:
     return moved
 
 
+def _domain(entity_id: str) -> str:
+    return entity_id.split(".", maxsplit=1)[0]
+
+
 def _now() -> float:
     return dt_util.utcnow().timestamp()
 
@@ -261,6 +290,22 @@ class Purifier:
     area_id: str | None
     sensors: tuple[RoomSensor, ...]
     cadr: str | None = None  # its CADR sensor
+
+
+@dataclass(frozen=True)
+class Humidifier:
+    """A Levoit humidifier that can be in a room: its entity, fan and sensors."""
+
+    entity_id: str  # Room Climate's humidifier entity
+    name: str
+    title: str
+    model: str | None
+    device_id: str
+    area_id: str | None
+    fan: str | None  # power, mist level and modes
+    warm: str | None  # its warm mist number (OasisMist 450S)
+    tank: tuple[str, ...]  # tank empty / removed
+    sensors: tuple[RoomSensor, ...]
 
 
 def _number(state: State | None) -> float | None:
@@ -540,6 +585,41 @@ class RoomManager:
         return fans
 
     @callback
+    def humidifiers(self) -> dict[str, Humidifier]:
+        """Humidifier entity id -> humidifier, for every Levoit humidifier in the index."""
+        found: dict[str, Humidifier] = {}
+        ent_reg = er.async_get(self.hass)
+        for device in self.index.devices.values():
+            if device.kind != KIND_HUMIDIFIER:
+                continue
+            # the index learns of a new humidifier entity on its next scan
+            entity_id = device.humidifier or (
+                ent_reg.async_get_entity_id("humidifier", DOMAIN, f"{device.mac}-humidifier")
+                if device.mac
+                else None
+            )
+            if entity_id is None:
+                continue
+            controls = device.controls
+            found[entity_id] = Humidifier(
+                entity_id=entity_id,
+                name=device.name,
+                title=device.title,
+                model=device.model,
+                device_id=device.id,
+                area_id=device.area_id,
+                fan=next((controls[k] for k in HUMIDIFIER_FAN_KEYS if k in controls), None),
+                warm=controls.get(WARM_KEY),
+                tank=tuple(controls[k] for k in TANK_KEYS if k in controls),
+                sensors=tuple(
+                    RoomSensor(controls[key], kind)
+                    for key, kind in HUMIDIFIER_SENSOR_KEYS.items()
+                    if key in controls
+                ),
+            )
+        return found
+
+    @callback
     def async_devices_changed(self) -> None:
         """The index changed: runners follow new CADR sensors; panels the purifiers."""
         for runner in self._runners.values():
@@ -572,14 +652,21 @@ class RoomManager:
 
     @callback
     def _with_sensors(self, config: RoomConfig, fans: dict[str, Purifier]) -> RoomConfig:
-        """The config with its purifiers' sensors picked (minus removed ones)."""
-        auto = [s for member in config.purifiers if member in fans for s in fans[member].sensors]
+        """The config with its devices' sensors picked (minus removed ones)."""
+        units = self.humidifiers()
+        auto = [
+            *(s for member in config.purifiers if member in fans for s in fans[member].sensors),
+            *(s for unit in config.humidifiers if unit in units for s in units[unit].sensors),
+        ]
         return replace(config, sensors=merge_sensors(auto, config.sensors, config.removed_sensors))
 
     @callback
     def room_of(self, entity_id: str) -> RoomConfig | None:
-        """The room a purifier is in."""
-        return next((r for r in self.rooms.values() if entity_id in r.purifiers), None)
+        """The room a purifier or humidifier is in."""
+        return next(
+            (r for r in self.rooms.values() if entity_id in (*r.purifiers, *r.humidifiers)),
+            None,
+        )
 
     @callback
     def suggest(self, area_id: str) -> dict[str, Any]:
@@ -597,7 +684,17 @@ class RoomManager:
             for f in fans.values()
             if f.area_id == area_id and f.entity_id not in in_rooms
         ]
-        own = {s.entity_id for p in purifiers for s in fans[p].sensors}
+        units = self.humidifiers()
+        in_rooms |= {h for config in self.rooms.values() for h in config.humidifiers}
+        humidifiers = [
+            unit.entity_id
+            for unit in units.values()
+            if unit.area_id == area_id and unit.entity_id not in in_rooms
+        ]
+        own = {
+            *(s.entity_id for p in purifiers for s in fans[p].sensors),
+            *(s.entity_id for h in humidifiers for s in units[h].sensors),
+        }
         area = ar.async_get(self.hass).async_get_area(area_id)
         assigned = {
             entity_id: kind
@@ -641,7 +738,12 @@ class RoomManager:
         for entity_id, kind in assigned.items():
             if entity_id not in own and entity_id not in sensors:
                 sensors[entity_id] = {"entity_id": entity_id, "type": kind, "picked": True}
-        return {"area_id": area_id, "purifiers": purifiers, "sensors": list(sensors.values())}
+        return {
+            "area_id": area_id,
+            "purifiers": purifiers,
+            "humidifiers": humidifiers,
+            "sensors": list(sensors.values()),
+        }
 
     # ---- changes from the panel, the switch and the fan ----
 
@@ -651,6 +753,11 @@ class RoomManager:
         fans = self.purifiers()
         if unknown := [m for m in config.purifiers if m not in fans]:
             raise RoomError(ERR_MEMBERS, f"Not a purifier Room Climate knows: {', '.join(unknown)}")
+        units = self.humidifiers()
+        if odd := [
+            h for h in config.humidifiers if h not in units and _domain(h) not in ON_OFF_DOMAINS
+        ]:
+            raise RoomError(ERR_MEMBERS, f"Not a humidifier, switch or fan: {', '.join(odd)}")
         if config.id and config.id not in self.rooms:
             raise RoomError(ERR_NOT_FOUND, "Unknown room")
         room_id = config.id or uuid4().hex
@@ -659,7 +766,9 @@ class RoomManager:
                 continue
             if config.area_id and other.area_id == config.area_id:
                 raise RoomError(ERR_AREA, f"{self.room_name(other)} has a room already")
-            if taken := set(other.purifiers) & set(config.purifiers):
+            if taken := set(other.purifiers + other.humidifiers) & set(
+                config.purifiers + config.humidifiers
+            ):
                 raise RoomError(
                     ERR_MEMBERS,
                     f"Already in the room {self.room_name(other)}: {', '.join(sorted(taken))}",
@@ -766,6 +875,12 @@ class RoomManager:
         state["cadr"] = {"value": sum(numbers) if numbers else None, "sensors": list(cadr)}
         aqi = runner.aqi() if runner is not None else None
         state["aqi"] = aqi_dict(aqi)
+        humidity = state["values"].get(HUMIDITY, {}).get("value")
+        state["humidity"] = (
+            runner.humidity_state(humidity)
+            if runner is not None
+            else idle_humidity(config, humidity)
+        )
         return state
 
     @staticmethod
@@ -842,6 +957,40 @@ class RoomManager:
                 for m in config.purifiers
             ],
         }
+
+
+def idle_humidity(config: RoomConfig, humidity: float | None) -> dict[str, Any]:
+    """The humidity state of a room that does not run yet."""
+    return {
+        "status": STATUS_PAUSED if not config.hum_enabled else STATUS_WATCHING,
+        "mode": config.hum_mode,
+        "target": config.hum_target,
+        "humidity": humidity,
+        "level": 0,
+        "reason": None,
+        "units": [
+            {"entity_id": h, "step": None, "in_control": False, "paused_until": None}
+            for h in config.humidifiers
+        ],
+    }
+
+
+def describe_humidity(config: RoomConfig, result: HumidityEvaluation | None) -> str | None:
+    """Why the humidifiers run as they do."""
+    if config.hum_mode == HUM_MANUAL:
+        return "Manual: each humidifier runs as it is set"
+    if result is None:
+        return None
+    if not any(s.type == HUMIDITY for s in config.sensors):
+        return "No humidity sensor"
+    if result.humidity is None or result.deficit is None:
+        return "No humidity sensor reports a value"
+    room = f"Room {round(result.humidity, 1):g} %"
+    if result.deficit <= 0:
+        return f"{room}: target {config.hum_target} % reached"
+    if result.target == 0:
+        return f"{room}: starts below {config.hum_target - HUM_START:g} %"
+    return f"{room}, {round(result.deficit, 1):g} % below the target {config.hum_target} %"
 
 
 def aqi_dict(aqi: RoomAqi | None) -> dict[str, Any] | None:
@@ -926,6 +1075,12 @@ class RoomRunner:
         # the combined PM2.5 and PM10 over 10 minutes, for the room's AQI
         self._smooth = {PM25: Smoother(), PM10: Smoother()}
         self._targets: dict[str, Step] = {}  # step set per purifier the room runs
+        # humidity: its level, and per humidifier the step (or on / off) it runs at
+        self.hum_keeper = HumidityKeeper()
+        self.hum_evaluation: HumidityEvaluation | None = None
+        self.hum_paused_until: dict[str, float] = {}
+        self._hum_targets: dict[str, Step | bool] = {}
+        self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
         self._own: deque[str] = deque(maxlen=64)  # context ids of our calls
         self._lock = asyncio.Lock()
@@ -946,10 +1101,19 @@ class RoomRunner:
         if self._unsubs:
             self._unsubs.pop(0)()
         self.cadr_sensors = self.manager.cadr_sensors(self.config)
+        units = self.manager.humidifiers()
+        self._hum_watch = {}
+        for unit in self.config.humidifiers:
+            info = units.get(unit)
+            watched = (unit, info.fan, info.warm, *info.tank) if info else (unit,)
+            for entity_id in watched:
+                if entity_id:
+                    self._hum_watch[entity_id] = unit
         entities = [
             *self.config.purifiers,
             *(s.entity_id for s in self.config.sensors),
             *self.cadr_sensors,
+            *self._hum_watch,
         ]
         self._unsubs.insert(
             0, async_track_state_change_event(self.hass, entities, self._state_changed)
@@ -957,11 +1121,14 @@ class RoomRunner:
 
     @callback
     def async_devices_changed(self) -> None:
-        """A purifier's CADR sensor came or went: follow it, and the total changes."""
-        if self._stopped or self.manager.cadr_sensors(self.config) == self.cadr_sensors:
+        """A CADR sensor or a humidifier's entity came or went: follow it."""
+        if self._stopped:
             return
+        before = (self.cadr_sensors, dict(self._hum_watch))
         self._track()
-        self.manager.async_notify(self.config.id)
+        if (self.cadr_sensors, self._hum_watch) != before:
+            self.manager.async_notify(self.config.id)
+            self._schedule()
 
     @callback
     def stop(self) -> None:
@@ -996,6 +1163,8 @@ class RoomRunner:
     def _state_changed(self, event: Event[EventStateChangedData]) -> None:
         if event.data["entity_id"] in self.config.purifiers:
             self._member_changed(event)
+        elif (unit := self._hum_watch.get(event.data["entity_id"])) is not None:
+            self._humidifier_changed(event, unit)
         self._schedule()
 
     @callback
@@ -1021,6 +1190,39 @@ class RoomRunner:
         _LOGGER.debug("%s changed by hand: room %s pauses it", member, self.config.id)
         self.manager.async_notify(self.config.id)
 
+    @callback
+    def _humidifier_changed(self, event: Event[EventStateChangedData], unit: str) -> None:
+        """A person's change to a humidifier (power, mist, mode, warm mist) pauses it."""
+        entity_id = event.data["entity_id"]
+        old, new = event.data["old_state"], event.data["new_state"]
+        if new is None or new.state in OFFLINE or old is None or old.state in OFFLINE:
+            return
+        if (
+            not self.config.hum_respect_manual
+            or unit not in self._hum_targets
+            or event.context.id in self._own
+        ):
+            return
+        target = self._hum_targets[unit]
+        info = self.manager.humidifiers().get(unit)
+        if info is not None and entity_id == info.fan:
+            if _fan_view(old) == _fan_view(new) or (
+                not isinstance(target, bool) and _at_step(new, target)
+            ):
+                return
+        elif info is not None and entity_id == info.warm:
+            if old.state == new.state:
+                return
+        elif info is None and entity_id == unit:
+            if old.state == new.state or (new.state == STATE_ON) == target:
+                return
+        else:
+            return  # the tank, or the humidifier entity: no change of a person's
+        self.hum_paused_until[unit] = _now() + self.config.hum_manual_pause_min * 60
+        self._hum_targets.pop(unit, None)
+        _LOGGER.debug("%s changed by hand: room %s pauses it", unit, self.config.id)
+        self.manager.async_notify(self.config.id)
+
     async def async_update_config(self, config: RoomConfig) -> None:
         """New settings; purifiers that left are let go (they stay as they are).
 
@@ -1039,7 +1241,17 @@ class RoomRunner:
                 await self._async_turn_off_members()
             if old.aq_mode != config.aq_mode:
                 self.override = None
-            if set(old.purifiers) != set(config.purifiers) or old.sensors != config.sensors:
+            for unit in [u for u in self._hum_targets if u not in config.humidifiers]:
+                del self._hum_targets[unit]
+            for unit in set(self.hum_paused_until) - set(config.humidifiers):
+                del self.hum_paused_until[unit]
+            if old.hum_enabled and not config.hum_enabled:
+                await self._async_turn_off_humidifiers()
+            if (
+                set(old.purifiers) != set(config.purifiers)
+                or set(old.humidifiers) != set(config.humidifiers)
+                or old.sensors != config.sensors
+            ):
                 self._track()
         self._schedule()
 
@@ -1051,6 +1263,40 @@ class RoomRunner:
         self._schedule()
 
     @callback
+    def humidity_state(self, humidity: float | None) -> dict[str, Any]:
+        """Humidity: status, level, why, and each humidifier."""
+        config = self.config
+        result = self.hum_evaluation
+        level = self.hum_keeper.level
+        if not config.hum_enabled:
+            status = STATUS_PAUSED
+        elif config.hum_mode == HUM_MANUAL:
+            status = STATUS_MANUAL
+        elif level > 0:
+            status = STATUS_IN_CONTROL
+        elif not any(s.type == HUMIDITY for s in config.sensors) or self.hum_keeper.released:
+            status = STATUS_NO_SENSORS
+        else:
+            status = STATUS_REACHED
+        return {
+            "status": status,
+            "mode": config.hum_mode,
+            "target": config.hum_target,
+            "humidity": humidity,
+            "level": level if config.hum_enabled else 0,
+            "reason": describe_humidity(config, result) if config.hum_enabled else None,
+            "units": [
+                {
+                    "entity_id": unit,
+                    "step": self._hum_targets.get(unit),
+                    "in_control": unit in self._hum_targets,
+                    "paused_until": _iso(self.hum_paused_until.get(unit)),
+                }
+                for unit in config.humidifiers
+            ],
+        }
+
+    @callback
     def aqi(self) -> RoomAqi | None:
         """The room's AQI from the last 10 minutes of PM2.5 and PM10."""
         now = _now()
@@ -1060,6 +1306,7 @@ class RoomRunner:
         """Set every member for the sensors' level now, also ones changed by hand."""
         async with self._lock:
             self.paused_until.clear()
+            self.hum_paused_until.clear()
         await self.async_evaluate(now_level=True)
 
     async def async_release(self) -> None:
@@ -1067,6 +1314,22 @@ class RoomRunner:
         self.stop()
         async with self._lock:
             self._release(list(self._targets))
+            self._hum_targets.clear()
+
+    async def _async_turn_off_humidifiers(self) -> None:
+        """Turn off every humidifier that is on (the humidity control was turned off)."""
+        self.hum_paused_until.clear()
+        self._hum_targets.clear()
+        self.hum_keeper.release()
+        units = self.manager.humidifiers()
+        for unit in self.config.humidifiers:
+            info = units.get(unit)
+            entity_id = info.fan if info is not None else unit
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if entity_id and state is not None and state.state == STATE_ON:
+                await self._async_call(
+                    SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, _domain(entity_id)
+                )
 
     async def _async_turn_off_members(self) -> None:
         """Turn off every purifier that is on (the room was turned off); then let go."""
@@ -1094,13 +1357,15 @@ class RoomRunner:
                 return
             now = _now()
             config = self.config
-            for member, until in list(self.paused_until.items()):
-                if until <= now:
-                    del self.paused_until[member]
+            for paused in (self.paused_until, self.hum_paused_until):
+                for member, until in list(paused.items()):
+                    if until <= now:
+                        del paused[member]
             if self.override is not None and self.override[1] <= now:
                 self.override = None
             readings = readings_of(self.hass, config)
-            self._smooth_values(readings, now)
+            values = {t.type: t.value for t in type_values(config, readings)}
+            self._smooth_values(values, now)
             if not config.enabled or config.aq_mode == AQ_MANUAL:
                 self.keeper.release()
                 self.evaluation = None
@@ -1112,7 +1377,90 @@ class RoomRunner:
             else:
                 for member in config.purifiers:
                     await self._async_set(member, level)
+            await self._async_humidity(values.get(HUMIDITY), now, now_level=now_level)
         self.manager.async_notify(config.id)
+
+    async def _async_humidity(self, humidity: float | None, now: float, *, now_level: bool) -> None:
+        """Humidity: run the humidifiers for the room's humidity, or let go."""
+        config = self.config
+        if not config.humidifiers or not config.hum_enabled or config.hum_mode == HUM_MANUAL:
+            self.hum_keeper.release()
+            self.hum_evaluation = None
+            self._hum_targets.clear()
+            return
+        self.hum_evaluation = self.hum_keeper.step(config, humidity, now, now_level=now_level)
+        if self.hum_keeper.released:
+            self._hum_targets.clear()
+            return
+        units = self.manager.humidifiers()
+        for unit in config.humidifiers:
+            await self._async_set_humidifier(unit, units.get(unit), self.hum_keeper.level)
+
+    def _tank_empty(self, unit: str, info: Humidifier) -> bool:
+        """Out of water or the tank removed: the room skips the unit."""
+        if any(
+            (state := self.hass.states.get(e)) is not None and state.state == STATE_ON
+            for e in info.tank
+        ):
+            return True
+        state = self.hass.states.get(unit)
+        return state is not None and state.attributes.get(ATTR_OUT_OF_WATER) is True
+
+    async def _async_set_on_off(self, unit: str, level: int) -> None:
+        """A unit that is only switched on and off: on at any level above 0."""
+        state = self.hass.states.get(unit)
+        if state is None or state.state in OFFLINE:
+            return
+        want_on, is_on = level > 0, state.state == STATE_ON
+        if want_on and not is_on and not self.config.hum_turn_on and unit not in self._hum_targets:
+            return
+        self._hum_targets[unit] = want_on
+        if want_on != is_on:
+            service = SERVICE_TURN_ON if want_on else SERVICE_TURN_OFF
+            await self._async_call(service, {ATTR_ENTITY_ID: unit}, _domain(unit))
+
+    async def _async_set_humidifier(self, unit: str, info: Humidifier | None, level: int) -> None:
+        """Put a humidifier at its mist for the level (off at 0), or a unit on or off."""
+        config = self.config
+        if unit in self.hum_paused_until:
+            return
+        if info is None:
+            # one of Room Climate's own humidifiers the index does not know (yet)
+            # is not switched on and off as a plain unit
+            entry = er.async_get(self.hass).async_get(unit)
+            if entry is None or entry.platform != DOMAIN:
+                await self._async_set_on_off(unit, level)
+            return
+        if info.fan is None:
+            return
+        state = self.hass.states.get(info.fan)
+        if state is None or state.state in OFFLINE:
+            return
+        if self._tank_empty(unit, info):
+            self._hum_targets.pop(unit, None)
+            return
+        is_on = state.state == STATE_ON
+        if level > 0 and not is_on and not config.hum_turn_on and unit not in self._hum_targets:
+            return
+        step = (
+            STEP_OFF
+            if level == 0
+            else member_step(level, _fan_speeds(state), has_sleep(state), config.mist_of(unit))
+        )
+        if step is None:
+            return
+        self._hum_targets[unit] = step
+        if not _at_step(state, step):
+            await self._async_fan_step(info.fan, state, step)
+        if info.warm and step != STEP_OFF:
+            want = config.warm_of(unit, level)
+            warm = _number(self.hass.states.get(info.warm))
+            if warm is not None and round(warm) != want:
+                await self._async_call(
+                    SERVICE_SET_VALUE,
+                    {ATTR_ENTITY_ID: info.warm, ATTR_VALUE: want},
+                    NUMBER_DOMAIN,
+                )
 
     @property
     def level(self) -> int:
@@ -1124,11 +1472,10 @@ class RoomRunner:
         return self.keeper.level
 
     @callback
-    def _smooth_values(self, readings: list[Reading], now: float) -> None:
+    def _smooth_values(self, values: dict[str, float], now: float) -> None:
         """Add the combined PM2.5 and PM10 to their 10-minute averages."""
-        by_type = {t.type: t.value for t in type_values(self.config, readings)}
         for kind, smoother in self._smooth.items():
-            smoother.add(now, by_type.get(kind))
+            smoother.add(now, values.get(kind))
 
     async def _async_set(self, member: str, level: int) -> None:
         """Put a purifier at its step for the level: Off, Sleep, or Manual at a speed."""
@@ -1145,8 +1492,12 @@ class RoomRunner:
         if step is None:
             return
         self._targets[member] = step
-        if _at_step(state, step):
-            return
+        if not _at_step(state, step):
+            await self._async_fan_step(member, state, step)
+
+    async def _async_fan_step(self, member: str, state: State, step: Step) -> None:
+        """Put a fan (a purifier, a humidifier's mist) at a step: Off, Sleep or a speed."""
+        speeds = _fan_speeds(state)
         if step == STEP_OFF:
             await self._async_call(SERVICE_TURN_OFF, {ATTR_ENTITY_ID: member})
             return
@@ -1171,13 +1522,15 @@ class RoomRunner:
             },
         )
 
-    async def _async_call(self, service: str, data: dict[str, Any]) -> None:
-        """A fan service with our own context (so its changes are not a person's)."""
+    async def _async_call(
+        self, service: str, data: dict[str, Any], domain: str = FAN_DOMAIN
+    ) -> None:
+        """A service with our own context (so its changes are not a person's)."""
         context = Context()
         self._own.append(context.id)
         try:
             await self.hass.services.async_call(
-                FAN_DOMAIN, service, data, blocking=True, context=context
+                domain, service, data, blocking=True, context=context
             )
         except HomeAssistantError as err:
             _LOGGER.warning(
