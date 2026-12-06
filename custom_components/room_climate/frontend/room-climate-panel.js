@@ -374,10 +374,17 @@ class RoomClimatePanel extends HTMLElement {
     this._detailId = null; // the room page's room id
     // the editor: {draft, addOpen ("sensor", "onoff"), saving, preview, previewError, previewSeq, suggested}
     this._edit = null;
+    // a custom section being edited: {device, id (null: new), title, rows, error, saving}
+    this._secEdit = null;
     this._previewTimer = null;
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     // a room's name: kept as it is typed, so Save sees it without a re-render
     this.shadowRoot.addEventListener("input", (ev) => {
+      const sec = this._secEdit;
+      const t = ev.target;
+      if (sec && t?.matches?.("input[data-sec-title]")) sec.title = t.value;
+      if (sec && t?.matches?.("input[data-sec-label]")) sec.rows[Number(t.dataset.secLabel)].label = t.value || null;
+      if (sec && t?.matches?.("input[data-sec-hint]")) sec.rows[Number(t.dataset.secHint)].hint = t.value || null;
       const field = ev.target?.closest?.('input[data-ed-field="name"]');
       if (field && this._edit?.draft) this._edit.draft.name = field.value;
       // a threshold slider: its number follows while dragging, saved on release
@@ -762,6 +769,55 @@ class RoomClimatePanel extends HTMLElement {
       case "ed-save":
         await this._saveEdit();
         break;
+      case "more-info":
+        this.dispatchEvent(
+          new CustomEvent("hass-more-info", {
+            bubbles: true,
+            composed: true,
+            detail: { entityId: target.dataset.entity },
+          }),
+        );
+        break;
+      case "sec-new":
+        this._secEdit = { device: this._page.id, id: null, title: "", rows: [], error: null, saving: false };
+        this._render();
+        break;
+      case "sec-edit": {
+        const section = (this._page?.sections || []).find((x) => x.id === target.dataset.id);
+        if (section)
+          this._secEdit = {
+            device: this._page.id,
+            id: section.id,
+            title: section.title,
+            rows: section.rows.map((r) => ({ ...r })),
+            error: null,
+            saving: false,
+          };
+        this._render();
+        break;
+      }
+      case "sec-move": {
+        const rows = this._secEdit.rows;
+        const i = Number(target.dataset.i);
+        const j = i + Number(target.dataset.by);
+        if (j >= 0 && j < rows.length) [rows[i], rows[j]] = [rows[j], rows[i]];
+        this._render();
+        break;
+      }
+      case "sec-remove":
+        this._secEdit.rows.splice(Number(target.dataset.i), 1);
+        this._render();
+        break;
+      case "sec-cancel":
+        this._secEdit = null;
+        this._render();
+        break;
+      case "sec-save":
+        await this._saveSectionEdit();
+        break;
+      case "sec-delete":
+        await this._deleteSection();
+        break;
       case "ed-apply":
         await this._applyEdit();
         break;
@@ -780,6 +836,13 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   async _onChange(ev) {
+    if (this._secEdit && ev.target?.matches?.("select[data-sec-add]")) {
+      const entity = ev.target.value;
+      ev.target.blur();
+      if (entity) this._secEdit.rows.push({ entity_id: entity, label: null, hint: null });
+      this._render();
+      return;
+    }
     if (this._view === "room" && this._edit?.draft) {
       const t = ev.target;
       const d = this._edit.draft;
@@ -2918,10 +2981,11 @@ class RoomClimatePanel extends HTMLElement {
 
   // --- device page: control helpers -------------------------------------------
   // Each takes a controls key ("select.auto_mode", ...) and renders nothing when
-  // the device has no such entity, so a section shows what the model has.
+  // the device has no such entity, so a section shows what the model has. A
+  // custom section's row passes its entity instead: {entity: "switch.x"}.
 
   _state(key) {
-    const entityId = this._page?.controls?.[key];
+    const entityId = typeof key === "object" ? key?.entity : this._page?.controls?.[key];
     return entityId ? this._hass?.states?.[entityId] || null : null;
   }
 
@@ -2969,7 +3033,11 @@ class RoomClimatePanel extends HTMLElement {
       hint,
       `<button class="switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="${esc(
         label,
-      )}" ${off ? "disabled" : ""} ${this._svc("switch", on ? "turn_off" : "turn_on", st.entity_id)}><span></span></button>`,
+      )}" ${off ? "disabled" : ""} ${this._svc(
+        st.entity_id.split(".")[0],
+        on ? "turn_off" : "turn_on",
+        st.entity_id,
+      )}><span></span></button>`,
       dim,
     );
   }
@@ -3133,8 +3201,202 @@ class RoomClimatePanel extends HTMLElement {
         ${this._selfCleanSection()}
         ${this._filterSection()}`
         }
+        ${this._customSections()}
         ${this._infoSection()}
       </div>`;
+  }
+
+  // --- device page: custom sections ----------------------------------------------
+  // Sections the user adds for entities no role covers, stored per device
+  // (room_climate/device_store). A row is one of the device's own entities.
+
+  // an entity's name without the device's in front ("Bedroom Ionizer" → "Ionizer")
+  _entityName(entityId) {
+    const name =
+      this._hass?.states?.[entityId]?.attributes?.friendly_name || this._hass?.entities?.[entityId]?.name || entityId;
+    const title = this._page?.title || "";
+    return title && name.startsWith(`${title} `) ? name.slice(title.length + 1) : name;
+  }
+
+  _customRow(row) {
+    const ref = { entity: row.entity_id };
+    const st = this._state(ref);
+    const label = row.label || this._entityName(row.entity_id);
+    const hint = row.hint || "";
+    if (!st) return this._setting(label, hint || `${row.entity_id} is gone`, `<span class="readout">—</span>`);
+    const a = st.attributes;
+    switch (row.entity_id.split(".")[0]) {
+      case "switch":
+      case "input_boolean":
+      case "light":
+      case "fan":
+        return this._toggle(ref, label, hint);
+      case "number": {
+        const steps = (Number(a.max) - Number(a.min)) / (Number(a.step) || 1);
+        return steps <= 10 ? this._stepper(ref, label, hint) : this._slider(ref, label, hint);
+      }
+      case "select":
+        return this._choices(ref, label, hint);
+      case "button":
+        return this._setting(
+          label,
+          hint,
+          `<button class="btn" ${this._usable(st) || st.state === "unknown" ? "" : "disabled"} ${this._svc(
+            "button",
+            "press",
+            st.entity_id,
+            {},
+          )}>Press</button>`,
+        );
+      case "sensor":
+      case "binary_sensor": {
+        const value = !this._usable(st)
+          ? "—"
+          : st.entity_id.startsWith("binary_sensor.")
+            ? st.state === "on"
+              ? "On"
+              : "Off"
+            : `${st.state}${a.unit_of_measurement ? ` ${a.unit_of_measurement}` : ""}`;
+        return this._setting(label, hint, `<span class="readout">${esc(value)}</span>`);
+      }
+      default:
+        return this._setting(
+          label,
+          hint,
+          `<button class="btn text" data-action="more-info" data-entity="${esc(st.entity_id)}">${esc(st.state)}</button>`,
+        );
+    }
+  }
+
+  // the device's own entities, for the editor's Add list: [{entity_id, name, shown}]
+  _deviceEntities() {
+    const page = this._page;
+    const roles = new Set(Object.values(page?.controls || {}));
+    return Object.values(this._hass?.entities || {})
+      .filter((e) => e.device_id === page?.id && !e.hidden)
+      .map((e) => ({ entity_id: e.entity_id, name: this._entityName(e.entity_id), shown: roles.has(e.entity_id) }))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  _customSections() {
+    const sections = this._page?.sections || [];
+    const edit = this._secEdit?.device === this._page?.id ? this._secEdit : null;
+    const cards = sections.map((section) =>
+      edit && edit.id === section.id
+        ? this._sectionEditor(edit)
+        : this._section(
+            section.title,
+            section.rows.map((row) => this._customRow(row)),
+            "",
+            `<button class="btn text" data-action="sec-edit" data-id="${esc(section.id)}">Edit</button>`,
+          ) ||
+          // a section whose rows are all gone still shows, to edit it
+          `<div class="card section"><div class="sec-head"><div><h2>${esc(section.title)}</h2></div>
+            <button class="btn text" data-action="sec-edit" data-id="${esc(section.id)}">Edit</button></div></div>`,
+    );
+    if (edit && !edit.id) cards.push(this._sectionEditor(edit));
+    else if (!edit)
+      cards.push(`<div class="card section sec-add">
+        <div class="hint">An entity of this device the page doesn't show? Give it a section of its own.</div>
+        <button class="btn" data-action="sec-new">${icon("plus")}<span>Add a section</span></button>
+      </div>`);
+    return cards.join("");
+  }
+
+  _sectionEditor(edit) {
+    const used = new Set([
+      ...(this._page?.sections || []).filter((s) => s.id !== edit.id).flatMap((s) => s.rows.map((r) => r.entity_id)),
+      ...edit.rows.map((r) => r.entity_id),
+    ]);
+    const options = this._deviceEntities()
+      .filter((e) => !used.has(e.entity_id))
+      .map(
+        (e) =>
+          `<option value="${esc(e.entity_id)}">${esc(e.name)} · ${esc(e.entity_id)}${e.shown ? " (on the page)" : ""}</option>`,
+      )
+      .join("");
+    const last = edit.rows.length - 1;
+    const rows = edit.rows
+      .map(
+        (row, i) => `<div class="sec-row">
+          <div class="sr-name">${esc(this._entityName(row.entity_id))}<code>${esc(row.entity_id)}</code></div>
+          <input class="inp sm" type="text" data-sec-label="${i}" value="${esc(row.label || "")}" placeholder="Label: ${esc(
+            this._entityName(row.entity_id),
+          )}" aria-label="Label">
+          <input class="inp sm" type="text" data-sec-hint="${i}" value="${esc(row.hint || "")}" placeholder="Hint (optional)" aria-label="Hint">
+          <div class="sr-move">
+            <button class="step" data-action="sec-move" data-i="${i}" data-by="-1" aria-label="Up" ${i === 0 ? "disabled" : ""}>↑</button>
+            <button class="step" data-action="sec-move" data-i="${i}" data-by="1" aria-label="Down" ${i === last ? "disabled" : ""}>↓</button>
+            <button class="step" data-action="sec-remove" data-i="${i}" aria-label="Remove">✕</button>
+          </div>
+        </div>`,
+      )
+      .join("");
+    return `<div class="card section sec-editor">
+      <div class="sec-head"><div><h2>${edit.id ? "Edit section" : "New section"}</h2>
+        <div class="hint">Rows show the entity as a switch, slider, choices, button or reading, by its kind.</div></div></div>
+      <label class="field sec-title">Title<input class="inp" type="text" data-sec-title value="${esc(edit.title)}" placeholder="Ionizer" maxlength="60"></label>
+      ${rows || `<div class="hint">No entities yet.</div>`}
+      ${
+        options
+          ? `<select data-sec-add aria-label="Add an entity"><option value="">Add an entity…</option>${options}</select>`
+          : `<div class="hint">Every entity of this device is in a section.</div>`
+      }
+      ${edit.error ? `<p class="bad">${esc(edit.error)}</p>` : ""}
+      <div class="sec-actions">
+        ${edit.id ? `<button class="btn text bad" data-action="sec-delete">Delete section</button>` : ""}
+        <span class="grow"></span>
+        <button class="btn text" data-action="sec-cancel">Cancel</button>
+        <button class="btn primary" data-action="sec-save" ${edit.saving ? "disabled" : ""}>Save</button>
+      </div>
+    </div>`;
+  }
+
+  async _saveSections(sections) {
+    const page = this._page;
+    const result = await this._hass.callWS({
+      type: "room_climate/device_store/save",
+      device_id: page.id,
+      record: { sections },
+    });
+    // the devices list follows; show it now
+    this._page = { ...page, sections: result.sections };
+    return result;
+  }
+
+  async _saveSectionEdit() {
+    const edit = this._secEdit;
+    if (!edit.title.trim()) {
+      edit.error = "Give the section a title.";
+      this._render();
+      return;
+    }
+    const mine = { title: edit.title, rows: edit.rows, ...(edit.id ? { id: edit.id } : {}) };
+    const others = this._page?.sections || [];
+    const sections = edit.id ? others.map((s) => (s.id === edit.id ? mine : s)) : [...others, mine];
+    edit.saving = true;
+    edit.error = null;
+    this._render();
+    try {
+      await this._saveSections(sections);
+      this._secEdit = null;
+    } catch (err) {
+      edit.saving = false;
+      edit.error = err.message || `${err}`;
+    }
+    this._render();
+  }
+
+  async _deleteSection() {
+    const edit = this._secEdit;
+    if (!confirm(`Delete the section ${edit.title || ""}? Its entities stay as they are.`)) return;
+    try {
+      await this._saveSections((this._page?.sections || []).filter((s) => s.id !== edit.id));
+      this._secEdit = null;
+    } catch (err) {
+      edit.error = err.message || `${err}`;
+    }
+    this._render();
   }
 
   _alerts() {
@@ -4806,6 +5068,22 @@ details.section[open] > summary { padding-bottom: 8px; }
 @media (max-width: 600px) {
   .wz-dl { grid-template-columns: 1fr; gap: 2px 0; }
   .wz-dl dd { margin-bottom: 10px; }
+}
+/* custom sections and their editor */
+.sec-add { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-style: dashed; }
+.sec-editor { padding-bottom: 12px; }
+.sec-editor > .sec-title, .sec-editor > select, .sec-editor > .hint, .sec-editor > .bad { margin: 8px 20px; }
+.sec-editor > select { display: block; }
+.sec-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) 1fr 1.4fr auto; gap: 8px; align-items: center;
+  padding: 8px 20px; border-top: 1px solid var(--divider-color); }
+.sr-name { font-size: 14px; display: flex; flex-direction: column; min-width: 0; }
+.sr-name code { font-size: 11px; color: var(--secondary-text-color); overflow: hidden; text-overflow: ellipsis; }
+.sr-move { display: flex; gap: 4px; }
+.sec-actions { display: flex; align-items: center; gap: 8px; padding: 8px 20px 4px; }
+.sec-actions .grow { flex: 1; }
+@media (max-width: 700px) {
+  .sec-row { grid-template-columns: 1fr auto; }
+  .sec-row .inp { grid-column: 1 / -1; }
 }
 `;
 

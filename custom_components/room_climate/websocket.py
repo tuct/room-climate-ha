@@ -1,8 +1,8 @@
 """WebSocket commands of the sidebar panel (admins only).
 
 * room_climate/devices: every purifier and humidifier with its roles, its
-  filter, humidifier and update entities and its photo; sent again whenever
-  that changes. The device pages read their entities from it too.
+  filter, humidifier and update entities, its photo and its custom sections;
+  sent again whenever that changes. The device pages read their entities from it too.
 * room_climate/device_store/list | get | save | delete: what the user adds to
   a device (custom sections), by Home Assistant device id.
 """
@@ -49,7 +49,16 @@ def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
 def snapshot(data: RoomClimateData) -> dict[str, Any]:
     """What the panel shows of the devices."""
     devices = sorted(data.index.devices.values(), key=lambda d: d.title.lower())
-    return {"devices": [{**d.as_dict(), "photo_url": data.photos.url(d.model)} for d in devices]}
+    return {
+        "devices": [
+            {
+                **d.as_dict(),
+                "photo_url": data.photos.url(d.model),
+                "sections": data.store.get(d.id).as_dict()["sections"],
+            }
+            for d in devices
+        ]
+    }
 
 
 @websocket_api.require_admin
@@ -78,6 +87,7 @@ def ws_devices(
         if (data := entry_data(hass)) is not None:
             unsubs.append(data.index.async_add_listener(send))
             unsubs.append(data.photos.async_add_listener(send))
+            unsubs.append(data.store.async_add_listener(send))
         send()
 
     if entry_data(hass) is None:
