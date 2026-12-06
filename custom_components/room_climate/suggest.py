@@ -1,7 +1,10 @@
 """Mapping by hand: which devices can be mapped, and which entity suggests itself for a role.
 
-A device can be mapped when it has a fan or a humidifier entity, no profile
-maps it (ours or a shipped one) and it is not Room Climate's own (a room).
+A device can be mapped when it has a fan or a humidifier entity, or a
+temperature it can be set to (a `number` in °C or °F: a heating circuit
+read through a gateway), no profile maps it (ours or a shipped one) and it
+is not Room Climate's own (a room). A climate entity's device is the
+climate profile's: its mapping is corrected, not made.
 Devices mapped by hand already are listed too, to edit.
 
 Suggestions are only suggestions: the user confirms each role. An entity
@@ -23,7 +26,7 @@ from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, PERCENTAGE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, SOURCE_MAPPED
+from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, KIND_THERMOSTAT, SOURCE_MAPPED
 from .contract import FEATURES, OPTIONS, REQUIRED, ROLES, SECTIONS, roles_of
 from .controls import DEFAULT_NAMES
 
@@ -41,7 +44,10 @@ class Rule:
     not_words: tuple[str, ...] = ()  # each one found takes away
     unit: str | None = None  # must be this unit
     any: bool = False  # the domain alone fits (a little)
+    units: tuple[str, ...] = ()  # must be one of these units
 
+
+TEMPERATURE_UNITS = ("°C", "°F")
 
 # role key -> its rule; roles without one are only offered, never picked
 RULES: dict[str, Rule] = {
@@ -109,6 +115,35 @@ RULES: dict[str, Rule] = {
     ),
     "sensor.firmware_latest": Rule(words=("latest", "available", "new")),
     "button.firmware_install": Rule(device_classes=("update",), words=("install",)),
+    # thermostats
+    "climate.climate": Rule(any=True),
+    "sensor.current_temperature": Rule(
+        device_classes=("temperature",),
+        words=("current", "room", "actual", "measured"),
+        not_words=("target", "setpoint", "set ", "offset", "flow", "outdoor"),
+    ),
+    "sensor.target_temperature": Rule(
+        words=("target", "setpoint", "set point", "set "), units=TEMPERATURE_UNITS
+    ),
+    "number.target_temperature": Rule(
+        words=("target", "setpoint", "set point", "set "),
+        not_words=("offset",),
+        units=TEMPERATURE_UNITS,
+    ),
+    "binary_sensor.heating": Rule(
+        device_classes=("heat", "running"), words=("heating", "call for heat", "burner")
+    ),
+    "sensor.hvac_action": Rule(words=("hvac action", "action")),
+    "sensor.mode": Rule(words=("mode", "schedule", "program"), not_words=("display",)),
+    "binary_sensor.override": Rule(words=("override", "manual")),
+    "sensor.override_until": Rule(device_classes=("timestamp",), words=("until", "override")),
+    "switch.boost": Rule(words=("boost",)),
+    "sensor.boost_remaining": Rule(device_classes=("duration",), words=("boost",)),
+    "switch.eco": Rule(words=("eco",)),
+    "binary_sensor.window_open": Rule(device_classes=("window", "opening"), words=("window",)),
+    "switch.window_detection": Rule(words=("window",)),
+    "sensor.valve_position": Rule(words=("valve", "tappet", "position")),
+    "sensor.battery": Rule(device_classes=("battery",)),
 }
 
 _SEP = re.compile(r"[\s_.\-:/]+")
@@ -129,6 +164,8 @@ def _text(entry: er.RegistryEntry) -> str:
 def score(rule: Rule, entry: er.RegistryEntry, unit: str | None) -> float:
     """How well an entity fits; 0 when it does not."""
     if rule.unit is not None and unit != rule.unit:
+        return 0
+    if rule.units and unit not in rule.units:
         return 0
     text = _text(entry)
     device_class = entry.device_class or entry.original_device_class
@@ -155,9 +192,22 @@ def _unit(hass: HomeAssistant, entry: er.RegistryEntry) -> str | None:
     return state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if state is not None else None
 
 
-def guess_kind(entries: Iterable[er.RegistryEntry]) -> str:
-    """A humidifier when it has a humidifier entity or a mist fan, else a purifier."""
+def _is_setpoint(hass: HomeAssistant | None, entry: er.RegistryEntry) -> bool:
+    """A number in °C or °F: a temperature it can be set to."""
+    unit = _unit(hass, entry) if hass is not None else entry.unit_of_measurement
+    return entry.domain == "number" and unit in TEMPERATURE_UNITS
+
+
+def guess_kind(entries: Iterable[er.RegistryEntry], hass: HomeAssistant | None = None) -> str:
+    """A humidifier when it has a humidifier entity or a mist fan; a thermostat
+    when it has a climate entity, or a setpoint and no fan; else a purifier."""
     entries = list(entries)
+    if any(e.domain == "climate" for e in entries):
+        return KIND_THERMOSTAT
+    if not any(e.domain in ("fan", "humidifier") for e in entries) and any(
+        _is_setpoint(hass, e) for e in entries
+    ):
+        return KIND_THERMOSTAT
     if any(e.domain == "humidifier" for e in entries):
         return KIND_HUMIDIFIER
     fans = [e for e in entries if e.domain == "fan"]
@@ -170,7 +220,7 @@ def guess_kind(entries: Iterable[er.RegistryEntry]) -> str:
 def suggest(hass: HomeAssistant, device_id: str, kind: str | None = None) -> dict[str, Any]:
     """The roles a device's entities suggest, its candidates per role and its entities."""
     entries = device_entities(hass, device_id)
-    kind = kind or guess_kind(entries)
+    kind = kind or guess_kind(entries, hass)
     units = {e.entity_id: _unit(hass, e) for e in entries}
     roles = roles_of(kind, mappable_only=True)
     candidates: dict[str, list[str]] = {}
@@ -227,7 +277,7 @@ def mappable_devices(hass: HomeAssistant, index: DeviceIndex, store: DeviceStore
             by_device.setdefault(entry.device_id, []).append(entry)
     found = []
     for device_id, entries in by_device.items():
-        if not any(e.domain in ("fan", "humidifier") for e in entries):
+        if not any(e.domain in ("fan", "humidifier") or _is_setpoint(hass, e) for e in entries):
             continue
         if any(e.platform == DOMAIN for e in entries):
             continue  # a room's device
@@ -251,7 +301,7 @@ def mappable_devices(hass: HomeAssistant, index: DeviceIndex, store: DeviceStore
                 "model": device.model,
                 "integration": integration,
                 "area_id": device.area_id,
-                "kind": record.kind or guess_kind(entries),
+                "kind": record.kind or guess_kind(entries, hass),
                 "mapped": mapped is not None,
                 "ignored": record.ignored,
             }

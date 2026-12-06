@@ -56,8 +56,9 @@ def test_parse_a_record() -> None:
         },
         {"sections": [{"id": "s", "title": "A"}, {"id": "s", "title": "B"}]},
         {"sections": [{"title": str(i)} for i in range(21)]},
-        # thermostats are in the contract, not mapped by hand yet
-        {"kind": "thermostat", "roles": {"climate.climate": "climate.den"}},
+        # a thermostat needs its climate entity, or its reading and a target
+        {"kind": "thermostat", "roles": {"sensor.current_temperature": "sensor.den"}},
+        {"kind": "heater", "roles": {"climate.climate": "climate.den"}},
         # a thermostat's option on a purifier; a flag that is no true or false
         {"kind": "purifier", "roles": {"fan.fan": "fan.a"}, "options": {"room_level": True}},
         {"kind": "purifier", "roles": {"fan.fan": "fan.a"}, "options": {"top_speed_turbo": 1}},
@@ -187,3 +188,20 @@ async def test_the_devices_list_has_the_sections(
     event = await client.receive_json()
     assert event["event"]["devices"][0]["sections"][0]["title"] == "Ionizer"
     assert (await client.receive_json())["success"]
+
+
+def test_a_thermostat_mapped_by_hand() -> None:
+    record = parse_record(
+        {
+            "kind": "thermostat",
+            "roles": {
+                "sensor.current_temperature": "sensor.hc_room",
+                "number.target_temperature": "number.hc_set",
+                "binary_sensor.heating": "binary_sensor.hc_burner",
+            },
+            "options": {"room_level": True, "target_step": 0.5, "type": "heating"},
+        }
+    )
+    assert record.kind == "thermostat"
+    assert record.options == {"room_level": True, "target_step": 0.5, "type": "heating"}
+    assert parse_record({"kind": "thermostat", "roles": {"climate.climate": "climate.den"}}).kind

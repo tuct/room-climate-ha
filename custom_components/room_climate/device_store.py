@@ -29,7 +29,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .contract import BOTH, OPTIONS, ROLES, missing_required
+from .contract import ALL, OPTIONS, ROLES, missing_required
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,13 +155,10 @@ def _section(item: Any) -> Section:
 
 
 def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[str, Any]]:
-    """The kind, roles and options of a record, checked against the contract.
-
-    Thermostats are in the contract, but not mapped by hand yet.
-    """
+    """The kind, roles and options of a record, checked against the contract."""
     kind = data.get("kind")
-    if kind is not None and kind not in BOTH:
-        raise StoreError(ERR_INVALID, f"kind must be one of {', '.join(BOTH)}")
+    if kind is not None and kind not in ALL:
+        raise StoreError(ERR_INVALID, f"kind must be one of {', '.join(ALL)}")
     roles = data.get("roles") or {}
     options = data.get("options") or {}
     if not isinstance(roles, Mapping) or not isinstance(options, Mapping):

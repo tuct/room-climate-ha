@@ -115,8 +115,9 @@ purifier or humidifier stays one.
   of a valve, for rooms to prefer it.
 
 They are listed under *Thermostats* with a page of their own, shown only for
-now. Thermostats are not mapped by hand yet; *Don't map this device* leaves
-one out.
+now. *Correct the mapping* on its page sets what the entity doesn't say
+(its valve position, its battery, whether it controls the whole room, its
+target step); *Don't map this device* leaves one out.
 
 ### Turning a profile off, or one device
 
@@ -138,7 +139,15 @@ alone, use *Don't map this device*.
 
 ## Mapping by hand
 
-For a purifier or humidifier no profile knows.
+For a purifier or humidifier no profile knows, and for a thermostat without
+a `climate` entity, such as a heating circuit read through a gateway: a
+device with a `number` in °C or °F (a temperature it can be set to) is
+offered as a *Thermostat*. It needs its reading and a target (or a climate
+entity). Suggested: a temperature sensor as its reading (a room's, not a
+flow or outdoor one), a number named *target*, *setpoint* or *set* as its
+target, a *heat* or *running* binary sensor as heating, a mode-like sensor
+as its mode. Its options are choices: heating or A/C, whether it controls
+the whole room, and its target step.
 
 1. **Devices → Add a device** (under the device list). It lists the devices
    that can be mapped: those with a fan or a humidifier entity that no
