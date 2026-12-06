@@ -213,3 +213,43 @@ async def test_the_contract_for_the_editor(
     assert "sleep_profile" not in {f["key"] for f in result["features"]}
     assert set(result["options"]) == {"top_speed_turbo", "timer_needs_power"}
     assert result["sections"]["firmware"] == "Firmware update"
+
+
+async def test_copy_for_a_profile(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """A mapped device as a ProfileSpec: translation key, else unique id suffix, else class."""
+    den_id, den = a_device(hass, "Den", PURIFIER)
+    await setup_room_climate(hass)
+    client = await hass_ws_client(hass)
+    record = {
+        "kind": "purifier",
+        "roles": {
+            "fan.fan": den["air_purifier"],
+            "sensor.pm25": den["pm25"],
+            "switch.child_lock": den["child_lock"],
+        },
+        "options": {"top_speed_turbo": True},
+    }
+    msg = await _call(
+        client, {"type": "room_climate/device_store/save", "device_id": den_id, "record": record}
+    )
+    assert msg["success"], msg
+    msg = await _call(client, {"type": "room_climate/mapping/profile", "device_id": den_id})
+    assert msg["result"]["profile"] == "\n".join(
+        [
+            "ProfileSpec(",
+            '    source="xiaomi_miio",',
+            "    version=1,",
+            '    integration="xiaomi_miio",',
+            '    manufacturer="Xiaomi",',
+            '    models={"zhimi.airpurifier.ma4": ModelSpec("purifier", '
+            "options=frozenset({'top_speed_turbo'}))},",
+            "    roles={",
+            '        "fan.fan": (Match("fan", suffix="air_purifier"),),',
+            '        "sensor.pm25": (Match("sensor", suffix="pm25"),),',
+            '        "switch.child_lock": (Match("switch", translation_key="child_lock"),),',
+            "    },",
+            ")",
+        ]
+    )
+    msg = await _call(client, {"type": "room_climate/mapping/profile", "device_id": "nope"})
+    assert msg["error"]["code"] == "device"

@@ -14,6 +14,7 @@ const ICONS = {
   refresh:
     "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
   plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
+  copy: "M19,21H8V7H19M19,5H8A2,2 0 0,0 6,7V21A2,2 0 0,0 8,23H19A2,2 0 0,0 21,21V7A2,2 0 0,0 19,5M16,1H4A2,2 0 0,0 2,3V17H4V3H16V1Z",
   purifier:
     "M16,2H8A2,2 0 0,0 6,4V20A2,2 0 0,0 8,22H16A2,2 0 0,0 18,20V4A2,2 0 0,0 16,2M12,4A2,2 0 0,1 14,6A2,2 0 0,1 12,8A2,2 0 0,1 10,6A2,2 0 0,1 12,4M16,20H8V18H16V20M16,16H8V14H16V16M16,12H8V10H16V12Z",
   back: "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z",
@@ -60,6 +61,8 @@ const PROFILE_NAMES = { levoit_vesync: "VeSync" };
 const profileName = (source) => PROFILE_NAMES[source] || source;
 // where a profile's devices install firmware an integration cannot install
 const PROFILE_APPS = { levoit_vesync: "the VeSync app" };
+// the device options (contract.OPTIONS) as the mapping editor names them
+const OPTION_LABELS = { top_speed_turbo: "Top speed is Turbo", timer_needs_power: "Timer needs power" };
 // UpdateEntityFeature.INSTALL
 const UPDATE_INSTALL = 1;
 const byProfile = (source) => !!source && source !== "levoit_esphome" && source !== "mapped";
@@ -390,6 +393,10 @@ class RoomClimatePanel extends HTMLElement {
     this._edit = null;
     // a custom section being edited: {device, id (null: new), title, rows, error, saving}
     this._secEdit = null;
+    // mapping by hand: /devices/add lists the devices, /devices/map/<id> maps one
+    this._mapId = null;
+    this._mapList = null; // {devices} or {error}
+    this._map = null; // the editor: {id, loading, error, contract, suggestion, record, device, draft, saving}
     this._previewTimer = null;
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     // a room's name: kept as it is typed, so Save sees it without a re-render
@@ -463,6 +470,9 @@ class RoomClimatePanel extends HTMLElement {
     this._hass = hass;
     if (!this._unsub && !this._subscribing) this._subscribe();
     if (!this._roomsUnsub && !this._roomsSubscribing) this._subscribeRooms();
+    // a mapping page opened before Home Assistant was there: load it now
+    if (first && this._view === "mapedit" && !this._map) this._loadMap();
+    if (first && this._view === "mapadd") this._loadMapList();
     if (
       (this._page || this._view === "roomdetail") &&
       this._history &&
@@ -476,8 +486,9 @@ class RoomClimatePanel extends HTMLElement {
 
   // Routes under the panel: "" the rooms (the start page), "/rooms/<id>" a
   // room's page, "/rooms/<id>/edit" and "/rooms/new[/<area_id>]" the editor,
-  // "/devices" the device overview and "/device/<name>" a device's page. The
-  // purifier groups' "/groups/..." are the rooms' now.
+  // "/devices" the device overview, "/devices/add" the devices to map by hand,
+  // "/devices/map/<device id>" the mapping editor and "/device/<name>" a
+  // device's page. The purifier groups' "/groups/..." are the rooms' now.
   set route(route) {
     this._route = route;
     const parts = (route?.path || "").split("/").filter(Boolean).map(decodeURIComponent);
@@ -490,9 +501,14 @@ class RoomClimatePanel extends HTMLElement {
       const path = `${this._base}/${parts.map(encodeURIComponent).join("/")}`;
       if (globalThis.history?.replaceState) history.replaceState(null, "", path);
     }
+    let mapId = null;
     if (parts[0] === "device" && parts[1]) {
       name = parts[1];
       this._view = "device";
+    } else if (parts[0] === "devices" && parts[1] === "add") this._view = "mapadd";
+    else if (parts[0] === "devices" && parts[1] === "map" && parts[2]) {
+      mapId = parts[2];
+      this._view = "mapedit";
     } else if (parts[0] === "devices") this._view = "overview";
     else {
       const rest = parts[0] === "rooms" ? parts.slice(1) : [];
@@ -505,6 +521,12 @@ class RoomClimatePanel extends HTMLElement {
       this._roomKey = roomKey;
       this._edit = null;
     }
+    if (mapId !== this._mapId) {
+      this._mapId = mapId;
+      this._map = null;
+      if (mapId) this._loadMap();
+    }
+    if (this._view === "mapadd") this._loadMapList();
     if (detailId !== this._detailId) {
       this._detailId = detailId;
       this._history = null;
@@ -792,6 +814,27 @@ class RoomClimatePanel extends HTMLElement {
           }),
         );
         break;
+      case "map-kind":
+        this._mapSetKind(target.dataset.kind);
+        break;
+      case "map-save":
+        this._mapSave();
+        break;
+      case "map-remove":
+        this._mapRemove();
+        break;
+      case "map-copy":
+        this._mapCopy();
+        break;
+      case "map-retry":
+        if (this._view === "mapadd") {
+          this._mapList = null;
+          this._loadMapList();
+        } else {
+          this._map = null;
+          this._loadMap();
+        }
+        break;
       case "ignore-device":
         await this._ignoreDevice();
         break;
@@ -853,6 +896,26 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   async _onChange(ev) {
+    if (this._view === "mapedit" && this._map?.draft) {
+      const t = ev.target;
+      if (t.matches?.("select[data-map-role]")) {
+        const key = t.dataset.mapRole;
+        const roles = { ...this._map.draft.roles };
+        // an entity fills one role: taken from where it was
+        for (const [k, v] of Object.entries(roles)) if (v === t.value) delete roles[k];
+        if (t.value) roles[key] = t.value;
+        else delete roles[key];
+        this._map.draft.roles = roles;
+        t.blur();
+        this._render();
+        return;
+      }
+      if (t.matches?.("input[data-map-option]")) {
+        this._map.draft.options = { ...this._map.draft.options, [t.dataset.mapOption]: t.checked };
+        this._render();
+        return;
+      }
+    }
     if (this._secEdit && ev.target?.matches?.("select[data-sec-add]")) {
       const entity = ev.target.value;
       ev.target.blur();
@@ -1023,7 +1086,8 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="card empty">
         <div class="big-icon">${icon("purifier")}</div>
         <p>No purifier or humidifier found yet.</p>
-        <p class="muted">Room Climate finds Levoit units running the tuct/levoit ESPHome component by their model or version sensor. Levoit ESPHome puts them on it.</p>
+        <p class="muted">Room Climate finds Levoit units running the tuct/levoit ESPHome component by their model or version sensor, and Levoit units on VeSync. Any other purifier or humidifier can be mapped by hand.</p>
+        <button class="btn primary" data-action="navigate" data-path="${esc(`${this._devicesPath}/add`)}">Add a device</button>
       </div>`;
     return "";
   }
@@ -1053,8 +1117,10 @@ class RoomClimatePanel extends HTMLElement {
     const pageTitle =
       this._page?.title || this._device(this._pageName)?.title || this._pageName || "";
     const onDevices = this._view === "overview";
+    const onMapAdd = this._view === "mapadd";
+    const onMap = this._view === "mapedit";
     const tabs =
-      onPage || onEditor || onDetail
+      onPage || onEditor || onDetail || onMapAdd || onMap
         ? ""
         : `<div class="tabs" role="tablist">
           <button class="tab${onRooms ? " on" : ""}" role="tab" aria-selected="${onRooms}" data-action="navigate" data-path="${esc(this._roomsPath())}">Rooms</button>
@@ -1063,7 +1129,11 @@ class RoomClimatePanel extends HTMLElement {
     // the view first: the editor makes its draft, which the toolbar shows
     const view = onPage
       ? this._devicePage()
-      : onRooms
+      : onMapAdd
+        ? this._mapAddView()
+        : onMap
+          ? this._mapEditor()
+          : onRooms
           ? this._roomsView()
           : onEditor
             ? this._roomEditor()
@@ -1092,7 +1162,7 @@ class RoomClimatePanel extends HTMLElement {
             ? `<button class="icon-btn" data-action="menu" aria-label="Menu">${icon("menu")}</button>`
             : ""
         }${
-          onPage
+          onPage || onMapAdd || onMap
             ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._devicesPath)}" aria-label="All devices" title="All devices">${icon("back")}</button>`
             : onEditor && draft?.id
               ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath(encodeURIComponent(draft.id)))}" aria-label="Back to the room" title="Back to the room">${icon("back")}</button>`
@@ -1103,7 +1173,11 @@ class RoomClimatePanel extends HTMLElement {
         <div class="title">${
           onPage
             ? esc(pageTitle)
-            : onEditor
+            : onMapAdd
+              ? `Add a device<div class="subtitle">Map a purifier or humidifier of any integration</div>`
+              : onMap
+                ? `${esc(this._map?.title || "Device")}<div class="subtitle">Mapping</div>`
+                : onEditor
               ? `${esc(this._draftName() || (draft?.id ? "Room" : "New room"))}<div class="subtitle">Room</div>`
               : detail
                 ? `${esc(detail.name)}<div class="subtitle">Room${detailCount ? ` · ${esc(detailCount)}` : ""}</div>`
@@ -1127,6 +1201,7 @@ class RoomClimatePanel extends HTMLElement {
               )}<span>Save</span></button>`
             : ""
         }
+        ${onMap ? this._mapToolbar() : ""}
         ${
           haDevice
             ? `<button class="tb-btn" data-action="navigate" data-path="${esc(haDevice)}" title="The Home Assistant device page: every entity">${icon(
@@ -1168,7 +1243,7 @@ class RoomClimatePanel extends HTMLElement {
             .join("")}</div>`,
       )
       .join("");
-    return `${this._overviewSummary(devices)}${cards}`;
+    return `${this._overviewSummary(devices)}${cards}${this._addDeviceCard()}`;
   }
 
   // "2 running · 4 off · 1 offline", and the device with the worst air
@@ -3255,6 +3330,306 @@ class RoomClimatePanel extends HTMLElement {
       </div>`;
   }
 
+  // --- mapping by hand ---------------------------------------------------------
+  // /devices/add: the devices of any integration that can be mapped (a fan or a
+  // humidifier, no profile maps them); /devices/map/<id>: the editor. It saves
+  // the kind, roles and options in the device store; for a device a profile
+  // maps, only the roles and options that differ (corrections).
+
+  _addDeviceCard() {
+    return `<div class="card add-device">
+      <div><b>A purifier or humidifier of another brand?</b>
+        <div class="hint">Map its entities by hand: it gets a page, cards and a place in rooms.</div></div>
+      <button class="btn" data-action="navigate" data-path="${esc(`${this._devicesPath}/add`)}">${icon("plus")}<span>Add a device</span></button>
+    </div>`;
+  }
+
+  async _loadMapList() {
+    if (!this._hass || this._mapList?.loading || (this._mapList && !this._mapList.error && this._mapList.at > Date.now() - 5000)) return;
+    this._mapList = { loading: true };
+    try {
+      const res = await this._hass.callWS({ type: "room_climate/mapping/devices" });
+      this._mapList = { devices: res.devices, at: Date.now() };
+    } catch (err) {
+      this._mapList = { error: err?.message || String(err) };
+    }
+    this._render();
+  }
+
+  _mapAddView() {
+    const list = this._mapList;
+    if (!list || list.loading) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    if (list.error)
+      return `<div class="card empty"><p class="bad">${esc(list.error)}</p><button class="btn" data-action="map-retry">Try again</button></div>`;
+    if (!list.devices.length)
+      return `<div class="card empty"><p>No device to map.</p>
+        <p class="muted">A device can be mapped when it has a fan or a humidifier entity and no profile maps it already.</p></div>`;
+    const areas = this._hass?.areas || {};
+    const row = (d) => `<div class="mem map-dev" role="link" tabindex="0" data-action="navigate" data-path="${esc(
+      `${this._devicesPath}/map/${encodeURIComponent(d.device_id)}`,
+    )}">
+        <span class="dev-tile">${deviceTile(d.kind === "humidifier" ? "humidifier" : null, null)}</span>
+        <span class="mem-text"><b>${esc(d.title)}</b><span class="hint">${esc(
+          [d.integration, [d.manufacturer, d.model].filter(Boolean).join(" "), areas[d.area_id]?.name].filter(Boolean).join(" · "),
+        )}</span></span>
+        ${d.mapped ? `<span class="chip info">Mapped</span>` : ""}
+        <span class="chip">${d.kind === "humidifier" ? "Humidifier" : "Purifier"}</span>
+      </div>`;
+    const mapped = list.devices.filter((d) => d.mapped);
+    const others = list.devices.filter((d) => !d.mapped);
+    return `${
+      mapped.length ? `<div class="card section"><div class="sec-head"><h2>Mapped by hand</h2></div>${mapped.map(row).join("")}</div>` : ""
+    }${
+      others.length
+        ? `<div class="card section"><div class="sec-head"><div><h2>Devices to map</h2><div class="hint">Their fan or humidifier entity makes them a candidate. Pick one, then check what each entity is.</div></div></div>${others
+            .map(row)
+            .join("")}</div>`
+        : ""
+    }`;
+  }
+
+  async _loadMap(kind) {
+    const id = this._mapId;
+    if (!id || !this._hass) return;
+    this._map = { ...(this._map || {}), id, loading: true, error: null };
+    this._render();
+    try {
+      const device = this._data?.devices.find((d) => d.id === id) || null;
+      const profile = byProfile(device?.source) ? device.source : null;
+      const [contract, record] = await Promise.all([
+        this._mapContract || this._hass.callWS({ type: "room_climate/mapping/contract" }),
+        this._hass.callWS({ type: "room_climate/device_store/get", device_id: id }),
+      ]);
+      this._mapContract = contract;
+      const wanted = kind || (profile ? device.kind : record.kind) || undefined;
+      const suggestion = await this._hass.callWS({
+        type: "room_climate/mapping/suggest",
+        device_id: id,
+        ...(wanted ? { kind: wanted } : {}),
+      });
+      const mappable = new Set(contract.roles.filter((r) => r.kinds.includes(suggestion.kind)).map((r) => r.key));
+      const only = (roles) => Object.fromEntries(Object.entries(roles || {}).filter(([k]) => mappable.has(k)));
+      // a mapping kept as it is; a new one (or a new kind) from the suggestion
+      const roles = profile
+        ? only(device.controls)
+        : record.kind && record.kind === suggestion.kind
+          ? only(record.roles)
+          : only(suggestion.roles);
+      const title = device?.title || suggestion.title || id;
+      this._map = {
+        id,
+        title,
+        profile,
+        device,
+        contract,
+        record,
+        suggestion,
+        draft: { kind: suggestion.kind, roles, options: { ...(profile ? device.options : record.options || {}) } },
+        saving: false,
+      };
+    } catch (err) {
+      this._map = { id, title: this._map?.title, error: err?.message || String(err) };
+    }
+    this._render();
+  }
+
+  _mapSetKind(kind) {
+    if (!this._map?.draft || this._map.profile || kind === this._map.draft.kind) return;
+    this._loadMap(kind);
+  }
+
+  // the required sets of the kind: the missing roles of the closest one (none once one is filled)
+  _mapMissing() {
+    const m = this._map;
+    if (!m?.draft) return [];
+    const sets = m.contract.required[m.draft.kind] || [];
+    const missing = sets.map((set) => set.filter((k) => !m.draft.roles[k]));
+    if (missing.some((x) => !x.length)) return [];
+    return missing.reduce((a, b) => (b.length < a.length ? b : a), missing[0] || []);
+  }
+
+  _mapToolbar() {
+    const m = this._map;
+    if (!m?.draft) return "";
+    const invalid = m.saving || this._mapMissing().length > 0;
+    const remove =
+      !m.profile && m.record?.kind
+        ? `<button class="tb-btn" data-action="map-remove" title="Stop mapping this device">${icon("delete")}<span>Remove</span></button>`
+        : "";
+    const copy =
+      m.device && m.device.source !== "levoit_esphome"
+        ? `<button class="tb-btn" data-action="map-copy" title="Copy this mapping as a profile, to share it for its integration">${icon(
+            "copy",
+          )}<span>Copy for a profile</span></button>`
+        : "";
+    return `${copy}${remove}<button class="tb-btn strong" data-action="map-save" ${invalid ? "disabled" : ""} title="Save the mapping">${icon(
+      "check",
+    )}<span>Save</span></button>`;
+  }
+
+  _mapEditor() {
+    const m = this._map;
+    if (!m || m.loading) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    if (m.error)
+      return `<div class="card empty"><p class="bad">${esc(m.error)}</p><button class="btn" data-action="map-retry">Try again</button></div>`;
+    const d = m.draft;
+    const kindRoles = m.contract.roles.filter((r) => r.kinds.includes(d.kind));
+    const candidates = m.suggestion.candidates || {};
+    const required = new Set((m.contract.required[d.kind] || []).flat());
+    const missing = this._mapMissing();
+    const entityName = (e) => {
+      const known = m.suggestion.entities.find((x) => x.entity_id === e);
+      return this._hass?.states?.[e]?.attributes?.friendly_name || known?.name || e;
+    };
+    const roleRow = (role) => {
+      const list = candidates[role.key] || [];
+      const value = d.roles[role.key] || "";
+      const suggested = m.suggestion.roles[role.key];
+      // a profile's own pick cannot be cleared: correct it, or ignore the device
+      const none = !m.profile || !m.device?.controls?.[role.key];
+      const options = [
+        none ? `<option value=""${value ? "" : " selected"}>—</option>` : "",
+        ...list.map(
+          (e) =>
+            `<option value="${esc(e)}"${e === value ? " selected" : ""}>${esc(entityName(e))}${e === suggested ? " (suggested)" : ""}</option>`,
+        ),
+      ].join("");
+      const st = value ? this._hass?.states?.[value] : null;
+      const now = st ? `${st.state}${st.attributes?.unit_of_measurement ? ` ${st.attributes.unit_of_measurement}` : ""}` : "";
+      return `<div class="setting map-role${required.has(role.key) && missing.includes(role.key) ? " missing" : ""}">
+        <div class="s-label">${esc(role.label)}<div class="hint">${esc(role.meaning)}</div></div>
+        <div class="s-control">${now ? `<span class="readout">${esc(now)}</span>` : ""}<select class="inp sm" data-map-role="${esc(
+          role.key,
+        )}" aria-label="${esc(role.label)}">${options}</select></div>
+      </div>`;
+    };
+    // only roles some entity of the device can fill
+    const fillable = kindRoles.filter((r) => (candidates[r.key] || []).length);
+    const needed = fillable.filter((r) => required.has(r.key));
+    const bySection = {};
+    for (const r of fillable) if (!required.has(r.key)) (bySection[r.section] ||= []).push(r);
+    const sections = Object.keys(m.contract.sections)
+      .filter((key) => bySection[key])
+      .map(
+        (key) =>
+          `<div class="card section"><div class="sec-head"><h2>${esc(m.contract.sections[key])}</h2></div>${bySection[key]
+            .map(roleRow)
+            .join("")}</div>`,
+      )
+      .join("");
+    const kindSeg = m.profile
+      ? `<span class="chip">${d.kind === "humidifier" ? "Humidifier" : "Purifier"}</span>`
+      : `<div class="segs" role="group" aria-label="Kind">${[
+          ["purifier", "Purifier"],
+          ["humidifier", "Humidifier"],
+        ]
+          .map(
+            ([k, label]) =>
+              `<button class="seg${d.kind === k ? " on" : ""}" aria-pressed="${d.kind === k}" data-action="map-kind" data-kind="${k}">${label}</button>`,
+          )
+          .join("")}</div>`;
+    const options = Object.entries(m.contract.options)
+      .map(
+        ([key, text]) =>
+          `<label class="mem"><input type="checkbox" data-map-option="${esc(key)}" ${d.options[key] ? "checked" : ""}><span class="mem-text"><b>${esc(
+            OPTION_LABELS[key] || key,
+          )}</b><span class="hint">${esc(text)}</span></span></label>`,
+      )
+      .join("");
+    const unused = m.suggestion.entities.filter((e) => !Object.values(d.roles).includes(e.entity_id)).length;
+    return `${
+      m.profile
+        ? `<div class="notice">Found by the <b>${esc(profileName(m.profile))}</b> profile. What you change here is kept on top of it: a newer profile still updates the rest.</div>`
+        : ""
+    }
+      <div class="card section">
+        <div class="sec-head"><div><h2>What it is</h2><div class="hint">Every role below is a suggestion from the entity's name, device class and unit: check each one.</div></div>${kindSeg}</div>
+        ${needed.map(roleRow).join("")}
+        ${
+          missing.length
+            ? `<div class="hint pad bad">Needed: ${esc(missing.map((k) => kindRoles.find((r) => r.key === k)?.label || k).join(", "))}.</div>`
+            : ""
+        }
+        ${
+          needed.length
+            ? ""
+            : `<div class="hint pad bad">This device has no entity for a ${esc(d.kind)}'s required role.</div>`
+        }
+      </div>
+      <div class="sections">${sections}
+        <div class="card section"><div class="sec-head"><div><h2>Behaviour</h2><div class="hint">How the model behaves, where it matters to the page</div></div></div>${options}</div>
+      </div>
+      <div class="hint pad">${
+        unused
+          ? `${unused} entit${unused === 1 ? "y is" : "ies are"} in no role. Once saved, put them on the device's page with Add a section.`
+          : "Every entity of this device is in a role."
+      }</div>`;
+  }
+
+  async _mapSave() {
+    const m = this._map;
+    if (!m?.draft || m.saving) return;
+    m.saving = true;
+    this._render();
+    try {
+      const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: m.id });
+      let record;
+      if (m.profile) {
+        // corrections: the roles that differ from what the device has now, and those set before
+        const before = current.roles || {};
+        const roles = Object.fromEntries(
+          Object.entries(m.draft.roles).filter(([k, v]) => k in before || m.device.controls?.[k] !== v),
+        );
+        const options = Object.fromEntries(
+          Object.entries(m.draft.options).filter(([k, v]) => k in (current.options || {}) || m.device.options?.[k] !== v),
+        );
+        record = { ...current, roles, options };
+      } else record = { ...current, kind: m.draft.kind, roles: m.draft.roles, options: m.draft.options, ignored: false };
+      await this._hass.callWS({ type: "room_climate/device_store/save", device_id: m.id, record });
+      this._toast(`${m.title} saved`);
+      this._mapList = null;
+      this._afterMap(m.id);
+    } catch (err) {
+      m.saving = false;
+      this._toast(`Not saved: ${err?.message || err}`);
+      this._render();
+    }
+  }
+
+  async _mapRemove() {
+    const m = this._map;
+    if (!m?.record?.kind || !confirm(`Stop mapping ${m.title}? Its entities stay as they are in Home Assistant.`)) return;
+    try {
+      const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: m.id });
+      await this._hass.callWS({
+        type: "room_climate/device_store/save",
+        device_id: m.id,
+        record: { ...current, kind: null, roles: {}, options: {} },
+      });
+      this._mapList = null;
+      this._navigate(`${this._devicesPath}/add`);
+    } catch (err) {
+      this._toast(`Not removed: ${err?.message || err}`);
+    }
+  }
+
+  // to the device's page once the device list has it, else the list
+  _afterMap(id) {
+    const device = this._data?.devices.find((d) => d.id === id);
+    this._navigate(device ? this._devicePath(device.name) : this._devicesPath);
+  }
+
+  async _mapCopy() {
+    const m = this._map;
+    try {
+      const { profile } = await this._hass.callWS({ type: "room_climate/mapping/profile", device_id: m.id });
+      await navigator.clipboard.writeText(profile);
+      this._toast("Copied: paste it into a new profile, or an issue for one");
+    } catch (err) {
+      this._toast(`Not copied: ${err?.message || err}`);
+    }
+  }
+
   // --- device page: custom sections ----------------------------------------------
   // Sections the user adds for entities no role covers, stored per device
   // (room_climate/device_store). A row is one of the device's own entities.
@@ -3508,6 +3883,13 @@ class RoomClimatePanel extends HTMLElement {
   // maybe the old record of a unit that runs ESPHome now
   _profileNotice() {
     const page = this._page;
+    const edit = page?.id
+      ? `<button class="btn text" data-action="navigate" data-path="${esc(
+          `${this._devicesPath}/map/${encodeURIComponent(page.id)}`,
+        )}">${page.source === "mapped" ? "Edit the mapping" : "Correct the mapping"}</button>`
+      : "";
+    if (page?.source === "mapped")
+      return `<div class="notice">Mapped by hand: its entities are picked in Room Climate. ${edit}</div>`;
     if (!byProfile(page?.source)) return "";
     const twin = page.superseded_by ? this._data?.devices.find((d) => d.id === page.superseded_by) : null;
     const old = twin
@@ -3517,7 +3899,7 @@ class RoomClimatePanel extends HTMLElement {
           <button class="btn text" data-action="navigate" data-path="/config/devices/device/${esc(page.id)}">Open it</button></div>`
       : "";
     return `${old}<div class="notice">Found by the <b>${esc(profileName(page.source))}</b> profile.
-      <button class="btn text" data-action="ignore-device">Don't map this device</button></div>`;
+      ${edit}<button class="btn text" data-action="ignore-device">Don't map this device</button></div>`;
   }
 
   // leave a device to Home Assistant: the profile no longer maps it
@@ -4890,6 +5272,11 @@ details.section[open] > summary { padding-bottom: 8px; }
 .s-control { flex: none; max-width: 65%; display: flex; justify-content: flex-end; }
 .readout { font-variant-numeric: tabular-nums; color: var(--secondary-text-color); text-align: right; }
 .readout.warn { color: var(--warning-color, #ffa600); font-weight: 500; }
+.add-device { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; margin-top: 16px; }
+.map-dev .chip { flex: none; }
+.map-role .s-control { display: flex; align-items: center; gap: 12px; }
+.map-role select { max-width: 280px; }
+.map-role.missing .s-label { color: var(--error-color, #db4437); }
 
 .switch { position: relative; width: 46px; height: 26px; border-radius: 13px; cursor: pointer; padding: 0;
   border: none; background: rgba(127, 127, 127, 0.55); transition: background 0.15s; flex: none; }

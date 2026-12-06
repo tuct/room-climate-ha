@@ -7,7 +7,8 @@
   a device (custom sections), by Home Assistant device id.
 * room_climate/mapping/contract | devices | suggest: for mapping by hand, the
   roles that can be mapped, the devices that can be, and what a device's
-  entities suggest (suggest.py).
+  entities suggest (suggest.py); room_climate/mapping/profile: a mapped
+  device as a ProfileSpec, to start a profile from.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .const import DOMAIN, SIGNAL_INDEX, SOURCE_LEVOIT_ESPHOME, SOURCE_MAPPED
 from .contract import KINDS
 from .device_store import ERR_DEVICE, ERR_MAPPED, StoreError
-from .suggest import contract, mappable_devices, suggest
+from .suggest import contract, mappable_devices, profile_snippet, suggest
 
 if TYPE_CHECKING:
     from . import RoomClimateData
@@ -44,6 +45,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_mapping_contract)
     websocket_api.async_register_command(hass, ws_mapping_devices)
     websocket_api.async_register_command(hass, ws_mapping_suggest)
+    websocket_api.async_register_command(hass, ws_mapping_profile)
 
 
 def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
@@ -251,3 +253,27 @@ def ws_mapping_suggest(
         connection.send_error(msg["id"], ERR_DEVICE, "No such device")
         return
     connection.send_result(msg["id"], suggest(hass, msg["device_id"], msg.get("kind")))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/mapping/profile",
+        probatio.Required("device_id"): str,
+    }
+)
+@callback
+def ws_mapping_profile(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """A mapped device's roles as a ProfileSpec (Python), for a profile of its integration."""
+    if (data := _data_or_error(hass, connection, msg)) is None:
+        return
+    device = data.index.devices.get(msg["device_id"])
+    if device is None or device.source == SOURCE_LEVOIT_ESPHOME:
+        connection.send_error(msg["id"], ERR_DEVICE, "Not a mapped device")
+        return
+    text = profile_snippet(
+        hass, device.id, device.kind, dict(device.controls), dict(device.options)
+    )
+    connection.send_result(msg["id"], {"profile": text})
