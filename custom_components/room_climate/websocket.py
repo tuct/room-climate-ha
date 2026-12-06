@@ -3,6 +3,8 @@
 * room_climate/devices: every purifier and humidifier with its roles, its
   filter, humidifier and update entities and its photo; sent again whenever
   that changes. The device pages read their entities from it too.
+* room_climate/device_store/list | get | save | delete: what the user adds to
+  a device (custom sections), by Home Assistant device id.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_INDEX
+from .device_store import StoreError
 
 if TYPE_CHECKING:
     from . import RoomClimateData
@@ -28,6 +31,10 @@ ERR_NOT_LOADED = "not_loaded"
 def async_register(hass: HomeAssistant) -> None:
     """Register the commands (once per Home Assistant run)."""
     websocket_api.async_register_command(hass, ws_devices)
+    websocket_api.async_register_command(hass, ws_store_list)
+    websocket_api.async_register_command(hass, ws_store_get)
+    websocket_api.async_register_command(hass, ws_store_save)
+    websocket_api.async_register_command(hass, ws_store_delete)
 
 
 def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
@@ -87,3 +94,79 @@ def ws_devices(
     connection.subscriptions[msg_id] = unsubscribe
     connection.send_result(msg_id)
     attach()
+
+
+def _data_or_error(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> RoomClimateData | None:
+    if (data := entry_data(hass)) is None:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
+    return data
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "room_climate/device_store/list"})
+@callback
+def ws_store_list(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Every stored record, by device id."""
+    if (data := _data_or_error(hass, connection, msg)) is not None:
+        records = {k: v.as_dict() for k, v in data.store.records.items()}
+        connection.send_result(msg["id"], {"devices": records})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/device_store/get",
+        probatio.Required("device_id"): str,
+    }
+)
+@callback
+def ws_store_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """One device's record; empty if it has none."""
+    if (data := _data_or_error(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], data.store.get(msg["device_id"]).as_dict())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/device_store/save",
+        probatio.Required("device_id"): str,
+        probatio.Required("record"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_store_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Store a device's record; answers with it as stored (sections with their ids)."""
+    if (data := _data_or_error(hass, connection, msg)) is None:
+        return
+    try:
+        record = await data.store.async_save(msg["device_id"], msg["record"])
+    except StoreError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], record.as_dict())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/device_store/delete",
+        probatio.Required("device_id"): str,
+    }
+)
+@websocket_api.async_response
+async def ws_store_delete(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Forget a device's record."""
+    if (data := _data_or_error(hass, connection, msg)) is not None:
+        await data.store.async_delete(msg["device_id"])
+        connection.send_result(msg["id"])
