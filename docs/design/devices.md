@@ -1,9 +1,8 @@
 # Design: our purifier and humidifier, and mapping any device onto them
 
-Status: draft for discussion
+Status: built, in Room Climate 0.3.0. Discussed in
 [#87](https://github.com/tuct/levoit-esphome-ha/discussions/87), written in
 [levoit-esphome-ha#122](https://github.com/tuct/levoit-esphome-ha/pull/122).
-Nothing here is implemented yet.
 
 ## Why
 
@@ -557,7 +556,7 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     entity's key) and device class, as its unique ids put the key first.
     Left out as they mean the opposite: `buzzer` (not mute) and
     `water_tank_detached` (on while the tank is in).
-15. User docs (`docs/entities.md` and a new page).
+15. User docs (`docs/entities.md` and a new page: `docs/mapping.md`).
 
 Each PR comes with pytest tests, plus a `tests/*.mjs` test where it touches
 the panel.
