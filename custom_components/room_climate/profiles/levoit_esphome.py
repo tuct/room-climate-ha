@@ -52,6 +52,7 @@ from ..const import (
     PHILIPS_MODELS,
     SOURCE_LEVOIT_ESPHOME,
 )
+from ..contract import OPTIONS
 from ..controls import match_controls, page_supported
 from .base import ClimateDevice, Profile
 
@@ -97,6 +98,22 @@ def filter_score(entity: er.RegistryEntry, state: State | None) -> int | None:
 def is_component_version(state: str | None) -> bool:
     """Whether a sensor state is the levoit component's version."""
     return bool(state) and _VERSION.match(state.strip()) is not None
+
+
+# contract.OPTIONS by model
+_MODEL_OPTIONS: dict[str, frozenset[str]] = {
+    "ELEVA300X": frozenset({"top_speed_turbo"}),
+    "EVERESTAIR": frozenset({"top_speed_turbo"}),
+    "OASISMIST450S": frozenset({"timer_needs_power"}),
+    "CLASSIC300S": frozenset({"timer_needs_power"}),
+    "VITALPETPRO": frozenset({"timer_needs_power"}),
+}
+
+
+def options_of(model: str | None) -> dict[str, bool]:
+    """A model's options: every option, on where the model has it."""
+    on = _MODEL_OPTIONS.get(model or "", frozenset())
+    return {key: key in on for key in OPTIONS}
 
 
 def kind_of(model: str | None) -> str:
@@ -206,6 +223,7 @@ class LevoitEsphome(Profile):
                     controls=controls,
                     names_from_config=bool(names),
                     supported=page_supported(model, (), controls),
+                    options=options_of(model),
                     filter=seen.filter,
                     humidifier=ent_reg.async_get_entity_id(
                         Platform.HUMIDIFIER, DOMAIN, f"{mac}-humidifier"

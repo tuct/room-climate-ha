@@ -8,7 +8,9 @@ await import("../custom_components/room_climate/frontend/room-climate-panel.js")
 
 function timerPanel(model, fanState, timerState, remaining, unit = "min") {
   const panel = Object.create(Panel.prototype);
-  panel._page = { model, controls: {
+  // the options come with the device, from its model (levoit_esphome profile)
+  const options = { timer_needs_power: ["OASISMIST450S", "CLASSIC300S"].includes(model) };
+  panel._page = { model, options, controls: {
     "fan.humidifier": "fan.humidifier",
     "number.timer": "number.timer",
     "text_sensor.timer_duration_remaining": "sensor.remaining",

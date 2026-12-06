@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from custom_components.room_climate.const import KIND_HUMIDIFIER, KIND_PURIFIER
 from custom_components.room_climate.profiles import profiles
-from custom_components.room_climate.profiles.levoit_esphome import LevoitEsphome, kind_of
+from custom_components.room_climate.profiles.levoit_esphome import (
+    LevoitEsphome,
+    kind_of,
+    options_of,
+)
 from homeassistant.core import HomeAssistant, State
 
 
@@ -34,3 +38,12 @@ async def test_may_detect(hass: HomeAssistant) -> None:
     assert profile.may_detect(state("1.10.0+abc1234 esphome"), None)
     assert not profile.may_detect(state("1.0.2"), None)
     assert not profile.may_detect(state("unavailable"), state("CORE300S"))
+
+
+def test_options_by_model() -> None:
+    assert options_of("ELEVA300X") == {"top_speed_turbo": True, "timer_needs_power": False}
+    assert options_of("EVERESTAIR")["top_speed_turbo"]
+    assert options_of("OASISMIST450S") == {"top_speed_turbo": False, "timer_needs_power": True}
+    assert options_of("VITALPETPRO")["timer_needs_power"]
+    assert options_of("CORE300S") == {"top_speed_turbo": False, "timer_needs_power": False}
+    assert options_of(None) == {"top_speed_turbo": False, "timer_needs_power": False}

@@ -316,6 +316,17 @@ REQUIRED: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 
 
+# Model behaviour that is no role: options on the device, which a profile or
+# a mapping sets. Levoit devices get them from their model.
+OPTIONS: dict[str, str] = {
+    "top_speed_turbo": "The highest speed is named Turbo (Eleva 300X, Everest Air).",
+    "timer_needs_power": (
+        "A timer can be set only while the unit is on (OasisMist 450S, Classic 300S,"
+        " Vital Pet Pro)."
+    ),
+}
+
+
 @dataclass(frozen=True)
 class Feature:
     """A named group of optional roles with its own page section."""
@@ -494,6 +505,8 @@ def markdown() -> str:
         main = ", or ".join(f"`{key}`" for key in f.main)
         others = ", ".join(f"`{key}`" for key in f.others)
         out.append(f"| {f.name} | {kinds} | {main} | {others} | {'yes' if f.mappable else 'no'} |")
+    out += ["", "## Options", "", "| Option | Meaning |", "|---|---|"]
+    out += [f"| `{key}` | {text} |" for key, text in OPTIONS.items()]
     out += ["", "## Sections", "", "| Section | On the device page |", "|---|---|"]
     out += [f"| {key} | {text} |" for key, text in SECTIONS.items()]
     return "\n".join(out) + "\n"

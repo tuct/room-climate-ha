@@ -145,6 +145,7 @@ def rooms_snapshot(manager: RoomManager, *, legacy: bool = False) -> dict[str, A
                 "area_id": fan.area_id,
                 "speeds": speeds_of(hass, fan.entity_id),
                 "sleep": bool((st := hass.states.get(fan.entity_id)) and has_sleep(st)),
+                "top_speed_turbo": _option(data, fan.device_id, "top_speed_turbo"),
                 "sensors": [{"entity_id": s.entity_id, "type": s.type} for s in fan.sensors],
                 "cadr": fan.cadr,
                 "room_id" if not legacy else "group_id": room.id if room else None,
@@ -392,6 +393,12 @@ HUMIDIFIER_CARD_KEYS = {
 
 
 @callback
+def _option(data: RoomClimateData | None, device_id: str | None, key: str) -> bool:
+    """A device option (contract.OPTIONS) of the device with that id."""
+    device = data.index.devices.get(device_id) if data and device_id else None
+    return bool(device and device.options.get(key))
+
+
 def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
     """What the dashboard cards show: purifiers, rooms and humidifiers with their entity ids.
 
@@ -415,6 +422,7 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
                 "aqi": sensors.get("aqi"),
                 "cadr": fan.cadr,
                 "filter": device.filter if device else None,
+                "options": dict(device.options) if device else {},
                 "room_id": room.id if room else None,
                 "group_id": room.id if room else None,
             }

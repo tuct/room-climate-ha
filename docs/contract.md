@@ -150,6 +150,13 @@ device page, shown once its main role is filled.
 | Cleaning reminder | humidifier | `switch.cleaning_reminder` | `number.cleaning_interval`, `binary_sensor.cleaning_due`, `button.cleaning_done` | yes |
 | Firmware update | both | `update.firmware`, or `binary_sensor.update_available` | `sensor.firmware_version`, `sensor.firmware_latest`, `button.firmware_install` | yes |
 
+## Options
+
+| Option | Meaning |
+|---|---|
+| `top_speed_turbo` | The highest speed is named Turbo (Eleva 300X, Everest Air). |
+| `timer_needs_power` | A timer can be set only while the unit is on (OasisMist 450S, Classic 300S, Vital Pet Pro). |
+
 ## Sections
 
 | Section | On the device page |

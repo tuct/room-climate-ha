@@ -341,6 +341,11 @@ const esc = (value) =>
 const icon = (name) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
 
+// a device's top speed is named Turbo (the top_speed_turbo option), unless its
+// fan has Turbo as a preset mode of its own (the Everest Air): that shows as a mode
+const topTurbo = (device, fan) =>
+  Boolean(device?.options?.top_speed_turbo) && !(fan?.attributes?.preset_modes || []).includes("Turbo");
+
 class RoomClimatePanel extends HTMLElement {
   constructor() {
     super();
@@ -1252,7 +1257,7 @@ class RoomClimatePanel extends HTMLElement {
                 "set_percentage",
                 fan.entity_id,
                 { percentage: Math.min(100, Math.floor(n * step)) },
-              )}>${d.model === "ELEVA300X" && n === count ? "Turbo" : n}</button>`,
+              )}>${topTurbo(d, fan) && n === count ? "Turbo" : n}</button>`,
           )
           .join("")
       : "";
@@ -1410,11 +1415,11 @@ class RoomClimatePanel extends HTMLElement {
     return !st || st.state === "unavailable" || st.state === "unknown";
   }
 
-  // speed n of a purifier as its panel names it: the top speed of the Eleva
-  // (its level 4) and of the Everest Air (its Turbo preset, 3 speeds + Turbo) is Turbo
+  // speed n of a purifier as its panel names it: with the top_speed_turbo
+  // option its top speed is Turbo (the Eleva's level 4, the Everest Air's
+  // Turbo preset after its 3 speeds)
   _speedLabel(p, n) {
-    const turbo = p?.model === "ELEVA300X" || p?.model === "EVERESTAIR";
-    return turbo && n === 4 && (p.speeds || 4) === 4 ? "Turbo" : String(n);
+    return p?.top_speed_turbo && n === (p.speeds || 4) ? "Turbo" : String(n);
   }
 
   // a purifier's step as the editor names it: Off, Sleep or its speed
@@ -3450,7 +3455,7 @@ class RoomClimatePanel extends HTMLElement {
       const step = Number(a.percentage_step) || 25;
       const count = Math.max(1, Math.round(100 / step));
       const level = on ? Math.round((Number(a.percentage) || 0) / step) : 0;
-      const turbo = this._page.model === "ELEVA300X";
+      const turbo = topTurbo(this._page, fan);
       const speedName = (n) => (turbo && n === count ? "Turbo" : humid ? `Mist ${n}` : `Speed ${n}`);
       // what it is doing, in words: "Running · Auto · Room Size · off in 1 h"
       const offline = !usable && fan.state !== "off";
@@ -3632,7 +3637,7 @@ class RoomClimatePanel extends HTMLElement {
     const running = left > 0 && !queued;
     const ready = this._usable(timer) || (timer.state === "unknown" && this._usable(fan));
     // these count down on the ESP, which clears a timer while the unit is off
-    const needsOn = ["OASISMIST450S", "CLASSIC300S", "VITALPETPRO"].includes(this._page.model) && fan?.state === "off";
+    const needsOn = Boolean(this._page.options?.timer_needs_power) && fan?.state === "off";
     const usable = ready && !needsOn;
     const noun = this._humidifier() ? "humidifier" : "purifier";
     // whole minutes (hours) the timer number takes, up to its max
