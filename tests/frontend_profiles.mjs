@@ -26,7 +26,8 @@ test("a profile's device says which, and offers the way out", () => {
   assert.match(html, /data-action="ignore-device"/);
   assert.doesNotMatch(html, /old record/);
   assert.equal(panel({ ...DEN, source: "levoit_esphome" })._profileNotice(), "");
-  assert.equal(panel({ ...DEN, source: "mapped" })._profileNotice(), "");
+  // mapped by hand: its own notice, to edit the mapping
+  assert.match(panel({ ...DEN, source: "mapped" })._profileNotice(), /Mapped by hand/);
 });
 
 test("an old record asks, and links to its Home Assistant page", () => {
