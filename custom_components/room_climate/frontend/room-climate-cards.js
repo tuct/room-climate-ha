@@ -856,8 +856,8 @@ const GROUP_STYLE = `
 
 // --- the room card -----------------------------------------------------------------
 
-const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi"];
-const ROOM_CONTROLS = ["air_quality", "humidity"];
+const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi", "heating", "window", "presence"];
+const ROOM_CONTROLS = ["air_quality", "humidity", "ac"];
 // the room's values: entity key, label, unit (else the sensor's), decimals
 const ROOM_VALUES = {
   temperature: { label: "Temperature", digits: 1 },
@@ -886,6 +886,13 @@ const AQI_CATEGORIES = {
   hazardous: ["Hazardous", "#7e0023"],
 };
 const HUM_TARGET = [30, 70];
+// the room's heating sensor, and its A/C units' modes
+const HEAT_WORDS = { heating: "Heating", cooling: "Cooling", idle: "Idle", off: "Off" };
+const HVAC_MODES = { off: "Off", heat: "Heat", cool: "Cool", heat_cool: "Heat and cool", auto: "Auto", dry: "Dry", fan_only: "Fan only" };
+const HVAC_ACTIONS = { heating: "Heating", cooling: "Cooling", drying: "Drying", fan: "Fan", idle: "Idle", defrosting: "Defrosting" };
+const AC_NO_TARGET = ["off", "dry", "fan_only"];
+// 21.5, not 21.50: one decimal at most
+const degrees = (v, unit) => (v == null || !Number.isFinite(Number(v)) ? "" : `${Math.round(Number(v) * 10) / 10} ${unit}`);
 
 class RoomClimateRoomCard extends RoomClimateCardBase {
   static getConfigForm() {
@@ -904,6 +911,9 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
                 { value: "humidity", label: "Humidity" },
                 { value: "pm25", label: "PM2.5" },
                 { value: "aqi", label: "AQI" },
+                { value: "heating", label: "Heating" },
+                { value: "window", label: "Open window" },
+                { value: "presence", label: "Presence" },
               ],
             },
           },
@@ -917,6 +927,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
               options: [
                 { value: "air_quality", label: "Air quality mode" },
                 { value: "humidity", label: "Humidity mode and target" },
+                { value: "ac", label: "A/C units: power, mode and target" },
               ],
             },
           },
@@ -950,10 +961,23 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
   }
 
   _watched() {
-    const e = this._room?.entities || {};
-    return [e.fan, e.humidifier, e.level, e.air_quality, e.temperature, e.humidity, e.pm25, e.room_aqi, e.pressure].filter(
-      Boolean,
-    );
+    const r = this._room;
+    const e = r?.entities || {};
+    return [
+      e.fan,
+      e.humidifier,
+      e.level,
+      e.air_quality,
+      e.temperature,
+      e.humidity,
+      e.pm25,
+      e.room_aqi,
+      e.pressure,
+      e.heating,
+      e.window,
+      e.presence,
+      ...(r?.ac_units || []).map((u) => u.entity_id),
+    ].filter(Boolean);
   }
 
   _onClick(ev) {
@@ -972,6 +996,17 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         : this._call("humidifier", "set_mode", { entity_id: e.humidifier, mode: value });
     else if (act === "target" && e.humidifier)
       this._call("humidifier", "set_humidity", { entity_id: e.humidifier, humidity: Number(value) });
+    else if (act.startsWith("ac-") && this._acUnit(el.dataset.entity)) {
+      const entity_id = el.dataset.entity;
+      if (act === "ac-power") this._call("climate", value === "off" ? "turn_off" : "turn_on", { entity_id });
+      else if (act === "ac-mode") this._call("climate", "set_hvac_mode", { entity_id, hvac_mode: value });
+      else if (act === "ac-target") this._call("climate", "set_temperature", { entity_id, temperature: Number(value) });
+    }
+  }
+
+  // one of the room's A/C units, by its climate entity: the card controls no other
+  _acUnit(entityId) {
+    return (this._room?.ac_units || []).find((u) => u.entity_id === entityId) || null;
   }
 
   _render() {
@@ -1048,11 +1083,15 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         )
         .join("")}</div>`;
     const { rows } = this._size(0);
+    const unit = hass.config?.unit_system?.temperature || "°C";
+    const heatSt = show.has("heating") && e.heating ? hass.states[e.heating] : null;
+    const heatOn = ["heating", "cooling"].includes(heatSt?.state);
 
     if (rows === 1) {
       const text = [
         ...values.map((v) => `${v.value} ${v.unit}`.trim()),
         aqOn && level ? `${aqMode} · L${level}` : null,
+        heatOn ? HEAT_WORDS[heatSt.state] : null,
       ]
         .filter(Boolean)
         .join(" · ");
@@ -1106,10 +1145,104 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
             }</div>
           </div>`
         : "";
+    const heating = heatSt ? this._heating(heatSt, r, unit) : "";
+    const acs = controls.has("ac") ? (r.ac_units || []).map((u) => this._acRow(u, unit)).join("") : "";
     return `<div class="large room">
       <div class="head"><span class="icn${aqOn || humOn ? " on" : ""}" aria-hidden="true">${icon("home")}</span>
-        <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div></div>${aqi}</div>
-      ${tiles}${air}${humidity}
+        <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div>${this._flags(show)}</div>${aqi}</div>
+      ${tiles}${air}${humidity}${heating}${acs}
+    </div>`;
+  }
+
+  // an open window and presence, as chips under the room's name
+  _flags(show) {
+    const e = this._room.entities || {};
+    const win = show.has("window") && e.window ? this._hass.states[e.window] : null;
+    const presence = show.has("presence") && e.presence ? this._hass.states[e.presence] : null;
+    const chips = [
+      win?.state === "on" ? `<button class="flag warn" data-act="more" data-value="${esc(e.window)}">Window open</button>` : "",
+      ["on", "off"].includes(presence?.state)
+        ? `<button class="flag${presence.state === "on" ? " on" : ""}" data-act="more" data-value="${esc(e.presence)}">${
+            presence.state === "on" ? "Occupied" : "Empty"
+          }</button>`
+        : "",
+    ].filter(Boolean);
+    return chips.length ? `<div class="flags">${chips.join("")}</div>` : "";
+  }
+
+  // the room's heating: heating, cooling, idle or off; its reading and target
+  _heating(st, r, unit) {
+    const a = st.attributes || {};
+    const parts = [];
+    if (a.current != null) parts.push(`${degrees(a.current, unit)} now`);
+    if (st.state !== "off") {
+      const target =
+        a.target_low != null && a.target_high != null
+          ? `${Math.round(a.target_low * 10) / 10}–${degrees(a.target_high, unit)}`
+          : degrees(a.target, unit);
+      if (target) parts.push(`set to ${target}`);
+    }
+    if (a.override) parts.push("changed by hand");
+    const word = usable(st) ? HEAT_WORDS[st.state] || st.state : "No reading";
+    return `<div class="rsec">
+      <div class="rsh" data-act="more" data-value="${esc(r.thermostat || this._room.entities.heating)}" role="button" tabindex="0">
+        <span>Heating</span><span class="muted trunc"><span class="heat ${esc(st.state)}">${esc(word)}</span>${esc(
+          parts.map((p) => ` · ${p}`).join(""),
+        )}</span>
+      </div>
+    </div>`;
+  }
+
+  // an A/C unit: its name and state, power, its modes and the target
+  _acRow(unit, tempUnit) {
+    const st = this._hass.states[unit.entity_id];
+    if (!st) return "";
+    const ok = usable(st);
+    const a = st.attributes || {};
+    const on = ok && st.state !== "off";
+    const dis = ok ? "" : "disabled";
+    const data = `data-entity="${esc(unit.entity_id)}"`;
+    const state = !ok ? "Offline" : !on ? "Off" : [HVAC_ACTIONS[a.hvac_action] || HVAC_MODES[st.state] || st.state, a.current_temperature != null ? `${degrees(a.current_temperature, tempUnit)} now` : ""].filter(Boolean).join(" · ");
+    const power = `<button class="pwr sm${on ? " on" : ""}" aria-label="${on ? "Turn off" : "Turn on"} ${esc(unit.name)}" data-act="ac-power" ${data} data-value="${
+      on ? "off" : "on"
+    }" ${dis}>${icon("power")}</button>`;
+    const modes = (a.hvac_modes || []).filter((m) => m !== "off");
+    const seg = modes.length
+      ? `<div class="seg" role="group" aria-label="Mode of ${esc(unit.name)}">${modes
+          .map(
+            (m) =>
+              `<button class="${on && m === st.state ? "on" : ""}" aria-pressed="${on && m === st.state}" data-act="ac-mode" ${data} data-value="${esc(
+                m,
+              )}" ${dis}>${esc(HVAC_MODES[m] || m)}</button>`,
+          )
+          .join("")}</div>`
+      : "";
+    let target = "";
+    if (on && !AC_NO_TARGET.includes(st.state)) {
+      const v = Number(a.temperature);
+      if (a.temperature != null && Number.isFinite(v)) {
+        const stepBy = Number(a.target_temp_step) || Number(unit.target_step) || (tempUnit === "°F" ? 1 : 0.5);
+        const min = Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity;
+        const max = Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity;
+        const step = (delta, text, label) => {
+          const next = Number((Math.round(Math.min(max, Math.max(min, v + delta)) / stepBy) * stepBy).toFixed(2));
+          return `<button class="pwr sm" aria-label="${label}" data-act="ac-target" ${data} data-value="${next}" ${
+            next === v ? "disabled" : ""
+          }>${icon(text)}</button>`;
+        };
+        target = `<div class="tgt">${step(-stepBy, "minus", "Lower the target")}<span>${esc(degrees(v, tempUnit))}</span>${step(
+          stepBy,
+          "plus",
+          "Raise the target",
+        )}</div>`;
+      } else if (a.target_temp_low != null && a.target_temp_high != null)
+        target = `<span class="muted">${esc(`${Math.round(a.target_temp_low * 10) / 10}–${degrees(a.target_temp_high, tempUnit)}`)}</span>`;
+    }
+    return `<div class="rsec">
+      <div class="rsh"><span class="trunc" data-act="more" data-value="${esc(unit.entity_id)}">${esc(unit.name)}</span><span class="muted trunc">${esc(
+        state,
+      )}</span>${power}</div>
+      ${seg || target ? `<div class="rrow">${seg}${target}</div>` : ""}
     </div>`;
   }
 }
@@ -1133,6 +1266,14 @@ const ROOM_STYLE = `
 .tgt span { min-width: 44px; text-align: center; }
 .pwr.sm { width: 36px; height: 36px; }
 .pwr.sm .i { width: 16px; height: 16px; }
+.flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.flag { height: 20px; padding: 0 8px; border: 0; border-radius: 10px; background: var(--lv-track); color: var(--secondary-text-color);
+  font: inherit; font-size: 11px; cursor: pointer; }
+.flag.on { color: var(--primary-text-color); }
+.flag.warn { color: var(--warning-color, #ffa600); background: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent); }
+.rsh[data-act] { cursor: pointer; }
+.heat.heating { color: var(--state-climate-heat-color, #ff8100); }
+.heat.cooling { color: var(--state-climate-cool-color, #2b9af9); }
 `;
 
 // --- the humidifier card ------------------------------------------------------------

@@ -442,7 +442,7 @@ def _option(data: RoomClimateData | None, device_id: str | None, key: str) -> bo
 
 
 def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
-    """What the dashboard cards show: purifiers, rooms and humidifiers with their entity ids.
+    """What the dashboard cards show: purifiers, rooms, humidifiers and A/C units with their ids.
 
     Names and entity ids only: no configs, sensors' values come from the states.
     """
@@ -469,6 +469,12 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
                 "group_id": room.id if room else None,
             }
         )
+    thermostats = manager.thermostats()
+
+    def climate_of(device_id: str | None) -> str | None:
+        unit = thermostats.get(device_id or "")
+        return unit.controls.get("climate.climate") if unit else None
+
     rooms = [
         {
             "id": room_id,
@@ -477,6 +483,17 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
             "purifiers": list(config.purifiers),
             "humidifiers": list(config.humidifiers),
             "entities": room_entities(manager.hass, room_id),
+            # the main thermostat's climate entity, and the A/C units the card controls
+            "thermostat": climate_of(config.thermostat),
+            "ac_units": [
+                {
+                    "entity_id": climate,
+                    "name": thermostats[device_id].title,
+                    "target_step": thermostats[device_id].target_step,
+                }
+                for device_id in config.ac_units
+                if (climate := climate_of(device_id))
+            ],
         }
         for room_id, config in sorted(
             manager.rooms.items(), key=lambda item: manager.room_name(item[1]).lower()

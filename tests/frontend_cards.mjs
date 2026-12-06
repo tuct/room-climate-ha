@@ -60,14 +60,14 @@ const STATES = {
   "fan.bedroom": ["on", { percentage: 25, percentage_step: 25 }],
 };
 
-function card(kind, config) {
+function card(kind, config, { room = ROOM, states = {} } = {}) {
   const Card = defined.get(`room-climate-${kind}-card`);
   const c = Object.create(Card.prototype);
   const root = { innerHTML: "" };
   Object.defineProperty(c, "shadowRoot", { value: root });
-  c._snap = { rooms: [ROOM], purifiers: [{ entity_id: "fan.bedroom", title: "Bedroom purifier" }], humidifiers: [], groups: [] };
+  c._snap = { rooms: [room], purifiers: [{ entity_id: "fan.bedroom", title: "Bedroom purifier" }], humidifiers: [], groups: [] };
   c._hass = { states: {}, areas: { living_room: { name: "Living room" } } };
-  for (const [id, [state, attributes = {}]] of Object.entries(STATES))
+  for (const [id, [state, attributes = {}]] of Object.entries({ ...STATES, ...states }))
     c._hass.states[id] = { entity_id: id, state, attributes };
   const calls = [];
   c._hass.callService = (domain, service, data) => calls.push([`${domain}.${service}`, data]);
@@ -111,6 +111,66 @@ test("the room card's show and controls, and its services", () => {
     ["fan.turn_off", { entity_id: "fan.living_room" }],
     ["fan.set_preset_mode", { entity_id: "fan.living_room", preset_mode: "Fast" }],
   ]);
+});
+
+// the office: a thermostat, an A/C unit, a window and presence
+const OFFICE = {
+  ...ROOM,
+  entities: { ...ROOM.entities, heating: "sensor.office_heating", window: "binary_sensor.office_window",
+    presence: "binary_sensor.office_presence" },
+  thermostat: "climate.office_vt",
+  ac_units: [{ entity_id: "climate.office_ac", name: "Office AC", target_step: null }],
+};
+const OFFICE_STATES = {
+  "sensor.office_heating": ["heating", { target: 21, current: 20.54, target_low: null, target_high: null, override: false }],
+  "binary_sensor.office_window": ["on"],
+  "binary_sensor.office_presence": ["off"],
+  "climate.office_ac": ["cool", { hvac_modes: ["off", "cool", "dry", "fan_only"], temperature: 23, current_temperature: 24,
+    hvac_action: "cooling", min_temp: 16, max_temp: 23.5, target_temp_step: 0.5 }],
+};
+
+test("the room card: heating, the A/C units, an open window and presence", () => {
+  const { c, root, calls } = card("room", { area: "living_room" }, { room: OFFICE, states: OFFICE_STATES });
+  const html = root.innerHTML;
+  assert.match(html, /<span>Heating<\/span>/);
+  assert.match(html, /class="heat heating">Heating<\/span> · 20\.5 °C now · set to 21 °C/);
+  assert.match(html, /data-act="more" data-value="climate\.office_vt"/); // the heating opens the thermostat
+  assert.match(html, /Window open/);
+  assert.match(html, />Empty</);
+  assert.match(html, /Office AC<\/span><span class="muted trunc">Cooling · 24 °C now/);
+  assert.match(html, /aria-pressed="true" data-act="ac-mode" data-entity="climate\.office_ac" data-value="cool"/);
+  assert.match(html, /<span>23 °C<\/span>/);
+  // the max is 23.5: one step up, then no further
+  assert.match(html, /data-act="ac-target" data-entity="climate\.office_ac" data-value="23\.5"/);
+  assert.doesNotMatch(html, /data-act="ac-mode"[^>]*data-value="off"/); // off is the power button
+
+  const click = (act, value, entity) => c._onClick({ target: { closest: () => ({ dataset: { act, value, entity } }) } });
+  click("ac-power", "off", "climate.office_ac");
+  click("ac-mode", "dry", "climate.office_ac");
+  click("ac-target", "22.5", "climate.office_ac");
+  click("ac-power", "off", "climate.not_ours"); // the card controls its room's units only
+  assert.deepEqual(calls, [
+    ["climate.turn_off", { entity_id: "climate.office_ac" }],
+    ["climate.set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "dry" }],
+    ["climate.set_temperature", { entity_id: "climate.office_ac", temperature: 22.5 }],
+  ]);
+  assert.ok(c._watched().includes("climate.office_ac"));
+  assert.ok(c._watched().includes("sensor.office_heating"));
+});
+
+test("the room card: heating and the A/C units left out, or off", () => {
+  const off = {
+    ...OFFICE_STATES,
+    "climate.office_ac": ["off", { hvac_modes: ["off", "cool"], temperature: 23 }],
+    "binary_sensor.office_window": ["off"],
+    "binary_sensor.office_presence": ["on"],
+  };
+  let { root } = card("room", { area: "living_room" }, { room: OFFICE, states: off });
+  assert.doesNotMatch(root.innerHTML, /Window open|data-act="ac-target"/);
+  assert.match(root.innerHTML, />Occupied</);
+  assert.match(root.innerHTML, /Office AC<\/span><span class="muted trunc">Off</);
+  ({ root } = card("room", { area: "living_room", show: ["temperature"], controls: [] }, { room: OFFICE, states: OFFICE_STATES }));
+  assert.doesNotMatch(root.innerHTML, /Heating|Office AC|Window open|Empty/);
 });
 
 test("the room card: an area without a room says so", () => {

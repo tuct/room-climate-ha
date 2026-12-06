@@ -7,15 +7,17 @@
 Purifiers and humidifiers of any brand in Home Assistant as one kind of
 device, and **rooms** that run them together: clean air and the right
 humidity per room, at a glance. Each device has a page with everything it can
-do, and there are dashboard cards for rooms and devices. Windows, heating and
-A/C come later.
+do, and there are dashboard cards for rooms and devices. A room shows its
+heating, A/C, windows and presence too.
 
-**Status: 0.3.0, any purifier or humidifier.** Levoit units running the
+**Status: 0.4.0, thermostats and A/C.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
 dashboard cards, and a place in rooms, which run them on the room's
-sensors.
+sensors. Thermostats and A/C units (any `climate` entity, Bosch Smart Home
+rooms) get a page and a place in a room: the heating is shown, the A/C can
+be controlled.
 
 ## Where it comes from
 
@@ -37,6 +39,10 @@ only it does: putting Levoit units on ESPHome and updating them.
   humidifier is mapped by hand, from suggestions. Every device gets
   firmware updates on its page, and custom sections. See
   [Other devices](docs/mapping.md).
+- **0.4.0: thermostats, A/C, windows and presence.** Every thermostat and
+  A/C unit gets a page; a room shows what its heating does and controls its
+  A/C units (power, mode, target). Windows and presence show on the room.
+  See [Rooms](docs/rooms.md#heating).
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
@@ -86,6 +92,13 @@ closed and after a restart.
   5, which each purifier spreads over its own speeds. Normal runs very good air
   at level 1 and hazardous at 5, Quiet one level lower, Fast one higher. A fast
   rise in PM2.5 counts as hazardous.
+- **Heating and A/C:** the room's main thermostat (a Bosch room, a
+  Versatile or Better Thermostat, a valve) and its A/C units. The room
+  shows whether it heats or cools, the reading and the target; the A/C
+  units can be turned on and off, and their mode and target set. The
+  heating is shown only for now.
+- **Windows and presence:** an open window and whether someone is in, from
+  the area's sensors. Shown only for now.
 - **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
   start 2 % below the target and turn off at it; the further below, the
   higher the mist. A humidifier on a smart plug is switched on and off.
@@ -132,14 +145,15 @@ them as **Room**, **Purifier**, **Room air quality**, **Humidifier** and
 and small (6), compact (3 columns or 1 row).
 [More](docs/pages.md#dashboard-cards)
 
-**Room card:** a room's temperature, humidity, PM2.5 and AQI, with its air
-quality and humidity modes and the target.
+**Room card:** a room's temperature, humidity, PM2.5 and AQI, its heating,
+an open window and presence, with its air quality and humidity modes, the
+humidity target and its A/C units.
 
 ```yaml
 type: custom:room-climate-room-card
 area: living_room   # the room's area
-show: [temperature, humidity, pm25, aqi]   # no key: all
-controls: [air_quality, humidity]
+show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
+controls: [air_quality, humidity, ac]
 ```
 
 **Purifier card:** one purifier, with PM2.5, AQI and CADR, the speeds and the modes.
@@ -318,8 +332,9 @@ role a profile got wrong can be corrected there too (*Correct the mapping*).
 
 - **More profiles,** one integration at a time: your mapping's *Copy for a
   profile* is a good start for one.
-- **Rooms:** schedules (a setting per time of day) and presence rules, then
-  rules across devices: windows, heating, A/C.
+- **Rooms:** schedules (a setting per time of day), then rules on the
+  sensors: pause the room on an open window, Quiet while someone is in;
+  setting the heating's target from the room.
 
 The plan is in [docs/design/devices.md](docs/design/devices.md). Ideas and
 questions go to the
