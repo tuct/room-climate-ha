@@ -84,7 +84,7 @@ def _device(
         name=name,
         manufacturer=manufacturer,
         model=model,
-        via_device=("bosch_shc", "64-da-a0-00-00-01"),
+        via_device_id=controller.id,
     )
     assert device.via_device_id == controller.id
     ids = {}
