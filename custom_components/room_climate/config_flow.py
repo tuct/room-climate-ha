@@ -19,9 +19,9 @@ from homeassistant.helpers.selector import (
     SelectSelectorMode,
 )
 
-from .const import CONF_DISABLED_PROFILES, DOMAIN, SOURCE_CLIMATE
+from .const import CONF_DISABLED_PROFILES, DOMAIN
 from .handover import async_levoit_too_old
-from .profiles import RULE_PROFILES
+from .profiles import SWITCHABLE
 
 # the form's field: the profiles that are on
 CONF_PROFILES = "profiles"
@@ -54,7 +54,7 @@ class RoomClimateOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """One field: the shipped profiles, ticked while they are on."""
-        sources = [*(spec.source for spec in RULE_PROFILES), SOURCE_CLIMATE]
+        sources = list(SWITCHABLE)
         if user_input is not None:
             on = set(user_input.get(CONF_PROFILES, ()))
             return self.async_create_entry(

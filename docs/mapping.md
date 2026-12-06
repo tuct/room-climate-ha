@@ -121,12 +121,14 @@ target step); *Don't map this device* leaves one out.
 
 ### Turning a profile off, or one device
 
-* **A whole profile:** Room Climate's integration options (*Settings →
-  Devices & services → Room Climate → Configure*) list the profiles, ticked
-  while they are on. Untick one and its devices leave Room Climate; map them
-  by hand instead if you like.
+* **A whole profile:** its switch on the **Mappings** tab, or Room
+  Climate's integration options (*Settings → Devices & services → Room
+  Climate → Configure*), which list the profiles ticked while they are on.
+  Turn one off and its devices leave Room Climate; map them by hand instead
+  if you like.
 * **One device:** *Don't map this device* on its page. It leaves Room
-  Climate; *Add a device* can still map it by hand.
+  Climate and shows under *Not mapped* on the Mappings tab, with *Show it
+  again*; it can still be mapped by hand.
 
 ### Correcting a profile
 
@@ -149,9 +151,10 @@ target, a *heat* or *running* binary sensor as heating, a mode-like sensor
 as its mode. Its options are choices: heating or A/C, whether it controls
 the whole room, and its target step.
 
-1. **Devices → Add a device** (under the device list). It lists the devices
-   that can be mapped: those with a fan or a humidifier entity that no
-   profile maps. Devices you mapped already are at the top.
+1. **Mappings → Not mapped** (or *Map a device* under the device list). It
+   lists the devices that can be mapped: those with a fan, a humidifier or a
+   temperature to set that no profile maps. Devices you mapped already are
+   in *Mapped devices* above it, *By hand*.
 2. **Pick the device.** The editor opens with Room Climate's suggestions.
 3. **Purifier or humidifier.** Room Climate guesses it (a humidifier entity,
    or a fan named like mist, makes a humidifier); change it if needed, which

@@ -75,19 +75,20 @@ const route = (p, path) => {
   Object.getOwnPropertyDescriptor(Panel.prototype, "route").set.call(p, { prefix: "/room-climate", path });
 };
 
-test("the device list offers Add a device", () => {
+test("the device list offers Map a device: the Mappings tab", () => {
   const p = panel();
-  assert.match(p._addDeviceCard(), /data-path="\/room-climate\/devices\/add"/);
+  assert.match(p._addDeviceCard(), /data-path="\/room-climate\/mappings"/);
 });
 
-test("the devices to map, each to its editor", async () => {
+test("the devices to map, each to its editor; an old link to /devices/add lands on Mappings", async () => {
   const p = panel();
   route(p, "/devices/add");
-  assert.equal(p._view, "mapadd");
+  assert.equal(p._view, "mappings");
   await new Promise((r) => setTimeout(r, 0));
-  const html = p._mapAddView();
-  assert.match(html, /Devices to map/);
-  assert.match(html, /data-path="\/room-climate\/devices\/map\/x1"/);
+  const html = p._mappingsView();
+  assert.match(html, /Not mapped/);
+  assert.match(html, /data-path="\/room-climate\/devices\/map\/x1">Map by hand/);
+  assert.match(html, /data-action="map-leave" data-device="x1"/);
   assert.match(html, /xiaomi_miio/);
 });
 
@@ -202,7 +203,7 @@ test("Remove the mapping: kind and roles go, the sections stay", async () => {
     options: {},
     ignored: false,
   });
-  assert.equal(p.went, "/room-climate/devices/add");
+  assert.equal(p.went, "/room-climate/mappings");
 });
 
 test("Copy for a profile puts the snippet on the clipboard", async () => {
@@ -296,5 +297,5 @@ test("a thermostat by hand: the kind, its roles, its options as choices", async 
 test("the devices to map name a thermostat", async () => {
   const p = panel();
   p._mapList = { devices: [{ device_id: "x2", title: "Heating circuit", kind: "thermostat", mapped: false }], at: Date.now() };
-  assert.match(p._mapAddView(), /<span class="chip">Thermostat<\/span>/);
+  assert.match(p._mappingsView(), /<span class="chip">Thermostat<\/span>/);
 });

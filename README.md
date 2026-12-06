@@ -325,12 +325,13 @@ timer, and for humidifiers the target, humidity and the water alert. Newer
 models that are only in the custom Xiaomi MIoT integration can be mapped by
 hand.
 
-**Any other device** with a fan or humidifier entity: *Add a device* on the
-device list maps it by hand, from suggestions you confirm.
+**Any other device** with a fan or humidifier entity: the **Mappings** tab
+maps it by hand, from suggestions you confirm.
 
-A profile can be turned off in Room Climate's integration options
-(*Configure*), and a single device on its page (*Don't map this device*); a
-role a profile got wrong can be corrected there too (*Correct the mapping*).
+The Mappings tab lists the profiles with their devices: turn one off there
+(or in the integration's options). A single device can be left out on its
+page (*Don't map this device*), and a role a profile got wrong corrected
+there too (*Correct the mapping*).
 
 ## What's next
 
