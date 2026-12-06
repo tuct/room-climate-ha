@@ -57,10 +57,10 @@ const DEVICE_SHAPES = {
   philips: `<rect x="11" y="9" width="26" height="34" rx="10"/><circle cx="24" cy="19" r="5"/><path d="M18 34h12"/>`,
 };
 // our shipped profiles (profiles/), by source: the name the page shows
-const PROFILE_NAMES = { levoit_vesync: "VeSync" };
+const PROFILE_NAMES = { levoit_vesync: "VeSync", xiaomi: "Xiaomi" };
 const profileName = (source) => PROFILE_NAMES[source] || source;
 // where a profile's devices install firmware an integration cannot install
-const PROFILE_APPS = { levoit_vesync: "the VeSync app" };
+const PROFILE_APPS = { levoit_vesync: "the VeSync app", xiaomi: "the Mi Home app" };
 // the device options (contract.OPTIONS) as the mapping editor names them
 const OPTION_LABELS = { top_speed_turbo: "Top speed is Turbo", timer_needs_power: "Timer needs power" };
 // UpdateEntityFeature.INSTALL
@@ -1446,7 +1446,12 @@ class RoomClimatePanel extends HTMLElement {
         <div class="dc-name">
           <div class="name">${esc(d.title)}</div>
           <div class="dc-sub"><span>${esc(
-            d.model || (d.source === "mapped" ? (d.kind === "humidifier" ? "Humidifier" : "Purifier") : "Levoit"),
+            d.model ||
+              (d.source === "levoit_esphome" || d.source === "levoit_vesync"
+                ? "Levoit"
+                : d.kind === "humidifier"
+                  ? "Humidifier"
+                  : "Purifier"),
           )}</span>${filter ? `<span aria-hidden="true">·</span>${filter}` : ""}</div>${
             flags || groupChip ? `<div class="dc-flags">${flags}${groupChip}</div>` : ""
           }

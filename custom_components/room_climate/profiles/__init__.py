@@ -11,9 +11,10 @@ from .levoit_esphome import LevoitEsphome
 from .mapped import Mapped
 from .rules import ProfileSpec, RuleProfile
 from .vesync import LEVOIT_VESYNC
+from .xiaomi import XIAOMI
 
 # the profiles we write and ship, one per integration, in the order they apply
-RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC,)
+RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC, XIAOMI)
 
 if TYPE_CHECKING:
     from ..device_store import DeviceStore
