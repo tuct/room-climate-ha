@@ -631,8 +631,13 @@ def profile_level(quality: int | None, aq_mode: str) -> int:
     return level
 
 
-def member_step(level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds) -> Step | None:
+def member_step(
+    level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, levels: int = MAX_LEVEL
+) -> Step | None:
     """The purifier's step for a room level; None at level 0 (let go).
+
+    `levels`: how many levels the range spreads over, the room's 5; a
+    humidifier's mist spreads the humidity levels, HUM_MAX_LEVEL.
 
     Level 1 runs at the lowest step and level 5 at the highest. With as many
     steps in the range as levels or fewer, each level takes the next step and
@@ -653,11 +658,11 @@ def member_step(level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds) -> 
     if isinstance(low, int):
         low = min(low, high)
     steps = ladder[ladder.index(low) : ladder.index(high) + 1]
-    index = min(level, MAX_LEVEL) - 1
-    if len(steps) <= MAX_LEVEL:
+    index = min(level, levels) - 1
+    if len(steps) <= levels:
         return steps[min(index, len(steps) - 1)]
-    # the step at or above lowest + index * (highest - lowest) / (MAX_LEVEL - 1)
-    v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), MAX_LEVEL - 1
+    # the step at or above lowest + index * (highest - lowest) / (levels - 1)
+    v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), levels - 1
     target = v0 * gaps + index * (v1 - v0)
     return next(step for step in steps if _step_value(step) * gaps >= target)
 

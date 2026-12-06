@@ -97,6 +97,7 @@ from .rooms_logic import (
     ERR_AREA,
     ERR_MEMBERS,
     HUM_MANUAL,
+    HUM_MAX_LEVEL,
     HUM_START,
     HUMIDITY,
     MAX_LEVEL,
@@ -361,7 +362,7 @@ def mist_step(state: State | None, level: int, rng: MemberSpeeds) -> int | None:
     values = mist_values(state)
     if not values or level <= 0:
         return None
-    step = member_step(level, len(values), False, rng)
+    step = member_step(level, len(values), False, rng, HUM_MAX_LEVEL)
     return step if isinstance(step, int) else None
 
 
@@ -1091,7 +1092,7 @@ class RoomManager:
                 step = None
             else:
                 step = member_step(
-                    level, _fan_speeds(state), has_sleep(state), config.mist_of(unit)
+                    level, _fan_speeds(state), has_sleep(state), config.mist_of(unit), HUM_MAX_LEVEL
                 )
             result.append(
                 {
@@ -1647,7 +1648,9 @@ class RoomRunner:
         step = (
             STEP_OFF
             if level == 0
-            else member_step(level, _fan_speeds(state), has_sleep(state), config.mist_of(unit))
+            else member_step(
+                level, _fan_speeds(state), has_sleep(state), config.mist_of(unit), HUM_MAX_LEVEL
+            )
         )
         if step is None:
             return

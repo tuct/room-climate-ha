@@ -107,6 +107,13 @@ def test_member_step_off_and_sleep() -> None:
     assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, 1, 1, 1]
 
 
+def test_member_step_over_humidity_levels() -> None:
+    """A humidifier's mist spreads the 4 humidity levels, not the room's 5."""
+    rng = MemberSpeeds()
+    assert [member_step(level, 9, False, rng, 4) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
+    assert [member_step(level, 3, False, rng, 4) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]
+
+
 def test_member_step_narrowed() -> None:
     """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
     assert _steps(3, False, STEP_SLEEP) == [1, 2, 3, 3, 3]
