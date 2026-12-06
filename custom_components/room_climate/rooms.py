@@ -366,6 +366,7 @@ class Thermostat:
     wrapper: bool  # it wraps a valve (Versatile or Better Thermostat)
     controls: Mapping[str, str]
     sensor: RoomSensor | None  # its reading, for the room's temperature
+    target_step: float | None = None  # the target's step, where its entity has none
 
     @property
     def entities(self) -> tuple[str, ...]:
@@ -811,6 +812,7 @@ class RoomManager:
                 wrapper=device.platform in WRAPPERS,
                 controls=controls,
                 sensor=sensor,
+                target_step=device.options.get("target_step"),
             )
         return found
 

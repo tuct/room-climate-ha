@@ -195,6 +195,7 @@ def _thermostats(manager: RoomManager) -> list[dict[str, Any]]:
                 "room_level": unit.room_level,
                 "wrapper": unit.wrapper,
                 "climate": unit.controls.get("climate.climate"),
+                "target_step": unit.target_step,
                 "sensors": [sensor.as_dict()] if sensor else [],
                 "room_id": room.id if room else None,
             }

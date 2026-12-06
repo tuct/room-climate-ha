@@ -92,9 +92,18 @@ The night light stays a Home Assistant light entity; the page only calls it.
 
 ### Thermostats
 
-A thermostat's page is shown only, for now. On top: what it is doing, its
-mode, target and preset, with its reading, target, humidity and valve
-position. Below, the history of its temperature and target sensors and its
+A heating thermostat's page is shown only, for now; an A/C unit's has its
+controls. On top: what it is doing, its mode, target and preset, with its
+reading, target, humidity and valve position.
+
+**An A/C unit's controls,** on its page and in its room's heating card:
+power, its modes (cool, heat, heat and cool, dry, fan only, auto, as it has
+them), and its target with − and + (in its own step, between its lowest and
+highest), or the low and high end of its range in heat and cool. Dry and fan
+only have no target. A change may go through the maker's cloud: it shows as
+*Sending…* until the unit reports it, as *Not confirmed* after 2 minutes, or
+with its error (*Not sent: …*); it is not sent again. Several clicks on − or +
+are sent as one. Fan and swing stay as the unit or its remote sets them. Below, the history of its temperature and target sensors and its
 humidity, where it has them (a `climate` entity's own reading has no history
 here). Then:
 
