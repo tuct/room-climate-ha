@@ -31,6 +31,7 @@ from custom_components.room_climate.rooms_logic import (
     TEMPERATURE,
     VOC,
     History,
+    HumidityKeeper,
     LevelKeeper,
     MemberSpeeds,
     Reading,
@@ -41,6 +42,7 @@ from custom_components.room_climate.rooms_logic import (
     aqi_category,
     aqi_index,
     evaluate,
+    hum_level,
     member_ladder,
     member_step,
     merge_sensors,
@@ -538,3 +540,98 @@ def test_smoother() -> None:
     assert smoother.mean(16 * MIN) == 30
     smoother.add(17 * MIN, None)  # no value: starts over
     assert smoother.mean(17 * MIN) is None
+
+
+def test_hum_level() -> None:
+    """Below the target: 1 under 3 %, 2 from 3 %, 3 from 6 %, 4 from 10 %; 0 at it."""
+    steps = (3, 6, 10)
+    assert [hum_level(d, steps) for d in (-1, 0, 0.5, 2.9, 3, 6, 9.9, 10, 30)] == [
+        0,
+        0,
+        1,
+        1,
+        2,
+        3,
+        3,
+        4,
+        4,
+    ]
+
+
+def test_humidity_keeper() -> None:
+    """Starts 2 % below the target, up at once, down per hold, off at the target."""
+    config = _config(hum_target=50, hum_hold_min=10)
+    keeper = HumidityKeeper()
+    assert keeper.step(config, 49, 0).target == 0  # 1 % below: not yet
+    assert keeper.level == 0
+    keeper.step(config, 48, 1)
+    assert keeper.level == 1  # 2 % below: on
+    keeper.step(config, 49, 2)
+    assert keeper.level == 1  # running: stays on until the target
+    keeper.step(config, 39, 3)
+    assert keeper.level == 4  # up at once
+    keeper.step(config, 49, 4)
+    assert keeper.level == 4  # holds
+    keeper.step(config, 49, 3 + 10 * MIN)
+    assert keeper.level == 3  # one level per hold
+    result = keeper.step(config, 50, 3 + 11 * MIN)
+    assert (keeper.level, result.deficit) == (0, 0)  # off at the target, at once
+    assert not keeper.released
+
+
+def test_humidity_keeper_without_value() -> None:
+    """No humidity value: the level holds for one hold time, then the room lets go."""
+    config = _config(hum_target=50, hum_hold_min=2)
+    keeper = HumidityKeeper()
+    assert keeper.released
+    keeper.step(config, 42, 0)
+    assert (keeper.level, keeper.released) == (3, False)
+    keeper.step(config, None, 1)
+    assert (keeper.level, keeper.released) == (3, False)
+    keeper.step(config, None, 1 + 2 * MIN)
+    assert (keeper.level, keeper.released) == (0, True)
+
+
+def test_parse_humidity() -> None:
+    """Humidity settings: defaults, per-humidifier ranges and warm mist, round trip."""
+    config = _config()
+    assert (config.humidifiers, config.hum_mode, config.hum_target) == ((), "auto", 50)
+    assert config.hum_steps == (3, 6, 10)
+    assert config.warm_of("humidifier.x", 1) == 0
+    assert config.warm_of("humidifier.x", 4) == 3
+    config = _config(
+        humidifiers=["humidifier.oasis", "switch.plug"],
+        hum_mode="manual",
+        hum_target=55,
+        hum_steps=[2, 4, 8],
+        mist_ranges={"humidifier.oasis": {"lowest": 2, "highest": 6}, "humidifier.gone": {}},
+        warm_levels={"humidifier.oasis": [0, 0, 3, 3], "switch.plug": [0, 1, 2, 3]},
+    )
+    assert config.mist_of("humidifier.oasis") == MemberSpeeds(2, 6)
+    assert config.mist_of("switch.plug") == MemberSpeeds()
+    assert config.warm_levels == {"humidifier.oasis": (0, 0, 3, 3)}  # the default is not kept
+    assert config.warm_of("humidifier.oasis", 3) == 3
+    assert parse_config(config.as_dict()) == config
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"hum_target": 80}, ERR_INVALID),
+        ({"hum_mode": "fast"}, ERR_INVALID),
+        ({"hum_steps": [3, 6]}, ERR_INVALID),
+        ({"hum_steps": [6, 3, 10]}, ERR_THRESHOLDS),
+        ({"hum_steps": [0, 3, 10]}, ERR_INVALID),
+        ({"humidifiers": ["h.x"], "warm_levels": {"h.x": [0, 1, 2]}}, ERR_INVALID),
+        ({"humidifiers": ["h.x"], "warm_levels": {"h.x": [0, 1, 2, 4]}}, ERR_INVALID),
+        (
+            {"humidifiers": ["h.x"], "mist_ranges": {"h.x": {"lowest": 5, "highest": 2}}},
+            ERR_INVALID,
+        ),
+    ],
+)
+def test_parse_humidity_rejects(changes: dict, code: str) -> None:
+    """Humidity settings the editor would refuse."""
+    with pytest.raises(RoomError) as err:
+        _config(**changes)
+    assert err.value.code == code

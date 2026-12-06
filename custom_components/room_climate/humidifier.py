@@ -21,13 +21,16 @@ off and then no longer reports it. The entity remembers it in its
 
 Moved from Levoit ESPHome with the same unique id (`<mac>-humidifier`), so
 the import can hand its registry entry over and keep the entity id.
+
+Each room with a humidifier has one too (RoomHumidifier): on / off is its
+humidity control, Manual or Auto its modes, the room's target and humidity.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from homeassistant.components.fan import (
     ATTR_PRESET_MODE,
@@ -66,6 +69,8 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN, KIND_HUMIDIFIER
+from .room_entity import RoomEntity, async_sync_per_room
+from .rooms_logic import HUM_AUTO, HUM_MANUAL, HUM_TARGET, RoomError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -75,6 +80,7 @@ if TYPE_CHECKING:
 
     from . import RoomClimateConfigEntry
     from .devices import ClimateDevice, DeviceIndex
+    from .rooms import RoomManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -139,6 +145,18 @@ async def async_setup_entry(
 
     _add_new()
     entry.async_on_unload(index.async_add_listener(_add_new))
+    entry.async_on_unload(
+        async_sync_per_room(
+            entry.runtime_data.rooms,
+            async_add_entities,
+            "humidifier",
+            lambda manager, room_id: (
+                {"humidifier": lambda: RoomHumidifier(manager, room_id)}
+                if (config := manager.rooms.get(room_id)) and config.humidifiers
+                else {}
+            ),
+        )
+    )
 
 
 def _float(state: State | None) -> float | None:
@@ -405,3 +423,99 @@ class RoomClimateHumidifier(HumidifierEntity, RestoreEntity):
             )
         finally:
             unsub()
+
+
+ROOM_MODES = {HUM_MANUAL: "Manual", HUM_AUTO: "Auto"}
+
+
+class RoomHumidifier(RoomEntity, HumidifierEntity):
+    """A room's humidity as one humidifier: its control, Manual or Auto, its target."""
+
+    _platform_domain = "humidifier"
+    _attr_name = None  # the room's name
+    _attr_device_class = HumidifierDeviceClass.HUMIDIFIER
+    _attr_supported_features = HumidifierEntityFeature.MODES
+    _attr_available_modes: ClassVar[list[str]] = list(ROOM_MODES.values())
+    _attr_min_humidity = HUM_TARGET[0]
+    _attr_max_humidity = HUM_TARGET[1]
+
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
+        """Initialize."""
+        super().__init__(manager, room_id, "humidifier")
+
+    @property
+    def _humidity(self) -> dict[str, Any] | None:
+        return self.room_state["humidity"] if self.room is not None else None
+
+    @property
+    def is_on(self) -> bool | None:
+        """On while the room controls its humidifiers."""
+        room = self.room
+        return room.hum_enabled if room else None
+
+    @property
+    def mode(self) -> str | None:
+        """Manual (hands off) or Auto."""
+        room = self.room
+        return ROOM_MODES[room.hum_mode] if room else None
+
+    @property
+    def target_humidity(self) -> float | None:
+        """The room's target."""
+        room = self.room
+        return room.hum_target if room else None
+
+    @property
+    def current_humidity(self) -> float | None:
+        """The room's humidity: its humidity sensors, combined."""
+        humidity = self._humidity
+        value = humidity["humidity"] if humidity else None
+        return round(value, 1) if value is not None else None
+
+    @property
+    def action(self) -> HumidifierAction | None:
+        """Humidifying while the room runs its humidifiers at a level, else idle."""
+        humidity = self._humidity
+        if humidity is None:
+            return None
+        if not self.is_on:
+            return HumidifierAction.OFF
+        return HumidifierAction.HUMIDIFYING if humidity["level"] > 0 else HumidifierAction.IDLE
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Status, level and why."""
+        humidity = self._humidity
+        if humidity is None:
+            return None
+        return {
+            "status": humidity["status"],
+            "level": humidity["level"],
+            "reason": humidity["reason"],
+            "humidifiers_in_control": [
+                u["entity_id"] for u in humidity["units"] if u["in_control"]
+            ],
+        }
+
+    async def _async_change(self, **changes: Any) -> None:
+        try:
+            await self._manager.async_change(self._room_id, **changes)
+        except RoomError as err:
+            raise HomeAssistantError(str(err)) from err
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the room's humidity control on."""
+        await self._async_change(hum_enabled=True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the room's humidity control and its humidifiers off."""
+        await self._async_change(hum_enabled=False)
+
+    async def async_set_mode(self, mode: str) -> None:
+        """Manual or Auto; turns the humidity control on."""
+        hum_mode = HUM_MANUAL if mode == ROOM_MODES[HUM_MANUAL] else HUM_AUTO
+        await self._async_change(hum_enabled=True, hum_mode=hum_mode)
+
+    async def async_set_humidity(self, humidity: int) -> None:
+        """The room's target."""
+        await self._async_change(hum_target=humidity)

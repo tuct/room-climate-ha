@@ -12,6 +12,13 @@ lets go and leaves the purifiers as they are. In Manual the room lets go too.
 
 The room also has a US AQI (0-500) from its PM2.5 and PM10, as the EPA
 defines it, over a 10-minute average (room_aqi, Smoother). It is shown only.
+
+Humidity in Auto regulates on the room's humidity: how far it is below the
+target gives a level 1-4 (hum_steps: 3, 6 and 10 % by default), and each
+humidifier runs at a mist level between its lowest and highest for it (and a
+warm mist setting per level), like a purifier's speeds. The humidifiers start
+once the room is 2 % below the target and turn off when it reaches it; the
+level goes up at once and down one step per hold time (HumidityKeeper).
 rooms.py runs this against Home Assistant states and services.
 """
 
@@ -52,6 +59,17 @@ AQ_FAST = "fast"  # one level higher
 AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
 # a group's mode, before rooms: Auto became Normal, Manual (one level) Manual
 LEGACY_AUTO = "auto"
+
+# humidity: hands off, or Auto on the room's humidity
+HUM_MANUAL = "manual"
+HUM_AUTO = "auto"
+HUM_MODES = (HUM_MANUAL, HUM_AUTO)
+HUM_TARGET = (30, 70)  # the target's range, in %
+HUM_START = 2.0  # the humidifiers start this far below the target (fixed)
+DEFAULT_HUM_STEPS = (3.0, 6.0, 10.0)  # % below the target where levels 2, 3, 4 start
+HUM_STEPS_MAX = 30
+WARM_LEVELS = 3  # warm mist: off, 1, 2 or 3
+DEFAULT_WARM = (0, 1, 2, 3)  # per level 1-4
 
 # where the levels' thresholds come from
 LEVELS_THRESHOLDS = "thresholds"  # the room's own, per type
@@ -173,10 +191,33 @@ class RoomConfig:
     aq_mode: str = AQ_NORMAL
     # per purifier: its lowest and highest step (absent: speed 1 to its fastest)
     member_speeds: Mapping[str, MemberSpeeds] = field(default_factory=dict)
+    # humidity: humidifier entities (Room Climate's, or any on/off entity)
+    humidifiers: tuple[str, ...] = ()
+    hum_enabled: bool = True  # the humidity control: off turns the humidifiers off
+    hum_mode: str = HUM_AUTO
+    hum_target: int = 50
+    hum_steps: tuple[float, ...] = DEFAULT_HUM_STEPS
+    # per humidifier: its lowest and highest mist (absent: mist 1 to its highest)
+    mist_ranges: Mapping[str, MemberSpeeds] = field(default_factory=dict)
+    # per humidifier with warm mist: its warm setting for levels 1-4
+    warm_levels: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    hum_hold_min: int = 2
+    hum_turn_on: bool = True
+    hum_respect_manual: bool = True
+    hum_manual_pause_min: int = 30
 
     def speeds_of(self, member: str) -> MemberSpeeds:
         """A purifier's range (the default when it has none)."""
         return self.member_speeds.get(member, DEFAULT_MEMBER_SPEEDS)
+
+    def mist_of(self, humidifier: str) -> MemberSpeeds:
+        """A humidifier's mist range (the default when it has none)."""
+        return self.mist_ranges.get(humidifier, DEFAULT_MEMBER_SPEEDS)
+
+    def warm_of(self, humidifier: str, level: int) -> int:
+        """A humidifier's warm mist setting at a level (1-4)."""
+        warm = self.warm_levels.get(humidifier, DEFAULT_WARM)
+        return warm[min(max(level, 1), MAX_LEVEL) - 1]
 
     def thresholds_for(self, kind: str) -> tuple[float, ...]:
         """Where levels 2, 3 and 4 start for a PM type: the room's, or the AQI's."""
@@ -210,6 +251,17 @@ class RoomConfig:
             "manual_pause_min": self.manual_pause_min,
             "aq_mode": self.aq_mode,
             "member_speeds": {m: s.as_dict() for m, s in self.member_speeds.items()},
+            "humidifiers": list(self.humidifiers),
+            "hum_enabled": self.hum_enabled,
+            "hum_mode": self.hum_mode,
+            "hum_target": self.hum_target,
+            "hum_steps": list(self.hum_steps),
+            "mist_ranges": {h: s.as_dict() for h, s in self.mist_ranges.items()},
+            "warm_levels": {h: list(w) for h, w in self.warm_levels.items()},
+            "hum_hold_min": self.hum_hold_min,
+            "hum_turn_on": self.hum_turn_on,
+            "hum_respect_manual": self.hum_respect_manual,
+            "hum_manual_pause_min": self.hum_manual_pause_min,
         }
 
 
@@ -347,6 +399,62 @@ def _member_speeds(data: Mapping[str, Any], members: Iterable[str]) -> dict[str,
     return {m: r for m, r in ranges.items() if r != DEFAULT_MEMBER_SPEEDS}
 
 
+def _hum_steps(data: Any) -> tuple[float, ...]:
+    """Where humidity levels 2, 3 and 4 start, in % below the target."""
+    if data is None:
+        return DEFAULT_HUM_STEPS
+    if (
+        not isinstance(data, (list, tuple))
+        or len(data) != THRESHOLD_COUNT
+        or any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= HUM_STEPS_MAX
+            for v in data
+        )
+    ):
+        raise RoomError(
+            ERR_INVALID, f"hum_steps must be {THRESHOLD_COUNT} numbers from 1 to {HUM_STEPS_MAX}"
+        )
+    if any(b <= a for a, b in pairwise(data)):
+        raise RoomError(ERR_THRESHOLDS, "hum_steps must rise from level 2 to 4")
+    return tuple(float(v) for v in data)
+
+
+def _mist_ranges(data: Any, humidifiers: Iterable[str]) -> dict[str, MemberSpeeds]:
+    """Per-humidifier mist ranges, for the room's humidifiers only."""
+    if data is None:
+        return {}
+    if not isinstance(data, Mapping):
+        raise RoomError(ERR_INVALID, "mist_ranges must be per humidifier")
+    ranges = {h: _member_range(h, data[h]) for h in humidifiers if h in data}
+    return {h: r for h, r in ranges.items() if r != DEFAULT_MEMBER_SPEEDS}
+
+
+def _warm_levels(data: Any, humidifiers: Iterable[str]) -> dict[str, tuple[int, ...]]:
+    """Per-humidifier warm mist for levels 1-4 (0 off, 1-3 warm)."""
+    if data is None:
+        return {}
+    if not isinstance(data, Mapping):
+        raise RoomError(ERR_INVALID, "warm_levels must be per humidifier")
+    result: dict[str, tuple[int, ...]] = {}
+    for humidifier in humidifiers:
+        if (values := data.get(humidifier)) is None:
+            continue
+        if (
+            not isinstance(values, (list, tuple))
+            or len(values) != MAX_LEVEL
+            or any(
+                isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= WARM_LEVELS
+                for v in values
+            )
+        ):
+            raise RoomError(
+                ERR_INVALID, f"warm_levels.{humidifier} must be {MAX_LEVEL} values of 0 to 3"
+            )
+        if tuple(values) != DEFAULT_WARM:
+            result[humidifier] = tuple(values)
+    return result
+
+
 def _aq_mode(data: Mapping[str, Any]) -> str:
     """The air-quality mode; a group's mode (before rooms) is moved over.
 
@@ -381,6 +489,7 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
     purifiers = _entity_ids(
         data["purifiers"] if "purifiers" in data else data.get("members"), "purifiers"
     )
+    humidifiers = _entity_ids(data.get("humidifiers"), "humidifiers")
     rise = data.get("rise") or {}
     if not isinstance(rise, Mapping):
         raise RoomError(ERR_INVALID, "rise must be an object")
@@ -406,6 +515,17 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         manual_pause_min=_int(data, "manual_pause_min", 30, 1, 1440),
         aq_mode=_aq_mode(data),
         member_speeds=_member_speeds(data, purifiers),
+        humidifiers=humidifiers,
+        hum_enabled=_bool(data, "hum_enabled", True),
+        hum_mode=_choice(data, "hum_mode", HUM_AUTO, HUM_MODES),
+        hum_target=_int(data, "hum_target", 50, *HUM_TARGET),
+        hum_steps=_hum_steps(data.get("hum_steps")),
+        mist_ranges=_mist_ranges(data.get("mist_ranges"), humidifiers),
+        warm_levels=_warm_levels(data.get("warm_levels"), humidifiers),
+        hum_hold_min=_int(data, "hum_hold_min", 2, 0, 240),
+        hum_turn_on=_bool(data, "hum_turn_on", True),
+        hum_respect_manual=_bool(data, "hum_respect_manual", True),
+        hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
     )
 
 
@@ -746,6 +866,78 @@ class LevelKeeper:
         elif self.since is None:
             self.since = now
         return result
+
+
+# ---- humidity ----
+
+
+def hum_level(deficit: float, steps: Sequence[float]) -> int:
+    """The level 1-4 for how far the room is below its target; 0 at or above it."""
+    if deficit <= 0:
+        return 0
+    return 1 + sum(1 for step in steps if deficit >= step)
+
+
+@dataclass(frozen=True)
+class HumidityEvaluation:
+    """What the room's humidity asks for now."""
+
+    humidity: float | None  # the room's combined humidity; None without a value
+    deficit: float | None  # % below the target (negative above it)
+    target: int  # the level asked for: 0 off (reached, or not yet 2 % below)
+
+
+class HumidityKeeper:
+    """The room's humidity level: up at once, down one level per hold time.
+
+    Off (0) at the target; from off, on again only once the room is 2 %
+    below it, so the humidifiers don't switch on and off around the target.
+    Without a humidity value it holds the level for one hold time, then lets
+    go (`released`).
+    """
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self.level = 0
+        self.since: float | None = None
+        self.released = True  # no value: the humidifiers are left as they are
+        self._no_data_since: float | None = None
+
+    def release(self) -> None:
+        """Manual or off: let go; back in Auto the level is taken at once."""
+        self.level = 0
+        self.since = None
+        self.released = True
+        self._no_data_since = None
+
+    def step(
+        self, config: RoomConfig, humidity: float | None, now: float, *, now_level: bool = False
+    ) -> HumidityEvaluation:
+        """Move the level for the room's humidity now (Auto)."""
+        hold_s = config.hum_hold_min * 60
+        if humidity is None:
+            if not self.released:
+                if self._no_data_since is None:
+                    self._no_data_since = now
+                if now - self._no_data_since >= hold_s:
+                    self.release()
+            return HumidityEvaluation(None, None, self.level)
+        self._no_data_since = None
+        self.released = False
+        deficit = config.hum_target - humidity
+        target = hum_level(deficit, config.hum_steps)
+        if self.level == 0 and deficit < HUM_START:
+            target = 0  # not started yet
+        if target == 0 or target > self.level or (now_level and target != self.level):
+            if target != self.level:
+                self.level = target
+                self.since = now
+        elif target < self.level and (self.since is None or now - self.since >= hold_s):
+            self.level -= 1
+            self.since = now
+        elif self.since is None:
+            self.since = now
+        return HumidityEvaluation(humidity, deficit, target)
 
 
 # ---- the room's AQI (US EPA) ----

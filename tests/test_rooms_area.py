@@ -94,6 +94,7 @@ async def test_room_in_an_area(hass: HomeAssistant, hass_ws_client: WebSocketGen
     assert msg["result"] == {
         "area_id": area.id,
         "purifiers": ["fan.living"],
+        "humidifiers": [],
         "sensors": [
             {"entity_id": "sensor.living_temperature", "type": "temperature", "picked": False},
             {"entity_id": "sensor.hall_humidity", "type": "humidity", "picked": True},
