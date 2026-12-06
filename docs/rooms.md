@@ -8,8 +8,10 @@ restart. They replace the purifier groups of 0.1.0.
 ## Devices and sensors
 
 * **Devices:** the purifiers and humidifiers of the area are offered; you pick
-  the ones the room runs. A humidifier can also be any `switch` or
-  `humidifier` entity, for example a smart plug: it is switched on and off.
+  the ones the room runs. That is every purifier on the device list: ours, the
+  ones a profile found (VeSync) and the ones mapped by hand, with their
+  sensors. A humidifier can also be any `switch` or `humidifier` entity, for
+  example a smart plug: it is switched on and off.
 * **Sensors:** each device brings its own, the area's temperature and
   humidity sensors are suggested, and you can add any other: PM1, PM2.5,
   PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. Only sensors with a
@@ -32,7 +34,9 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
   3), Fast one higher (at most 4), Normal as it is.
 * **Each purifier its own range:** a lowest and a highest step (Off, Sleep or
   a speed). Level 1 runs at the lowest, level 4 at the highest, levels 2 and 3
-  in between.
+  in between. A purifier with a Sleep preset can use it as its lowest step,
+  and a Turbo preset counts as its top speed, whatever their case (VeSync
+  names them `sleep` and `turbo`).
 * **No sensor value:** the room lets go, and each purifier keeps running as it
   is.
 

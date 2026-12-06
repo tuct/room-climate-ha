@@ -360,14 +360,33 @@ def _fan_view(state: State) -> tuple[Any, ...]:
     )
 
 
+def fan_preset(state: State, name: str) -> str | None:
+    """The fan's own preset of that name, case ignored ("Sleep" on ours, "sleep" on VeSync)."""
+    wanted = name.casefold()
+    return next(
+        (
+            p
+            for p in state.attributes.get(ATTR_PRESET_MODES) or []
+            if isinstance(p, str) and p.casefold() == wanted
+        ),
+        None,
+    )
+
+
+def _in_preset(state: State, name: str) -> bool:
+    """Whether the fan runs that preset now, case ignored."""
+    mode = state.attributes.get(ATTR_PRESET_MODE)
+    return isinstance(mode, str) and mode.casefold() == name.casefold()
+
+
 def _has_turbo(state: State) -> bool:
     """A Turbo preset (Everest Air): one speed above the fan's own."""
-    return PRESET_TURBO in (state.attributes.get(ATTR_PRESET_MODES) or [])
+    return fan_preset(state, PRESET_TURBO) is not None
 
 
 def has_sleep(state: State) -> bool:
     """A Sleep preset: the room can use it as a purifier's lowest step."""
-    return PRESET_SLEEP in (state.attributes.get(ATTR_PRESET_MODES) or [])
+    return fan_preset(state, PRESET_SLEEP) is not None
 
 
 def _fan_speeds(state: State) -> int:
@@ -380,7 +399,7 @@ def _current_speed(state: State) -> int:
     """The purifier's speed now (0 while off)."""
     if state.state != STATE_ON:
         return 0
-    if _has_turbo(state) and state.attributes.get(ATTR_PRESET_MODE) == PRESET_TURBO:
+    if _has_turbo(state) and _in_preset(state, PRESET_TURBO):
         return _fan_speeds(state)
     speeds = speed_count(state.attributes.get(ATTR_PERCENTAGE_STEP))
     percentage = state.attributes.get(ATTR_PERCENTAGE) or 0
@@ -390,7 +409,11 @@ def _current_speed(state: State) -> int:
 def _in_manual(state: State) -> bool:
     """In Manual, or a fan without modes."""
     presets = state.attributes.get(ATTR_PRESET_MODES) or []
-    return not presets or state.attributes.get(ATTR_PRESET_MODE) in (None, PRESET_MANUAL)
+    return (
+        not presets
+        or state.attributes.get(ATTR_PRESET_MODE) is None
+        or _in_preset(state, PRESET_MANUAL)
+    )
 
 
 def _at_speed(state: State, speed: int) -> bool:
@@ -398,7 +421,7 @@ def _at_speed(state: State, speed: int) -> bool:
     if state.state != STATE_ON or _current_speed(state) != speed:
         return False
     if _has_turbo(state) and speed == _fan_speeds(state):
-        return state.attributes.get(ATTR_PRESET_MODE) == PRESET_TURBO
+        return _in_preset(state, PRESET_TURBO)
     return _in_manual(state)
 
 
@@ -407,7 +430,7 @@ def _at_step(state: State, step: Step) -> bool:
     if step == STEP_OFF:
         return state.state == STATE_OFF
     if step == STEP_SLEEP:
-        return state.state == STATE_ON and state.attributes.get(ATTR_PRESET_MODE) == PRESET_SLEEP
+        return state.state == STATE_ON and _in_preset(state, PRESET_SLEEP)
     return isinstance(step, int) and _at_speed(state, step)
 
 
@@ -1597,13 +1620,15 @@ class RoomRunner:
             return
         if step == STEP_SLEEP:
             await self._async_call(
-                SERVICE_TURN_ON, {ATTR_ENTITY_ID: member, ATTR_PRESET_MODE: PRESET_SLEEP}
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: member, ATTR_PRESET_MODE: fan_preset(state, PRESET_SLEEP)},
             )
             return
         speed = int(step)
         if _has_turbo(state) and speed == speeds:
             await self._async_call(
-                SERVICE_TURN_ON, {ATTR_ENTITY_ID: member, ATTR_PRESET_MODE: PRESET_TURBO}
+                SERVICE_TURN_ON,
+                {ATTR_ENTITY_ID: member, ATTR_PRESET_MODE: fan_preset(state, PRESET_TURBO)},
             )
             return
         # a speed takes the levoit fan out of Auto / Sleep / Turbo into Manual
