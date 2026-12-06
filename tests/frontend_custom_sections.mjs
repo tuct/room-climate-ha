@@ -35,7 +35,10 @@ function panel(sections = []) {
   p._hass = { states: {}, entities: ENTITIES, calls: [] };
   for (const [entityId, [state, attributes]] of Object.entries(STATES))
     p._hass.states[entityId] = { entity_id: entityId, state, attributes };
+  // the stored record: a mapping the sections' save must keep
+  const stored = { kind: "purifier", roles: { "fan.fan": "fan.bedroom" }, options: {}, sections };
   p._hass.callWS = async (msg) => {
+    if (msg.type === "room_climate/device_store/get") return stored;
     p._hass.calls.push(msg);
     return { sections: msg.record.sections.map((s, i) => ({ id: s.id || `new${i}`, ...s })) };
   };
@@ -121,6 +124,8 @@ test("a new section: no title, then saved", async () => {
   const [call] = p._hass.calls;
   assert.equal(call.type, "room_climate/device_store/save");
   assert.equal(call.device_id, "dev1");
+  assert.deepEqual(call.record.roles, { "fan.fan": "fan.bedroom" }); // the mapping kept
+  assert.equal(call.record.kind, "purifier");
   assert.deepEqual(
     call.record.sections[0].rows.map((r) => r.entity_id),
     ["sensor.bedroom_uptime", "switch.bedroom_ion"],

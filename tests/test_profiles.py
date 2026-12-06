@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from custom_components.room_climate.const import KIND_HUMIDIFIER, KIND_PURIFIER
+from custom_components.room_climate.device_store import DeviceStore
 from custom_components.room_climate.profiles import profiles
 from custom_components.room_climate.profiles.levoit_esphome import (
     LevoitEsphome,
@@ -13,9 +14,9 @@ from homeassistant.core import HomeAssistant, State
 
 
 async def test_levoit_esphome_comes_first(hass: HomeAssistant) -> None:
-    found = profiles(hass)
+    found = profiles(hass, DeviceStore(hass))
     assert isinstance(found[0], LevoitEsphome)
-    assert [p.source for p in found] == ["levoit_esphome"]
+    assert [p.source for p in found] == ["levoit_esphome", "mapped"]
     assert found[0].integration == "esphome"
 
 

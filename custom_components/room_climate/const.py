@@ -12,6 +12,7 @@ KIND_HUMIDIFIER: Final = "humidifier"
 
 # Profiles: how a device became one of ours
 SOURCE_LEVOIT_ESPHOME: Final = "levoit_esphome"
+SOURCE_MAPPED: Final = "mapped"  # mapped by hand, from the device store
 
 # The ESPHome integration, and Levoit ESPHome, which gets Levoit units onto
 # ESPHome. Room Climate imports neither; it reads the registries and, when

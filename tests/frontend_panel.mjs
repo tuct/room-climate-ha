@@ -11,6 +11,7 @@ await import("../custom_components/room_climate/frontend/room-climate-panel.js")
 const BEDROOM = {
   id: "dev1",
   kind: "purifier",
+  source: "levoit_esphome",
   name: "bedroom-purifier",
   title: "Bedroom purifier",
   model: "CORE300S",
