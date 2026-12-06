@@ -105,6 +105,26 @@ async def test_room_heating(hass: HomeAssistant, hass_ws_client: WebSocketGenera
     assert thermostats[valve_id]["room_id"] is None
 
 
+async def test_the_cards_get_the_heating(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The room card: the room's thermostat and A/C units by their climate entities."""
+    client, area, units = await _office(hass, hass_ws_client)
+    vt_id, vt = units["vt"]
+    ac_id, ac = units["ac"]
+    room = {"area_id": area.id, "purifiers": [], "thermostat": vt_id, "ac_units": [ac_id]}
+    assert (await _call(client, {"type": "room_climate/rooms/save", "room": room}))["success"]
+    await _settle(hass)
+
+    msg = await _call(client, {"type": "room_climate/cards"})
+    (card_room,) = msg["result"]["rooms"]
+    assert card_room["thermostat"] == vt["climate"]
+    assert card_room["ac_units"] == [
+        {"entity_id": ac["climate"], "name": "Office AC", "target_step": None}
+    ]
+    assert card_room["entities"]["heating"] == "sensor.office_heating"
+
+
 async def test_one_room_each(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
     """A thermostat is in one room; without any the heating sensor goes."""
     client, area, units = await _office(hass, hass_ws_client)

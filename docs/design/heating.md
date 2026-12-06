@@ -1,6 +1,6 @@
 # Design: thermostats, A/C, windows and presence
 
-Status: draft for Room Climate 0.4.0. Builds on [devices](devices.md) (the
+Status: in Room Climate 0.4.0. Builds on [devices](devices.md) (the
 contract, profiles and mapping by hand) and [rooms](rooms.md). Ideas and
 questions go to the
 [discussion](https://github.com/tuct/levoit-esphome-ha/discussions/87).
@@ -337,7 +337,7 @@ Thermostats build on the device PRs in [devices.md](devices.md#prs-in-order):
    - the main thermostat and the A/C units, with suggestions;
    - readings as room temperature sensors (attribute sensors);
    - `sensor.<room>_heating`;
-   - the tile, the room's page and the history.
+   - the tile and the room's page (the history went to [Later](#later)).
 6. **A/C controls:** power, mode and the target, with the
    confirmation, on the device page and in the room.
 7. **The `bosch_shc` profile,** with a fixture from a real system.

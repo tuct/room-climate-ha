@@ -160,15 +160,27 @@ only its own kind: rooms, purifiers or humidifiers.
 ```yaml
 type: custom:room-climate-room-card
 area: living_room   # the room's area (or room: <its id>)
-show: [temperature, humidity, pm25, aqi]   # no key: all
-controls: [air_quality, humidity]          # default: both
+show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
+controls: [air_quality, humidity, ac]      # default: all three
 ```
 
 The room's values as tiles (temperature with its min and max), its AQI, and
 its two modes: Off, Manual, Quiet, Normal and Fast for the air quality, Off,
 Manual and Auto with the target for the humidity. A room without purifiers
 or humidifiers leaves that row out. At 1 row: the values and modes in one
-line.
+line, and *Heating* or *Cooling* while it does.
+
+- **heating:** a line with heating, cooling, idle or off, the reading and
+  the target, from the room's `sensor.<room>_heating`. It opens the main
+  thermostat's dialog.
+- **window, presence:** chips under the name: *Window open* while one is,
+  *Occupied* or *Empty*. Each opens its sensor's dialog.
+- **ac:** each A/C unit of the room with its state, a power button, its
+  modes and the target with − and +. The card controls the room's own A/C
+  units only.
+
+A room without a thermostat, A/C unit, window or presence sensor leaves
+those out.
 
 ### Purifier card
 
