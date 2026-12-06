@@ -124,7 +124,7 @@ revised in May 2024), from the room's combined PM2.5 and PM10:
   |---|---|---|---|---|
   | Level | 1 | 2 | 3 | 4 |
 
-  With PM2.5 that means thresholds of 9, 35.5 and 55.5.
+  With PM2.5 that means thresholds of 9.1, 35.5 and 55.5 (9.0 is still Good).
 
 ### Humidity
 
