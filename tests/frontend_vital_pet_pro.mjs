@@ -16,7 +16,7 @@ function petPro(states, model = "VITALPETPRO") {
     controls[key] = entityId;
     hass.states[entityId] = { entity_id: entityId, state, attributes };
   }
-  panel._page = { model, controls };
+  panel._page = { model, controls, options: { timer_needs_power: model === "VITALPETPRO" } };
   panel._hass = hass;
   return panel;
 }

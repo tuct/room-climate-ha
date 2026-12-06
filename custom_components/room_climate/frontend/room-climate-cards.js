@@ -88,8 +88,9 @@ const pickerFor = (kind, domain, integration) => {
 };
 
 // A purifier's fan as the cards show it. Turbo is a speed, also where the
-// device reports it as a mode (Everest Air); the Eleva's level 4 is Turbo.
-const fanView = (st, model) => {
+// device reports it as a mode (Everest Air); with the top_speed_turbo option
+// (the Eleva) its top speed is Turbo.
+const fanView = (st, topTurbo) => {
   const a = st?.attributes || {};
   const presets = a.preset_modes || [];
   const step = Number(a.percentage_step) || 25;
@@ -97,7 +98,7 @@ const fanView = (st, model) => {
   const speeds = Array.from({ length: count }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
   const turboMode = presets.includes("Turbo");
   if (turboMode) speeds.push({ value: "turbo", label: "Turbo" });
-  else if (model === "ELEVA300X" && count === 4) speeds[3].label = "Turbo";
+  else if (topTurbo) speeds[count - 1].label = "Turbo";
   const modes = presets.filter((p) => p !== "Turbo");
   const offline = !usable(st);
   const on = st?.state === "on";
@@ -330,7 +331,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
     const el = ev.target.closest("[data-act]");
     if (!el || el.disabled) return;
     const entity = this._config.entity;
-    const view = fanView(this._hass.states[entity], this._purifier?.model);
+    const view = fanView(this._hass.states[entity], this._purifier?.options?.top_speed_turbo);
     const act = el.dataset.act;
     if (act === "more") this._moreInfo(entity);
     else if (act === "power") this._call("fan", view.on ? "turn_off" : "turn_on", { entity_id: entity });
@@ -371,7 +372,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
     const hass = this._hass;
     const show = new Set(c.show || PURIFIER_SHOW);
     const controls = new Set(c.controls || PURIFIER_CONTROLS);
-    const v = fanView(st, p?.model);
+    const v = fanView(st, p?.options?.top_speed_turbo);
     const name = c.name || p?.title || st.attributes.friendly_name || c.entity;
     const pm = show.has("pm25") && p?.pm25 ? numberOf(hass.states[p.pm25]) : null;
     const aqi = show.has("aqi") && p?.aqi ? levelOf(numberOf(hass.states[p.aqi])) : null;
@@ -689,7 +690,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     const purifiers = this._snap?.purifiers || [];
     const members = (g.members || []).map((id) => {
       const p = purifiers.find((x) => x.entity_id === id);
-      const mv = fanView(hass.states[id], p?.model);
+      const mv = fanView(hass.states[id], p?.options?.top_speed_turbo);
       return {
         id,
         name: p?.title || hass.states[id]?.attributes?.friendly_name || id,
@@ -1627,7 +1628,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
       };
     }
     const p = r.p;
-    const v = fanView(hass.states[p.entity_id], p.model);
+    const v = fanView(hass.states[p.entity_id], p.options?.top_speed_turbo);
     return {
       id: p.entity_id,
       group: false,

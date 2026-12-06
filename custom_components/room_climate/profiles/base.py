@@ -37,6 +37,8 @@ class ClimateDevice:
     filter: str | None = None  # its filter life sensor
     humidifier: str | None = None  # Room Climate's humidifier entity of it
     update: str | None = None  # Levoit ESPHome's firmware update entity of it
+    # model behaviour that is no role (contract.OPTIONS): option -> on
+    options: Mapping[str, bool] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """For the panel."""
@@ -56,6 +58,7 @@ class ClimateDevice:
             "filter": self.filter,
             "humidifier": self.humidifier,
             "update": self.update,
+            "options": dict(self.options),
         }
 
 
