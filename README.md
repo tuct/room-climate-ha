@@ -4,8 +4,36 @@
 
 # Room Climate
 
-**Your air purifiers and humidifiers in Home Assistant, as purifiers and humidifiers.**<br>
-A page per device, dashboard cards, and groups that run a room's devices as one.
+Purifiers and humidifiers of any brand in Home Assistant as one kind of
+device: a device page with everything the unit can do, dashboard cards, and
+groups that run a room's devices together. Rooms, windows, heating and A/C
+come later.
+
+**Status: 0.1.0, the move.** Levoit units running the
+[tuct/levoit](https://github.com/tuct/levoit) ESPHome component are found
+by themselves. They get a page each, dashboard cards, a humidifier entity for
+the humidifiers, and purifier groups. Other brands come next.
+
+## Where it comes from
+
+The device pages, cards and groups were built in
+[Levoit ESPHome](https://github.com/tuct/levoit-esphome-ha), for Levoit units
+running the [tuct/levoit](https://github.com/tuct/levoit) ESPHome component.
+They move here, so they work for every brand, and Levoit ESPHome keeps what
+only it does: putting Levoit units on ESPHome and updating them.
+
+- **0.1.0** is the move itself: the same pages, cards and groups, for the
+  same Levoit devices. Existing groups, entities and dashboard cards come
+  along with their entity ids and history.
+- **0.2.0: rooms.** One per Home Assistant area: its air quality (Manual,
+  or Auto in Quiet, Normal or Fast), its humidity (Manual, or Auto with a
+  target) and its temperature in one place. Rooms replace the purifier
+  groups. See [docs/design/rooms.md](docs/design/rooms.md).
+- **After that:**
+  - **profiles,** which map known devices without a step by the user: Levoit
+    on VeSync first, then Xiaomi;
+  - **mapping by hand** for any other purifier or humidifier;
+  - **custom sections** on the device page.
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
@@ -255,10 +283,18 @@ questions go to the
 
 ## Documentation
 
-| Page | What is in it |
-|---|---|
-| [Sidebar page and dashboard cards](docs/pages.md) | The Devices tab, the device page with its history and settings, and the purifier, group, humidifier and list cards |
-| [Purifier groups](docs/groups.md) | Making a group, how *Auto* follows the air, and the group's entities |
-| [Entities](docs/entities.md) | The humidifier entity, and what Room Climate adds per device |
-| [Development](docs/development.md) | Tests |
-| [Design: devices and mapping](docs/design/devices.md) | The device contract, profiles, and what comes after 0.1.0 |
+[![Open your Home Assistant instance and open this repository in the Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tuct&repository=room-climate-ha&category=integration)
+
+Needs Home Assistant 2026.11 or newer. If Levoit ESPHome is installed, it
+needs to be 0.14 or newer.
+
+1. **Add the repository.** It is not in the default Marketplace catalog yet.
+   Use the button above, or go to **Settings → Marketplace → ⋮ → Custom
+   repositories**, enter `https://github.com/tuct/room-climate-ha` and pick
+   type *Integration*.
+2. **Install** *Room Climate* and restart Home Assistant.
+3. **Add the integration** under **Settings → Devices & services**, or here:
+
+   [![Add the Room Climate integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=room_climate)
+
+   *Room Climate* shows up in the sidebar.
