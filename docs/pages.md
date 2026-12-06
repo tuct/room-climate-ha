@@ -14,8 +14,9 @@ small photo of the model (from tuct/levoit; an outline drawing while it loads
 or where there is none), an air quality dot, power, the mode and the speed,
 PM2.5, AQI (the level 1–4 and its word, *1 Very good* to *4 Poor*) and the
 current CADR, the filter left, and the time left when a timer runs. Chips under
-the model show an update that is out (it opens Levoit ESPHome's *Updates &
-config*, see [Firmware updates](../README.md#firmware-updates)) and the purifier's group (tinted while
+the model show an update that is out (for our firmware it opens Levoit
+ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
+the profile that found the device (*VeSync*) and the purifier's group (tinted while
 the group runs it). Offline cards keep their controls, greyed out. Click a
 card for the device's page. With purifiers and humidifiers, each kind has a
 section of its own: *Air purifiers* first, then *Humidifiers*.
@@ -41,7 +42,7 @@ while it is on, as its ESP runs the timer and clears it at power off),
 *Display & panel*, *Self clean* (Vital Pet Pro: start or pause the pre-filter
 clean, and its time left; auto clean off, every day at a set time, or at that
 time once a set % of the filter is used since the last clean, with that use so
-far), *Filter* (life %, lifetime, reset) and *Info*. For
+far), *Filter* (life %, lifetime, reset), *Firmware* (see below) and *Info*. For
 the Core 200S / 300S / 400S / 600S, Vital 100S / 200S, Vital Pet Pro, Everest
 Air and Eleva 300X, and the humidifiers (below);
 other models link to Home Assistant's device page. It needs no Device Builder config: the settings are
@@ -75,6 +76,24 @@ Then:
 | *Filter* | life %, lifetime, reset | Superior 6000S |
 
 The night light stays a Home Assistant light entity; the page only calls it.
+
+### Firmware
+
+Every device with an update entity gets a *Firmware* section: up to date or
+an update available, the installed and the latest version with its release
+notes, and *Install*, or the progress while it installs. Room Climate never
+installs itself: *Install* calls `update.install` on the device's update
+entity, so its integration does the work.
+
+- **tuct/levoit firmware:** Levoit ESPHome's update entity. It builds the
+  update in the ESPHome Device Builder and installs it over the air; the
+  section links to its *Updates & config*. Without Levoit ESPHome the
+  section says where updates come from.
+- **VeSync:** its update entity only reports, so the section says to install
+  the update in the VeSync app.
+- **A device mapped by hand** without an update entity: an update-available
+  binary sensor and an install button do the same. A device that reports only
+  its version shows it under *Info*.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.1.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 

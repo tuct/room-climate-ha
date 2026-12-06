@@ -195,11 +195,14 @@ humidifying. A new target switches a running unit to the mode that follows it
 
 ### Firmware updates
 
-A device with an update out shows an *Update* chip on its card. Room Climate
-never installs firmware itself: for the tuct/levoit firmware,
+A device with an update out shows an *Update* chip on its card, and its page a
+*Firmware* section with the versions, the release notes and *Install*. Room
+Climate never installs firmware itself: *Install* calls the device's update
+entity. For the tuct/levoit firmware,
 [Levoit ESPHome](https://github.com/tuct/levoit-esphome-ha) builds the update
 in your ESPHome Device Builder and installs it over the air, and the chip
-opens its *Updates & config*.
+opens its *Updates & config*. VeSync's update entity only reports: the page
+says to install the update in the VeSync app.
 
 ## Coming from Levoit ESPHome
 
