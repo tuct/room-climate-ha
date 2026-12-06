@@ -67,6 +67,35 @@ HUMIDIFIER = (
 )
 
 
+# a heating circuit read through a gateway: no climate entity
+HEATING_CIRCUIT = (
+    (
+        "sensor",
+        "room_temperature",
+        {"original_device_class": "temperature", "original_name": "Room temperature"},
+        "20.5",
+        {"unit_of_measurement": "°C"},
+    ),
+    (
+        "sensor",
+        "flow_temperature",
+        {"original_device_class": "temperature", "original_name": "Flow temperature"},
+        "45",
+        {"unit_of_measurement": "°C"},
+    ),
+    ("number", "setpoint", {"original_name": "Room setpoint"}, "21", {"unit_of_measurement": "°C"}),
+    ("number", "offset", {"original_name": "Sensor offset"}, "0", {"unit_of_measurement": "°C"}),
+    (
+        "binary_sensor",
+        "burner",
+        {"original_device_class": "running", "original_name": "Burner"},
+        "on",
+        {},
+    ),
+    ("sensor", "operating_mode", {"original_name": "Operating mode"}, "auto", {}),
+)
+
+
 def a_device(
     hass: HomeAssistant, name: str, entities: tuple, integration: str = "xiaomi_miot"
 ) -> tuple[str, dict[str, str]]:
@@ -145,6 +174,18 @@ async def test_a_humidifier_suggests_its_roles(hass: HomeAssistant) -> None:
     assert "humidifier.humidifier" not in suggest(hass, device_id, "purifier")["roles"]
 
 
+async def test_a_heating_circuit_suggests_a_thermostat(hass: HomeAssistant) -> None:
+    device_id, ids = a_device(hass, "Circuit", HEATING_CIRCUIT, "ems_esp")
+    found = suggest(hass, device_id)
+    assert found["kind"] == "thermostat"
+    assert found["roles"] == {
+        "sensor.current_temperature": ids["room_temperature"],  # the room's, not the flow
+        "number.target_temperature": ids["setpoint"],  # not the offset
+        "binary_sensor.heating": ids["burner"],
+        "sensor.mode": ids["operating_mode"],
+    }
+
+
 def test_guess_kind(hass: HomeAssistant) -> None:
     ent_reg = er.async_get(hass)
     fan = ent_reg.async_get_or_create("fan", "x", "1")
@@ -153,6 +194,11 @@ def test_guess_kind(hass: HomeAssistant) -> None:
     assert guess_kind([fan]) == "purifier"
     assert guess_kind([mist]) == "humidifier"
     assert guess_kind([fan, hum]) == "humidifier"
+    climate = ent_reg.async_get_or_create("climate", "x", "4")
+    setpoint = ent_reg.async_get_or_create("number", "x", "5", unit_of_measurement="°C")
+    assert guess_kind([climate]) == "thermostat"
+    assert guess_kind([setpoint]) == "thermostat"
+    assert guess_kind([fan, setpoint]) == "purifier"  # a fan's device stays one
 
 
 async def test_the_devices_that_can_be_mapped(

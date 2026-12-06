@@ -227,3 +227,74 @@ test("a mapped device's page links to its editor", () => {
   p._page = { id: "x1", source: "levoit_esphome", controls: {} };
   assert.equal(p._profileNotice(), "");
 });
+
+const THERMO_CONTRACT = {
+  ...CONTRACT,
+  roles: [
+    ...CONTRACT.roles,
+    { key: "sensor.current_temperature", label: "Current Temperature", domain: "sensor", kinds: ["thermostat"], section: "heating", meaning: "Its reading." },
+    { key: "number.target_temperature", label: "Target Temperature", domain: "number", kinds: ["thermostat"], section: "heating", meaning: "Its target." },
+  ],
+  required: { ...CONTRACT.required, thermostat: [["climate.climate"], ["sensor.current_temperature", "number.target_temperature"]] },
+  options: {
+    ...CONTRACT.options,
+    type: { kinds: ["thermostat"], meaning: "Heating or A/C.", values: ["heating", "ac"], default: "heating" },
+    target_step: { kinds: ["thermostat"], meaning: "Its step.", values: [null, 0.1, 0.5, 1], default: null },
+  },
+  sections: { ...CONTRACT.sections, heating: "Heating" },
+};
+
+function thermoPanel(devices = []) {
+  const p = panel(devices);
+  const call = p._hass.callWS;
+  p._hass.callWS = async (msg) => {
+    if (msg.type === "room_climate/mapping/contract") return THERMO_CONTRACT;
+    if (msg.type === "room_climate/mapping/suggest" && msg.kind === "thermostat") {
+      p.calls.push(msg);
+      return {
+        device_id: "x1", title: "Heating circuit", kind: "thermostat",
+        roles: { "sensor.current_temperature": "sensor.hc_flow", "number.target_temperature": "number.hc_set" },
+        candidates: { "sensor.current_temperature": ["sensor.hc_flow"], "number.target_temperature": ["number.hc_set"] },
+        entities: [
+          { entity_id: "sensor.hc_flow", domain: "sensor", name: "Room temperature" },
+          { entity_id: "number.hc_set", domain: "number", name: "Setpoint" },
+        ],
+      };
+    }
+    return call(msg);
+  };
+  return p;
+}
+
+test("a thermostat by hand: the kind, its roles, its options as choices", async () => {
+  const p = thermoPanel();
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  assert.match(p._mapEditor(), /data-action="map-kind" data-kind="thermostat">Thermostat</);
+  p._mapSetKind("thermostat");
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(p._map.draft.kind, "thermostat");
+  assert.deepEqual(p._mapMissing(), []);
+  const html = p._mapEditor();
+  assert.match(html, /data-map-role="number\.target_temperature"/);
+  assert.match(html, /data-map-option="room_level"/);
+  assert.match(html, /data-map-choice="type"[^>]*><option value="&quot;heating&quot;" selected>Heating<\/option><option value="&quot;ac&quot;">A\/C unit/);
+  assert.match(html, /data-map-choice="target_step"[^>]*><option value="null" selected>Its own<\/option><option value="0.1">0.1/);
+  // a choice is kept as its value
+  const select = { matches: (q) => q === "select[data-map-choice]", dataset: { mapChoice: "target_step" }, value: "0.5", blur() {} };
+  p._view = "mapedit";
+  await p._onChange({ target: select });
+  assert.equal(p._map.draft.options.target_step, 0.5);
+  await p._mapSave();
+  const save = p.calls.find((c) => c.type === "room_climate/device_store/save");
+  assert.equal(save.record.kind, "thermostat");
+  assert.deepEqual(save.record.roles, { "sensor.current_temperature": "sensor.hc_flow", "number.target_temperature": "number.hc_set" });
+  assert.equal(save.record.options.target_step, 0.5);
+});
+
+test("the devices to map name a thermostat", async () => {
+  const p = panel();
+  p._mapList = { devices: [{ device_id: "x2", title: "Heating circuit", kind: "thermostat", mapped: false }], at: Date.now() };
+  assert.match(p._mapAddView(), /<span class="chip">Thermostat<\/span>/);
+});

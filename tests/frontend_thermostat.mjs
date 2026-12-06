@@ -135,9 +135,9 @@ test("a thermostat's page: hero, heating, valve and info; nothing to set", () =>
   assert.match(html, /<h2>Info<\/h2>/);
   assert.match(html, /climate\.office/);
   assert.match(html, /data-path="\/config\/devices\/device\/t1"/);
-  // the climate profile's notice, without a mapping editor (thermostats are not mapped by hand yet)
+  // the climate profile's notice, with its corrections
   assert.match(html, /Found by the <b>Climate<\/b> profile/);
-  assert.doesNotMatch(html, /Correct the mapping/);
+  assert.match(html, /data-path="\/room-climate\/devices\/map\/t1">Correct the mapping/);
   assert.doesNotMatch(html, /data-action="svc"/);
   // no purifier sections
   assert.doesNotMatch(html, /Automatic|Sleep|Filter/);

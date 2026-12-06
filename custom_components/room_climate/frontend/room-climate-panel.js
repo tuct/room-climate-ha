@@ -67,7 +67,21 @@ const profileName = (source) => PROFILE_NAMES[source] || source;
 // where a profile's devices install firmware an integration cannot install
 const PROFILE_APPS = { levoit_vesync: "the VeSync app", xiaomi: "the Mi Home app" };
 // the device options (contract.OPTIONS) as the mapping editor names them
-const OPTION_LABELS = { top_speed_turbo: "Top speed is Turbo", timer_needs_power: "Timer needs power" };
+const OPTION_LABELS = {
+  top_speed_turbo: "Top speed is Turbo",
+  timer_needs_power: "Timer needs power",
+  type: "Type",
+  room_level: "Controls the whole room",
+  target_step: "Target step",
+};
+// a choice's words in the mapping editor (null: the entity's own)
+const OPTION_VALUE_LABELS = { heating: "Heating", ac: "A/C unit" };
+const optionValueLabel = (key, value) =>
+  value == null ? (key === "target_step" ? "Its own" : "—") : OPTION_VALUE_LABELS[value] || String(value);
+// the kinds of devices, as the page names them
+const KIND_NAMES = { purifier: "Purifier", humidifier: "Humidifier", thermostat: "Thermostat" };
+const kindName = (kind) => KIND_NAMES[kind] || KIND_NAMES.purifier;
+const kindTile = (kind) => (kind === "humidifier" ? "humidifier" : kind === "thermostat" ? "thermostat" : null);
 // UpdateEntityFeature.INSTALL
 const UPDATE_INSTALL = 1;
 const byProfile = (source) => !!source && source !== "levoit_esphome" && source !== "mapped";
@@ -1150,6 +1164,12 @@ class RoomClimatePanel extends HTMLElement {
       }
       if (t.matches?.("input[data-map-option]")) {
         this._map.draft.options = { ...this._map.draft.options, [t.dataset.mapOption]: t.checked };
+        this._render();
+        return;
+      }
+      if (t.matches?.("select[data-map-choice]")) {
+        this._map.draft.options = { ...this._map.draft.options, [t.dataset.mapChoice]: JSON.parse(t.value) };
+        t.blur();
         this._render();
         return;
       }
@@ -4053,8 +4073,8 @@ class RoomClimatePanel extends HTMLElement {
 
   _addDeviceCard() {
     return `<div class="card add-device">
-      <div><b>A purifier or humidifier of another brand?</b>
-        <div class="hint">Map its entities by hand: it gets a page, cards and a place in rooms.</div></div>
+      <div><b>A purifier, humidifier or heating of another brand?</b>
+        <div class="hint">Map its entities by hand: it gets a page, cards and a place in rooms. Thermostats and A/C units with a climate entity are found by themselves.</div></div>
       <button class="btn" data-action="navigate" data-path="${esc(`${this._devicesPath}/add`)}">${icon("plus")}<span>Add a device</span></button>
     </div>`;
   }
@@ -4078,17 +4098,17 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="card empty"><p class="bad">${esc(list.error)}</p><button class="btn" data-action="map-retry">Try again</button></div>`;
     if (!list.devices.length)
       return `<div class="card empty"><p>No device to map.</p>
-        <p class="muted">A device can be mapped when it has a fan or a humidifier entity and no profile maps it already.</p></div>`;
+        <p class="muted">A device can be mapped when it has a fan or a humidifier entity, or a temperature it can be set to, and no profile maps it already.</p></div>`;
     const areas = this._hass?.areas || {};
     const row = (d) => `<div class="mem map-dev" role="link" tabindex="0" data-action="navigate" data-path="${esc(
       `${this._devicesPath}/map/${encodeURIComponent(d.device_id)}`,
     )}">
-        <span class="dev-tile">${deviceTile(d.kind === "humidifier" ? "humidifier" : null, null)}</span>
+        <span class="dev-tile">${deviceTile(kindTile(d.kind), null)}</span>
         <span class="mem-text"><b>${esc(d.title)}</b><span class="hint">${esc(
           [d.integration, [d.manufacturer, d.model].filter(Boolean).join(" "), areas[d.area_id]?.name].filter(Boolean).join(" · "),
         )}</span></span>
         ${d.mapped ? `<span class="chip info">Mapped</span>` : ""}
-        <span class="chip">${d.kind === "humidifier" ? "Humidifier" : "Purifier"}</span>
+        <span class="chip">${esc(kindName(d.kind))}</span>
       </div>`;
     const mapped = list.devices.filter((d) => d.mapped);
     const others = list.devices.filter((d) => !d.mapped);
@@ -4096,7 +4116,7 @@ class RoomClimatePanel extends HTMLElement {
       mapped.length ? `<div class="card section"><div class="sec-head"><h2>Mapped by hand</h2></div>${mapped.map(row).join("")}</div>` : ""
     }${
       others.length
-        ? `<div class="card section"><div class="sec-head"><div><h2>Devices to map</h2><div class="hint">Their fan or humidifier entity makes them a candidate. Pick one, then check what each entity is.</div></div></div>${others
+        ? `<div class="card section"><div class="sec-head"><div><h2>Devices to map</h2><div class="hint">Their fan or humidifier entity, or a temperature to set, makes them a candidate. Pick one, then check what each entity is.</div></div></div>${others
             .map(row)
             .join("")}</div>`
         : ""
@@ -4233,25 +4253,39 @@ class RoomClimatePanel extends HTMLElement {
       )
       .join("");
     const kindSeg = m.profile
-      ? `<span class="chip">${d.kind === "humidifier" ? "Humidifier" : "Purifier"}</span>`
+      ? `<span class="chip">${esc(kindName(d.kind))}</span>`
       : `<div class="segs" role="group" aria-label="Kind">${[
           ["purifier", "Purifier"],
           ["humidifier", "Humidifier"],
+          ["thermostat", "Thermostat"],
         ]
           .map(
             ([k, label]) =>
               `<button class="seg${d.kind === k ? " on" : ""}" aria-pressed="${d.kind === k}" data-action="map-kind" data-kind="${k}">${label}</button>`,
           )
           .join("")}</div>`;
-    // the kind's on / off options (a thermostat's are not mapped by hand yet)
+    // the kind's options: on / off ones as a tick, the others as a choice
+    const flag = (o) => o.values.length === 2 && o.values.every((v) => typeof v === "boolean");
     const options = Object.entries(m.contract.options)
-      .filter(([, o]) => o.kinds.includes(d.kind) && o.values.length === 2 && o.values.every((v) => typeof v === "boolean"))
-      .map(
-        ([key, o]) =>
-          `<label class="mem"><input type="checkbox" data-map-option="${esc(key)}" ${d.options[key] ? "checked" : ""}><span class="mem-text"><b>${esc(
+      .filter(([, o]) => o.kinds.includes(d.kind))
+      .map(([key, o]) => {
+        if (flag(o))
+          return `<label class="mem"><input type="checkbox" data-map-option="${esc(key)}" ${d.options[key] ? "checked" : ""}><span class="mem-text"><b>${esc(
             OPTION_LABELS[key] || key,
-          )}</b><span class="hint">${esc(o.meaning)}</span></span></label>`,
-      )
+          )}</b><span class="hint">${esc(o.meaning)}</span></span></label>`;
+        const value = key in d.options ? d.options[key] : o.default;
+        const choices = o.values
+          .map(
+            (v) =>
+              `<option value="${esc(JSON.stringify(v))}"${v === value ? " selected" : ""}>${esc(optionValueLabel(key, v))}</option>`,
+          )
+          .join("");
+        return `<div class="setting"><div class="s-label">${esc(OPTION_LABELS[key] || key)}<div class="hint">${esc(
+          o.meaning,
+        )}</div></div><div class="s-control"><select class="inp sm" data-map-choice="${esc(key)}" aria-label="${esc(
+          OPTION_LABELS[key] || key,
+        )}">${choices}</select></div></div>`;
+      })
       .join("");
     const unused = m.suggestion.entities.filter((e) => !Object.values(d.roles).includes(e.entity_id)).length;
     return `${
@@ -4600,9 +4634,7 @@ class RoomClimatePanel extends HTMLElement {
   // maybe the old record of a unit that runs ESPHome now
   _profileNotice() {
     const page = this._page;
-    // thermostats are not mapped by hand yet: no editor for them
-    const edit =
-      page?.id && page.kind !== "thermostat"
+    const edit = page?.id
       ? `<button class="btn text" data-action="navigate" data-path="${esc(
           `${this._devicesPath}/map/${encodeURIComponent(page.id)}`,
         )}">${page.source === "mapped" ? "Edit the mapping" : "Correct the mapping"}</button>`
