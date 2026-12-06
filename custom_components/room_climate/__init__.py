@@ -23,6 +23,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import rooms_websocket, websocket
 from .const import DOMAIN, SIGNAL_INDEX
+from .device_store import DeviceStore
 from .devices import DeviceIndex
 from .handover import ISSUE_LEVOIT_TOO_OLD, async_check_levoit, async_take_over
 from .panel import (
@@ -37,11 +38,12 @@ from .rooms import RoomManager, async_migrate_ids
 
 @dataclass
 class RoomClimateData:
-    """What the entry runs: the devices, the rooms and the devices' photos."""
+    """What the entry runs: the devices, the rooms, the devices' photos and their records."""
 
     index: DeviceIndex
     rooms: RoomManager
     photos: Photos
+    store: DeviceStore
 
 
 type RoomClimateConfigEntry = ConfigEntry[RoomClimateData]
@@ -85,7 +87,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     rooms = RoomManager(hass, entry, index)
     await rooms.async_load()
     photos = Photos(hass)
-    entry.runtime_data = RoomClimateData(index, rooms, photos)
+    store = DeviceStore(hass)
+    await store.async_load()
+    entry.runtime_data = RoomClimateData(index, rooms, photos, store)
+    entry.async_on_unload(store.async_follow_devices())
 
     async def _start(_hass: HomeAssistant) -> None:
         index.async_start()
