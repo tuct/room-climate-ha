@@ -158,8 +158,38 @@ def rooms_snapshot(manager: RoomManager, *, legacy: bool = False) -> dict[str, A
     return {
         "rooms": rooms,
         "purifiers": purifiers,
+        "humidifiers": _humidifiers(manager),
         "dismissed_areas": list(manager.dismissed_areas),
     }
+
+
+@callback
+def _humidifiers(manager: RoomManager) -> list[dict[str, Any]]:
+    """Every Levoit humidifier that can be in a room: its mist levels and sensors."""
+    hass = manager.hass
+    data = entry_data(hass)
+    found = []
+    for unit in sorted(manager.humidifiers().values(), key=lambda h: h.title.lower()):
+        room = manager.room_of(unit.entity_id)
+        fan = hass.states.get(unit.fan) if unit.fan else None
+        found.append(
+            {
+                "entity_id": unit.entity_id,
+                "name": unit.name,
+                "title": unit.title,
+                "model": unit.model,
+                "photo_url": data.photos.url(unit.model) if data else None,
+                "device_id": unit.device_id,
+                "area_id": unit.area_id,
+                "fan": unit.fan,
+                "speeds": speeds_of(hass, unit.fan) if unit.fan else 0,
+                "sleep": bool(fan and has_sleep(fan)),
+                "warm": unit.warm is not None,
+                "sensors": [{"entity_id": s.entity_id, "type": s.type} for s in unit.sensors],
+                "room_id": room.id if room else None,
+            }
+        )
+    return found
 
 
 type Handler = Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any]], Any]
