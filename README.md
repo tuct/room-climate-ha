@@ -92,8 +92,10 @@ closed and after a restart.
   (very good) through good, moderate and bad to 4 (hazardous). *Quiet*,
   *Normal* and *Fast* pick what the purifiers do about it: a level from 1 to
   5, which each purifier spreads over its own speeds. Normal runs very good air
-  at level 1 and hazardous at 5, Quiet one level lower, Fast one higher. A fast
-  rise in PM2.5 counts as hazardous.
+  at level 1 and hazardous at 5, Quiet one level lower, Fast one higher. The
+  top speed is for level 5 only: hazardous air in Normal, bad and hazardous
+  in Fast, never in Quiet, which starts at Sleep. A fast rise in PM2.5 counts
+  as hazardous.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a
   Versatile or Better Thermostat, a valve) and its A/C units. The room
   shows whether it heats or cools, the reading and the target; the A/C

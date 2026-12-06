@@ -78,14 +78,14 @@ def _steps(speeds: int, sleep: bool, lowest=1, highest=None) -> list:
 @pytest.mark.parametrize(
     ("speeds", "expected"),
     [
-        (4, [1, 2, 3, 4, 4]),  # Core600S, Vital200S; Eleva 300X: 1, 2, 3, Turbo; Everest + Turbo
-        (3, [1, 2, 3, 3, 3]),  # Core200S, Core300S
-        (2, [1, 2, 2, 2, 2]),
+        (4, [1, 2, 3, 3, 4]),  # Core600S, Vital200S; Eleva 300X: 1, 2, 3, Turbo; Everest + Turbo
+        (3, [1, 2, 2, 2, 3]),  # Core200S, Core300S
+        (2, [1, 1, 1, 1, 2]),
         (1, [1, 1, 1, 1, 1]),
     ],
 )
 def test_member_step_default(speeds: int, expected: list[int]) -> None:
-    """Speed 1 to the fastest: with fewer speeds than levels the top ones stay at the fastest."""
+    """Speed 1 to the fastest: the fastest only at level 5, the levels below one step each."""
     assert _steps(speeds, True) == expected
     assert member_step(0, speeds, True, MemberSpeeds()) is None  # level 0: let go
 
@@ -98,30 +98,56 @@ def test_member_step_off_and_sleep() -> None:
     assert _steps(4, True, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
     assert _steps(6, False, STEP_OFF) == [STEP_OFF, 2, 3, 5, 6]
     assert _steps(6, True, STEP_SLEEP) == [STEP_SLEEP, 2, 4, 5, 6]
-    # as many steps as levels or fewer: one each, the rest at the highest
+    # as many steps as levels or fewer: one each, the highest at level 5 only
     assert _steps(4, False, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
     assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3, 4]
     assert _steps(4, True, STEP_OFF, 3) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
-    assert _steps(3, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3, 3]
-    assert _steps(4, True, STEP_OFF, 2) == [STEP_OFF, STEP_SLEEP, 1, 2, 2]
-    assert _steps(3, True, STEP_SLEEP, 2) == [STEP_SLEEP, 1, 2, 2, 2]
-    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1, 1]
-    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, 1, 1, 1]
+    assert _steps(3, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 2, 3]
+    assert _steps(4, True, STEP_OFF, 2) == [STEP_OFF, STEP_SLEEP, 1, 1, 2]
+    assert _steps(3, True, STEP_SLEEP, 2) == [STEP_SLEEP, 1, 1, 1, 2]
+    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, 1]
+    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, 1]
 
 
 def test_member_step_over_humidity_levels() -> None:
     """A humidifier's mist spreads the 4 humidity levels, not the room's 5."""
     rng = MemberSpeeds()
-    assert [member_step(level, 9, False, rng, 4) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
-    assert [member_step(level, 3, False, rng, 4) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]
+
+    def mist(level: int, speeds: int) -> object:
+        return member_step(level, speeds, False, rng, 4, top_alone=False)
+
+    assert [mist(level, 9) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
+    assert [mist(level, 3) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]  # the rest at the highest
 
 
 def test_member_step_narrowed() -> None:
     """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
-    assert _steps(3, False, STEP_SLEEP) == [1, 2, 3, 3, 3]
-    assert _steps(3, True, 2, 6) == [2, 3, 3, 3, 3]
+    assert _steps(3, False, STEP_SLEEP) == [1, 2, 2, 2, 3]
+    assert _steps(3, True, 2, 6) == [2, 2, 2, 2, 3]
     assert _steps(3, True, 4) == [3, 3, 3, 3, 3]
-    assert _steps(4, True, 2, 3) == [2, 3, 3, 3, 3]
+    assert _steps(4, True, 2, 3) == [2, 2, 2, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("speeds", "quiet", "normal", "fast"),
+    [
+        # Core300S (3 speeds and Sleep): Quiet from Sleep, never 3
+        (3, [STEP_SLEEP, STEP_SLEEP, 1, 2, 2], [1, 2, 2, 2, 3], [2, 2, 2, 3, 3]),
+        # Core600S (4 speeds and Sleep)
+        (4, [STEP_SLEEP, STEP_SLEEP, 1, 2, 3], [1, 2, 3, 3, 4], [2, 3, 3, 4, 4]),
+        # 6 speeds: spread
+        (6, [STEP_SLEEP, STEP_SLEEP, 2, 4, 5], [1, 3, 4, 5, 6], [3, 4, 5, 6, 6]),
+    ],
+)
+def test_the_profiles_and_the_top_speed(speeds: int, quiet: list, normal: list, fast: list) -> None:
+    """Air quality 0-4: Quiet never runs the top speed, Normal for hazardous, Fast from bad."""
+    rng = MemberSpeeds()
+    for mode, expected in ((AQ_QUIET, quiet), (AQ_NORMAL, normal), (AQ_FAST, fast)):
+        steps = [
+            member_step(profile_level(q, mode), speeds, True, rng, quiet=mode == AQ_QUIET)
+            for q in range(5)
+        ]
+        assert steps == expected, mode
 
 
 def test_speed_count() -> None:

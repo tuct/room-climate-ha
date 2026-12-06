@@ -446,7 +446,7 @@ def mist_step(state: State | None, level: int, rng: MemberSpeeds) -> int | None:
     values = mist_values(state)
     if not values or level <= 0:
         return None
-    step = member_step(level, len(values), False, rng, HUM_MAX_LEVEL)
+    step = member_step(level, len(values), False, rng, HUM_MAX_LEVEL, top_alone=False)
     return step if isinstance(step, int) else None
 
 
@@ -548,7 +548,9 @@ def step_of(hass: HomeAssistant, config: RoomConfig, member: str, level: int) ->
     state = hass.states.get(member)
     speeds = _fan_speeds(state) if state else speed_count(None)
     sleep = has_sleep(state) if state else False
-    return member_step(level, speeds, sleep, config.speeds_of(member))
+    return member_step(
+        level, speeds, sleep, config.speeds_of(member), quiet=config.aq_mode == AQ_QUIET
+    )
 
 
 class RoomManager:
@@ -1275,7 +1277,12 @@ class RoomManager:
                 step = None
             else:
                 step = member_step(
-                    level, _fan_speeds(state), has_sleep(state), config.mist_of(unit), HUM_MAX_LEVEL
+                    level,
+                    _fan_speeds(state),
+                    has_sleep(state),
+                    config.mist_of(unit),
+                    HUM_MAX_LEVEL,
+                    top_alone=False,
                 )
             result.append(
                 {
@@ -1864,7 +1871,12 @@ class RoomRunner:
             STEP_OFF
             if level == 0
             else member_step(
-                level, _fan_speeds(state), has_sleep(state), config.mist_of(unit), HUM_MAX_LEVEL
+                level,
+                _fan_speeds(state),
+                has_sleep(state),
+                config.mist_of(unit),
+                HUM_MAX_LEVEL,
+                top_alone=False,
             )
         )
         if step is None:
@@ -1908,7 +1920,13 @@ class RoomRunner:
         if not is_on and not self.config.turn_on and member not in self._targets:
             return
         speeds = _fan_speeds(state)
-        step = member_step(level, speeds, has_sleep(state), self.config.speeds_of(member))
+        step = member_step(
+            level,
+            speeds,
+            has_sleep(state),
+            self.config.speeds_of(member),
+            quiet=self.config.aq_mode == AQ_QUIET,
+        )
         if step is None:
             return
         self._targets[member] = step

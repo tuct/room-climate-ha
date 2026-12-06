@@ -47,10 +47,21 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
   The level goes up at once and down one step per hold time (2 minutes); a
   fast rise in PM2.5 counts as hazardous.
 * **Each purifier its own range:** a lowest and a highest step (Off, Sleep or
-  a speed). Level 1 runs at the lowest, level 5 at the highest, levels 2 to 4
-  in between. A purifier with a Sleep preset can use it as its lowest step,
-  and a Turbo preset counts as its top speed, whatever their case (VeSync
-  names them `sleep` and `turbo`).
+  a speed). Level 1 runs at the lowest, levels 2 to 4 in between, and only
+  level 5 at the highest. So the top speed is for hazardous air in Normal,
+  for bad and hazardous air in Fast, and never in Quiet. A Core300S (Sleep
+  and 3 speeds) runs:
+
+  | Air quality | Very good | Good | Moderate | Bad | Hazardous |
+  |---|---|---|---|---|---|
+  | Quiet | Sleep | Sleep | 1 | 2 | 2 |
+  | Normal | 1 | 2 | 2 | 2 | 3 |
+  | Fast | 2 | 2 | 2 | 3 | 3 |
+
+  Quiet starts at Sleep on a purifier that has it, below a lowest speed. A
+  purifier with a Sleep preset can use it as its lowest step in every
+  profile, and a Turbo preset counts as its top speed, whatever their case
+  (VeSync names them `sleep` and `turbo`).
 * **No sensor value:** the room lets go, and each purifier keeps running as it
   is.
 

@@ -391,32 +391,41 @@ const memberLadder = (p) => [
   ...Array.from({ length: Math.max(1, p?.speeds || 4) }, (_, i) => i + 1),
 ];
 // a device's lowest and highest step as the room uses them: Sleep without the
-// preset is speed 1, a speed above its fastest is its fastest
-const memberRange = (p, rng) => {
+// preset is speed 1, a speed above its fastest is its fastest; Quiet starts at
+// Sleep where the device has it
+const memberRange = (p, rng, { quiet = false } = {}) => {
   const ladder = memberLadder(p);
   const top = ladder[ladder.length - 1];
   const high = Math.min(rng?.highest || top, top);
   let low = rng?.lowest ?? 1;
   if (low === "sleep" && !p?.sleep) low = 1;
+  if (quiet && p?.sleep && typeof low === "number") low = "sleep";
   if (typeof low === "number") low = Math.min(low, high);
   return { ladder, low, high };
 };
 // a step's speed, doubled: Off 0, Sleep 1 (speed 0.5), speed n 2n
 const stepValue = (s) => (s === "off" ? 0 : s === "sleep" ? 1 : 2 * s);
 // a device's step for a level, lowest at 1 and highest at the last (as
-// rooms_logic.member_step): a room's level 1-5, a humidity level 1-4. Up to as
-// many steps as levels one per level, the rest at the highest; more spread
-// evenly by speed and rounded up, bigger jumps on the left
-const memberStep = (level, p, rng, levels = MAX_LEVEL) => {
+// rooms_logic.member_step): a room's level 1-5, a humidity level 1-4. A
+// purifier (topAlone) runs its highest at the last level only, the levels
+// below one step each; a humidifier's mist: up to as many steps as levels one
+// per level, the rest at the highest. More steps spread evenly by speed and
+// rounded up, bigger jumps on the left
+const memberStep = (level, p, rng, levels = MAX_LEVEL, { topAlone = true, quiet = false } = {}) => {
   if (level <= 0) return null;
-  const { ladder, low, high } = memberRange(p, rng);
+  const { ladder, low, high } = memberRange(p, rng, { quiet });
   const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
   const i = Math.min(level, levels) - 1;
-  if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
+  if (topAlone && steps.length > 1) {
+    if (i === levels - 1) return steps[steps.length - 1];
+    const below = steps.slice(0, -1);
+    if (below.length <= levels - 1) return below[Math.min(i, below.length - 1)];
+  } else if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
   const v0 = stepValue(steps[0]);
   const gaps = levels - 1;
   const target = v0 * gaps + i * (stepValue(steps[steps.length - 1]) - v0);
-  return steps.find((s) => stepValue(s) * gaps >= target);
+  const step = steps.find((s) => stepValue(s) * gaps >= target);
+  return topAlone && step === steps[steps.length - 1] && i < levels - 1 ? steps[steps.length - 2] : step;
 };
 // a data-value attribute: true / false, a number, or text
 const parseValue = (text) =>
@@ -3346,7 +3355,12 @@ class RoomClimatePanel extends HTMLElement {
         }</span></div>
           <div><select class="inp sm" data-member-lo="${esc(p.entity_id)}" aria-label="Lowest step of ${esc(p.title)}">${lows.join("")}</select></div>
           <div><select class="inp sm" data-member-hi="${esc(p.entity_id)}" aria-label="Highest speed of ${esc(p.title)}">${highs.join("")}</select></div>
-          ${ROOM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._stepLabel(p, memberStep(l, p, rng)))}</div>`).join("")}`;
+          ${ROOM_LEVELS.map(
+            (l) =>
+              `<div class="${l === now ? "cur" : ""}">${
+                mode === "quiet" && l === MAX_LEVEL ? "—" : esc(this._stepLabel(p, memberStep(l, p, rng, MAX_LEVEL, { quiet: mode === "quiet" })))
+              }</div>`,
+          ).join("")}`;
       })
       .join("");
     const speeds = `<div class="card section">
@@ -3355,7 +3369,7 @@ class RoomClimatePanel extends HTMLElement {
       <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:${ROOM_LEVELS.length + 2}"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
         (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}</div>`,
       ).join("")}${mapRows}</div></div>
-      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed, for level ${MAX_LEVEL}; the levels in between are spread across that range. Which level runs for which air quality is up to the profile, below.</div>
+      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed, for level ${MAX_LEVEL} only; the levels in between are spread below it. Which level runs for which air quality is up to the profile, below: Normal reaches level ${MAX_LEVEL} on hazardous air, Fast from bad air, Quiet never, and Quiet starts at Sleep.</div>
     </div>`;
 
     // When to step in: the room's thresholds or the AQI's, and the profiles
@@ -3495,7 +3509,7 @@ class RoomClimatePanel extends HTMLElement {
         }</span></div>
           <div><select class="inp sm" data-mist-lo="${esc(h)}" aria-label="Lowest mist of ${esc(p.title)}">${lows.join("")}</select></div>
           <div><select class="inp sm" data-mist-hi="${esc(h)}" aria-label="Highest mist of ${esc(p.title)}">${highs.join("")}</select></div>
-          ${HUM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng, HUM_LEVELS.length)))}</div>`).join("")}`;
+          ${HUM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng, HUM_LEVELS.length, { topAlone: false })))}</div>`).join("")}`;
         if (!p.warm) return main;
         const warm = d.warm_levels?.[h] || DEFAULT_WARM;
         return `${main}<div class="gl wrow hint">Warm mist</div><div class="wrow"></div><div class="wrow"></div>${HUM_LEVELS.map(
