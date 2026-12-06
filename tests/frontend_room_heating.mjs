@@ -61,14 +61,17 @@ test("a room's card: its heating, and its thermostat and A/C among its devices",
   assert.match(html, /Office AC<\/a><span class="muted">Idle · to 23 °C/);
 });
 
-test("a room's page: a heating card, shown only", () => {
+test("a room's page: a heating card, the A/C units' controls", () => {
   const p = panel();
   p._detailRoom = () => ROOM;
   p._history = { name: "x" };
   const html = p._roomDetail();
   assert.match(html, /<h2>Heating<\/h2>/);
   assert.match(html, /<div class="rd-title">Heating<\/div>/);
-  assert.match(html, /set the thermostats on their own pages/);
+  assert.match(html, /Set the A\/C units here; the heating on its thermostat's page/);
+  // the A/C unit's controls, the main thermostat's none
+  assert.match(html, /data-action="ac-power" data-entity="climate\.office_ac"/);
+  assert.doesNotMatch(html, /data-entity="climate\.office_vt"/);
 });
 
 test("the room's heating, in words", () => {

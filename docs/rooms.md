@@ -84,7 +84,9 @@ sensors.
 
 A room shows its heating: its main thermostat and its A/C units (any
 `climate` entity, see [Thermostats](mapping.md#thermostats-and-ac-units)).
-Nothing in the room sets them yet: set them on their own pages.
+The room's page sets its A/C units (power, mode and target, see
+[the A/C's controls](pages.md#thermostats)); its heating thermostat is shown
+only, for now.
 
 * **Main thermostat:** one heating thermostat. For a new room the area's is
   picked: the one that controls the whole room, else a Versatile or Better

@@ -109,9 +109,24 @@ const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode)
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
 // a thermostat's drawing: an A/C unit or a valve
 const thermoShape = (d) => (d?.options?.type === "ac" || d?.type === "ac" ? "ac" : "thermostat");
+// whether a climate entity reports what was sent
+const acConfirmed = (st, field, value) => {
+  const a = st.attributes || {};
+  if (field === "power") return (st.state !== "off") === value;
+  if (field === "mode") return st.state === value;
+  const actual = Number(a[{ target: "temperature", low: "target_temp_low", high: "target_temp_high" }[field]]);
+  return Number.isFinite(actual) && Math.abs(actual - value) < 1e-6;
+};
 // a room's heating (sensor.<room>_heating), in words
 const HEAT_WORDS = { heating: "Heating", cooling: "Cooling", idle: "Idle", off: "Off" };
 const lowerFirst = (text) => (text ? text[0].toLowerCase() + text.slice(1) : "");
+// an A/C's write may go through a cloud: shown as sending until the entity
+// reports it, "not confirmed" after this long; a target is sent once the
+// clicks stop
+const AC_CONFIRM_MS = 2 * 60e3;
+const AC_TARGET_DELAY_MS = 700;
+// the modes in which an A/C has no target to set
+const AC_NO_TARGET = ["off", "dry", "fan_only"];
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
 // The product photo of tuct/levoit over the drawing: the drawing shows while
@@ -654,7 +669,14 @@ class RoomClimatePanel extends HTMLElement {
       const r = this._detailRoom();
       if (!r) return [];
       const cadr = r.purifiers.map((m) => this._purifier(m)?.cadr).filter(Boolean);
-      return [...devices(r), ...r.sensors.map((s) => s.entity_id), ...Object.values(r.entities || {}), ...cadr];
+      const climates = [r.thermostat, ...(r.ac_units || [])].map((id) => id && this._thermoInfo(id)?.climate);
+      return [
+        ...devices(r),
+        ...r.sensors.map((s) => s.entity_id),
+        ...Object.values(r.entities || {}),
+        ...cadr,
+        ...climates.filter(Boolean),
+      ];
     }
     if (this._view === "room" && this._edit?.draft && this._rooms)
       return [
@@ -773,6 +795,15 @@ class RoomClimatePanel extends HTMLElement {
         this._error = null;
         this._render();
         this._subscribe();
+        break;
+      case "ac-power":
+        this._acSet(target.dataset.entity, "power", target.dataset.value === "on");
+        break;
+      case "ac-mode":
+        this._acSet(target.dataset.entity, "mode", target.dataset.value);
+        break;
+      case "ac-target":
+        this._acSet(target.dataset.entity, target.dataset.field, Number(target.dataset.value));
         break;
       case "svc":
         // a device page control: a Home Assistant service on one entity
@@ -963,6 +994,135 @@ class RoomClimatePanel extends HTMLElement {
         await this._deleteEdit();
         break;
     }
+  }
+
+  // --- A/C controls ------------------------------------------------------------
+  // Power, mode and the target (a range in heat_cool) of a climate entity. A
+  // write shows as sending until the entity reports it, as not confirmed after
+  // 2 minutes, or with its error; it is not sent again.
+
+  // what is being sent to an A/C, by field, without what it has confirmed
+  _acPendingOf(entityId) {
+    const st = this._hass?.states?.[entityId];
+    const pending = this._acPending?.[entityId];
+    if (!pending) return {};
+    const now = Date.now();
+    for (const [field, p] of Object.entries(pending)) {
+      if (st && !p.error && acConfirmed(st, field, p.value)) delete pending[field];
+      else if (now - p.at > AC_CONFIRM_MS) {
+        // not confirmed: said once, then gone with the entity's next change
+        if (p.error || (p.stale && st !== p.stale)) delete pending[field];
+        else if (!p.stale) p.stale = st || true;
+      }
+    }
+    return pending;
+  }
+
+  _acSet(entityId, field, value) {
+    if (!entityId || !this._hass) return;
+    this._acPending ||= {};
+    this._acTimers ||= {};
+    const pending = (this._acPending[entityId] ||= {});
+    const entry = { value, at: Date.now() };
+    pending[field] = entry;
+    const st = this._hass.states[entityId];
+    const a = st?.attributes || {};
+    const send = async () => {
+      let service;
+      let data;
+      if (field === "power") service = value ? "turn_on" : "turn_off";
+      else if (field === "mode") [service, data] = ["set_hvac_mode", { hvac_mode: value }];
+      else if (field === "target") [service, data] = ["set_temperature", { temperature: value }];
+      else {
+        // a range: both ends, the other one as it is (or as it is being sent)
+        const low = field === "low" ? value : pending.low?.value ?? a.target_temp_low;
+        const high = field === "high" ? value : pending.high?.value ?? a.target_temp_high;
+        [service, data] = ["set_temperature", { target_temp_low: low, target_temp_high: high }];
+      }
+      try {
+        await this._hass.callService("climate", service, { entity_id: entityId, ...(data || {}) });
+      } catch (err) {
+        if (pending[field] === entry) {
+          entry.error = err?.message || String(err);
+          this._render();
+        }
+      }
+    };
+    const key = `${entityId}|${field}`;
+    clearTimeout(this._acTimers[key]);
+    if (["target", "low", "high"].includes(field)) this._acTimers[key] = setTimeout(send, AC_TARGET_DELAY_MS);
+    else send();
+    // look again once it is overdue (unref: Node's tests need not wait for it)
+    setTimeout(() => this._render(), AC_CONFIRM_MS + 100)?.unref?.();
+    this._render();
+  }
+
+  // an A/C's controls: power, its modes, the target or range
+  _acControls(entityId, { step } = {}) {
+    const st = this._hass?.states?.[entityId];
+    if (!st) return "";
+    const usable = this._usable(st);
+    const a = st.attributes || {};
+    const pending = this._acPendingOf(entityId);
+    const shown = (field, actual) => {
+      const p = pending[field];
+      return p && !p.stale && !p.error ? p.value : actual;
+    };
+    const on = shown("power", st.state !== "off");
+    const mode = shown("mode", st.state);
+    const dis = usable ? "" : "disabled";
+    const power = `<button class="power small${on && usable ? " on" : ""}" aria-label="${on ? "Turn off" : "Turn on"}" title="${
+      on ? "Turn off" : "Turn on"
+    }" ${dis} data-action="ac-power" data-entity="${esc(entityId)}" data-value="${on ? "off" : "on"}">${icon("power")}</button>`;
+    const modes = (a.hvac_modes || [])
+      .filter((m) => m !== "off")
+      .map(
+        (m) =>
+          `<button class="seg sm${on && m === mode ? " on" : ""}" ${dis} aria-pressed="${on && m === mode}" data-action="ac-mode" data-entity="${esc(
+            entityId,
+          )}" data-value="${esc(m)}">${esc(hvacMode(m))}</button>`,
+      )
+      .join("");
+    const unit = this._hass?.config?.unit_system?.temperature || "°C";
+    const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
+    const min = Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity;
+    const max = Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity;
+    const stepper = (field, value, label) => {
+      if (value == null || !Number.isFinite(Number(value))) return "";
+      const v = Number(value);
+      const button = (delta, text, what) => {
+        const next = Math.round(Math.min(max, Math.max(min, v + delta)) / stepBy) * stepBy;
+        return `<button class="step" aria-label="${what}" ${!usable || next === v ? "disabled" : ""} data-action="ac-target" data-entity="${esc(
+          entityId,
+        )}" data-field="${field}" data-value="${Number(next.toFixed(2))}">${text}</button>`;
+      };
+      return `<div class="stepper">${button(-stepBy, "−", `Lower ${label}`)}<span class="val">${esc(
+        label === "the target" ? "" : `${cap(label.replace("the ", ""))} `,
+      )}${esc(formatNumber(v))} ${esc(unit)}</span>${button(stepBy, "+", `Raise ${label}`)}</div>`;
+    };
+    let target = "";
+    if (on && !AC_NO_TARGET.includes(mode)) {
+      if (a.temperature != null) target = stepper("target", shown("target", a.temperature), "the target");
+      else if (a.target_temp_low != null && a.target_temp_high != null)
+        target = `${stepper("low", shown("low", a.target_temp_low), "the low end")}${stepper(
+          "high",
+          shown("high", a.target_temp_high),
+          "the high end",
+        )}`;
+    }
+    const notes = Object.values(pending)
+      .map((p) =>
+        p.error
+          ? `<span class="ac-note bad">Not sent: ${esc(p.error)}</span>`
+          : p.stale
+            ? `<span class="ac-note warn-text">Not confirmed</span>`
+            : `<span class="ac-note muted">Sending…</span>`,
+      )
+      .filter((note, i, all) => all.indexOf(note) === i)
+      .join("");
+    return `<div class="ac-ctl">${power}${modes ? `<div class="segs" role="group" aria-label="Mode">${modes}</div>` : ""}${target}${
+      notes ? `<div class="ac-notes" role="status">${notes}</div>` : ""
+    }</div>`;
   }
 
   async _callService(domain, service, entityId, args) {
@@ -1769,6 +1929,7 @@ class RoomClimatePanel extends HTMLElement {
       this._thermoUnitState(u),
       u.online && ["heating", "preheating", "cooling"].includes(u.action),
       this._thermoInfo(u.device_id)?.name,
+      u,
     ]);
   }
 
@@ -2355,15 +2516,17 @@ class RoomClimatePanel extends HTMLElement {
       : "";
     const heat = st.heating;
     const heatUnits = this._thermoMembers(r)
-      .map(
-        ([name, state, active, device]) => `<div class="gc-member">${
+      .map(([name, state, active, device, unit]) => {
+        const info = unit ? this._thermoInfo(unit.device_id) : null;
+        const controls = info?.type === "ac" && info.climate ? this._acControls(info.climate, { step: info.target_step }) : "";
+        return `<div class="gc-member">${
           device
             ? `<a class="gc-mname" href="${esc(this._devicePath(device))}" data-action="navigate" data-path="${esc(
                 this._devicePath(device),
               )}">${esc(name)}</a>`
             : `<span class="gc-mname">${esc(name)}</span>`
-        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>`,
-      )
+        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>${controls}`;
+      })
       .join("");
     const heating = heat
       ? `<div class="card rd-mode">
@@ -2371,7 +2534,11 @@ class RoomClimatePanel extends HTMLElement {
           <div class="rd-title">${esc(HEAT_WORDS[heat.state] || "No reading")}</div>
           <div class="hint">${esc(this._heatLine(heat))}</div>
           ${heatUnits ? `<div class="gc-members">${heatUnits}</div>` : ""}
-          <div class="hint">Shown here: set the thermostats on their own pages for now.</div>
+          <div class="hint">${
+            (r.ac_units || []).length
+              ? "Set the A/C units here; the heating on its thermostat's page for now."
+              : "Shown here: set the thermostat on its own page for now."
+          }</div>
         </div>`
       : "";
     const modes = air || humidity || heating ? `<div class="rd-modes">${air}${humidity}${heating}</div>` : "";
@@ -3798,6 +3965,7 @@ class RoomClimatePanel extends HTMLElement {
 
   _thermostatHero(t, offline) {
     const page = this._page;
+    const ac = page.options?.type === "ac";
     const active = !offline && ["heating", "preheating", "cooling", "drying"].includes(t.action);
     const status = this._thermoStatus(t, offline);
     const target = this._thermoTarget(t);
@@ -3829,6 +3997,7 @@ class RoomClimatePanel extends HTMLElement {
             <div class="hero-status"><span class="hs-title${active ? " active" : ""}">${esc(status)}</span>${
               doing.length ? `<span class="hs-sub">${esc(doing.join(" · "))}</span>` : ""
             }</div>
+            ${ac && t.climate ? this._acControls(t.climate.entity_id, { step: page.options?.target_step }) : ""}
           </div>
         </div>
         ${tiles ? `<div class="tiles">${tiles}</div>` : ""}
@@ -3855,7 +4024,7 @@ class RoomClimatePanel extends HTMLElement {
         override ? this._readout("binary_sensor.override", "Changed by hand", { format: (v) => (v === "on" ? "Yes" : "No") }) : "",
         this._usable(until) && override?.state !== "off" ? this._textRow("Until", this._time(until.state)) : "",
       ],
-      "Shown here; set it on its Home Assistant page for now.",
+      ac ? "" : "Shown here; set it on its Home Assistant page for now.",
     );
   }
 
@@ -5861,6 +6030,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .colours .swatch:disabled { opacity: 0.4; cursor: default; }
 .colours input[type="color"] { width: 34px; height: 28px; padding: 0; border: none; background: none; cursor: pointer; }
 .stepper .val { min-width: 80px; text-align: center; }
+.ac-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 6px 0 10px; }
+.ac-notes { display: flex; gap: 8px; font-size: 13px; }
 .step { width: 40px; height: 40px; border-radius: 50%; cursor: pointer; font: inherit; font-size: 18px; line-height: 1;
   border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); }
 .step:hover:not(:disabled) { background: rgba(127, 127, 127, 0.1); }
