@@ -223,6 +223,119 @@ async def test_room_without_purifier(
     assert hass.states.get("sensor.living_room_temperature").state == "21.5"
 
 
+WINDOW = "binary_sensor.living_window"
+DOOR = "binary_sensor.terrace_door"
+MOTION = "binary_sensor.living_motion"
+
+
+def _binary(hass: HomeAssistant, entity_id: str, value: str, device_class: str, area_id: str):
+    """A binary sensor of another integration, in an area."""
+    object_id = entity_id.split(".", 1)[1]
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create("binary_sensor", "demo", object_id, suggested_object_id=object_id)
+    ent_reg.async_update_entity(entity_id, area_id=area_id)
+    hass.states.async_set(entity_id, value, {"device_class": device_class})
+
+
+async def _room_with_windows(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> tuple[Any, ar.AreaEntry, list[dict[str, Any]]]:
+    """The living room with a window, a door, a motion sensor and a smoke detector."""
+    await _fake_fans(hass)
+    _purifiers(hass)
+    area = _living_room(hass)
+    _binary(hass, WINDOW, "off", "window", area.id)
+    _binary(hass, DOOR, "off", "door", area.id)
+    _binary(hass, MOTION, "off", "motion", area.id)
+    _binary(hass, "binary_sensor.living_smoke", "off", "smoke", area.id)  # not a room's
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    msg = await _call(client, {"type": "room_climate/rooms/suggest", "area_id": area.id})
+    binary = [s for s in msg["result"]["sensors"] if s["entity_id"].startswith("binary_sensor.")]
+    return client, area, binary
+
+
+async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """The area's window and presence sensors are picked; the room shows them, nothing more."""
+    client, area, binary = await _room_with_windows(hass, hass_ws_client)
+    assert binary == [
+        {"entity_id": WINDOW, "type": "window", "picked": True},
+        {"entity_id": DOOR, "type": "window", "picked": True},
+        {"entity_id": MOTION, "type": "presence", "picked": True},
+    ]
+    room = await _save_room(
+        client,
+        area_id=area.id,
+        purifiers=["fan.living"],
+        sensors=[{**s, "source": "manual"} for s in binary],
+    )
+    await _settle(hass)
+    room_window = hass.states.get("binary_sensor.living_room_window")
+    assert room_window.state == "off"
+    assert room_window.attributes["device_class"] == "window"
+    assert room_window.attributes["open"] == []
+    room_presence = hass.states.get("binary_sensor.living_room_presence")
+    assert room_presence.state == "off"
+    assert room_presence.attributes["device_class"] == "occupancy"
+    # shown only: no combined value of their own
+    assert hass.states.get("sensor.living_room_window") is None
+
+    # a door opens
+    hass.states.async_set(DOOR, "on", {"device_class": "door"})
+    await _settle(hass)
+    room_window = hass.states.get("binary_sensor.living_room_window")
+    assert room_window.state == "on"
+    assert room_window.attributes["open"] == [DOOR]
+    assert room_window.attributes["since"] is not None
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert listed["state"]["window"]["open"] is True
+    assert listed["state"]["presence"]["occupied"] is False
+    assert listed["entities"]["window"] == "binary_sensor.living_room_window"
+    assert listed["entities"]["presence"] == "binary_sensor.living_room_presence"
+
+    # without them, their entities go
+    await _save_room(client, id=room["id"], area_id=area.id, purifiers=["fan.living"])
+    await _settle(hass)
+    ent_reg = er.async_get(hass)
+    assert ent_reg.async_get("binary_sensor.living_room_window") is None
+    assert ent_reg.async_get("binary_sensor.living_room_presence") is None
+
+
+async def test_presence_hold(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """Occupied while the motion sensor is on, and for the hold time after."""
+    client, area, binary = await _room_with_windows(hass, hass_ws_client)
+    room = await _save_room(
+        client,
+        area_id=area.id,
+        purifiers=["fan.living"],
+        sensors=[{**s, "source": "manual"} for s in binary if s["type"] == "presence"],
+        presence_hold_min=5,
+    )
+    await _settle(hass)
+    assert room["presence_hold_min"] == 5
+    assert hass.states.get("binary_sensor.living_room_window") is None
+    assert hass.states.get("binary_sensor.living_room_presence").state == "off"
+
+    hass.states.async_set(MOTION, "on", {"device_class": "motion"})
+    await _settle(hass)
+    room_presence = hass.states.get("binary_sensor.living_room_presence")
+    assert room_presence.state == "on"
+    assert room_presence.attributes["sensors"] == [MOTION]
+    hass.states.async_set(MOTION, "off", {"device_class": "motion"})
+    await _settle(hass)
+    room_presence = hass.states.get("binary_sensor.living_room_presence")
+    assert room_presence.state == "on"
+    assert room_presence.attributes["sensors"] == []
+    assert room_presence.attributes["held_until"] is not None
+    await _later(hass, freezer, 6)
+    room_presence = hass.states.get("binary_sensor.living_room_presence")
+    assert room_presence.state == "off"
+    assert room_presence.attributes["last_seen"] is not None
+
+
 async def test_groups_become_rooms(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_storage: dict[str, Any]
 ) -> None:
