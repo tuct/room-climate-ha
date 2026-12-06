@@ -1,14 +1,15 @@
 // Room Climate dashboard cards. Loaded on every Home Assistant page by the
 // integration (no resource to add): custom:room-climate-purifier-card,
-// custom:room-climate-group-card, custom:room-climate-humidifier-card and
-// custom:room-climate-list-card. Moved from Levoit ESPHome: they also answer
+// custom:room-climate-room-card, custom:room-climate-group-card,
+// custom:room-climate-humidifier-card and custom:room-climate-list-card. Moved from Levoit ESPHome: they also answer
 // to its names (custom:levoit-purifier-card and so on), so dashboards made
 // with those keep working.
 //
 // The cards read entity states and call fan and humidifier services only.
-// Which entities belong to a purifier (PM2.5, AQI, CADR, filter, its group),
-// a group (its fan and sensors, its members) and a humidifier (its fan, target,
-// mist and tank) comes once from room_climate/cards, which any user may call.
+// Which entities belong to a purifier (PM2.5, AQI, CADR, filter, its room),
+// a room (its fan, humidifier and sensors, its devices) and a humidifier (its
+// fan, target, mist and tank) comes once from room_climate/cards, which any
+// user may call.
 
 const DOC_URL = "https://github.com/tuct/room-climate-ha#dashboard-cards";
 
@@ -22,6 +23,7 @@ const ICONS = {
   filter:
     "M14,12V19.88C14.04,20.18 13.94,20.5 13.71,20.71C13.32,21.1 12.69,21.1 12.3,20.71L10.29,18.7C10.06,18.47 9.96,18.16 10,17.87V12H9.97L4.21,4.62C3.87,4.19 3.95,3.56 4.38,3.22C4.57,3.08 4.78,3 5,3H19C19.22,3 19.43,3.08 19.62,3.22C20.05,3.56 20.13,4.19 19.79,4.62L14.03,12H14Z",
   chevron: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
+  home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
   // a humidifier: its body with a drop and a slot cut out (evenodd)
   humidifier:
     "M7,3H17A3,3 0 0,1 20,6V18A3,3 0 0,1 17,21H7A3,3 0 0,1 4,18V6A3,3 0 0,1 7,3M12,6C10.5,8 9,9.8 9,11.5A3,3 0 0,0 15,11.5C15,9.8 13.5,8 12,6M8,16V18H16V16H8Z",
@@ -269,7 +271,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
                 { value: "aqi", label: "AQI" },
                 { value: "cadr", label: "CADR" },
                 { value: "filter", label: "Filter" },
-                { value: "group", label: "Group" },
+                { value: "group", label: "Room" },
               ],
             },
           },
@@ -838,6 +840,284 @@ const GROUP_STYLE = `
 .seg.modes button { padding: 0 14px; }
 `;
 
+// --- the room card -----------------------------------------------------------------
+
+const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi"];
+const ROOM_CONTROLS = ["air_quality", "humidity"];
+// the room's values: entity key, label, unit (else the sensor's), decimals
+const ROOM_VALUES = {
+  temperature: { label: "Temperature", digits: 1 },
+  humidity: { label: "Humidity", unit: "%", digits: 0 },
+  pm25: { label: "PM2.5", unit: "µg/m³", digits: 0 },
+};
+const AQ_SEGS = [
+  ["off", "Off"],
+  ["Manual", "Manual"],
+  ["Quiet", "Quiet"],
+  ["Normal", "Normal"],
+  ["Fast", "Fast"],
+];
+const HUM_SEGS = [
+  ["off", "Off"],
+  ["Manual", "Manual"],
+  ["Auto", "Auto"],
+];
+// the room's AQI (US EPA) categories
+const AQI_CATEGORIES = {
+  good: ["Good", "#00e400"],
+  moderate: ["Moderate", "#ffff00"],
+  unhealthy_sensitive: ["Unhealthy for sensitive groups", "#ff7e00"],
+  unhealthy: ["Unhealthy", "#ff0000"],
+  very_unhealthy: ["Very unhealthy", "#8f3f97"],
+  hazardous: ["Hazardous", "#7e0023"],
+};
+const HUM_TARGET = [30, 70];
+
+class RoomClimateRoomCard extends RoomClimateCardBase {
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "area", required: true, selector: { area: {} } },
+        { name: "name", selector: { text: {} } },
+        {
+          name: "show",
+          selector: {
+            select: {
+              multiple: true,
+              mode: "list",
+              options: [
+                { value: "temperature", label: "Temperature" },
+                { value: "humidity", label: "Humidity" },
+                { value: "pm25", label: "PM2.5" },
+                { value: "aqi", label: "AQI" },
+              ],
+            },
+          },
+        },
+        {
+          name: "controls",
+          selector: {
+            select: {
+              multiple: true,
+              mode: "list",
+              options: [
+                { value: "air_quality", label: "Air quality mode" },
+                { value: "humidity", label: "Humidity mode and target" },
+              ],
+            },
+          },
+        },
+      ],
+      computeLabel: (s) => ({ area: "Room (its area)", name: "Name", show: "Show", controls: "Controls" })[s.name],
+      computeHelper: (s) => (s.name === "area" ? "An area with a Room Climate room" : undefined),
+    };
+  }
+
+  static getStubConfig() {
+    const room = (lastSnapshot?.rooms || []).find((r) => r.area_id);
+    return { area: room?.area_id || "", show: [...ROOM_SHOW], controls: [...ROOM_CONTROLS] };
+  }
+
+  getCardSize() {
+    const { rows } = this._size(5);
+    return rows <= 1 ? 1 : rows;
+  }
+
+  getGridOptions() {
+    return { columns: 12, rows: "auto", min_columns: 3, min_rows: 1 };
+  }
+
+  // by its area (the editor's), or by the room's id
+  get _room() {
+    const c = this._config || {};
+    return (
+      (this._snap?.rooms || []).find((r) => (c.room && r.id === c.room) || (c.area && r.area_id === c.area)) || null
+    );
+  }
+
+  _watched() {
+    const e = this._room?.entities || {};
+    return [e.fan, e.humidifier, e.level, e.air_quality, e.temperature, e.humidity, e.pm25, e.room_aqi, e.pressure].filter(
+      Boolean,
+    );
+  }
+
+  _onClick(ev) {
+    const el = ev.target.closest("[data-act]");
+    if (!el || el.disabled) return;
+    const e = this._room?.entities || {};
+    const { act, value } = el.dataset;
+    if (act === "more") this._moreInfo(value || e.fan || e.humidifier || e.temperature);
+    else if (act === "aq" && e.fan)
+      value === "off"
+        ? this._call("fan", "turn_off", { entity_id: e.fan })
+        : this._call("fan", "set_preset_mode", { entity_id: e.fan, preset_mode: value });
+    else if (act === "hum" && e.humidifier)
+      value === "off"
+        ? this._call("humidifier", "turn_off", { entity_id: e.humidifier })
+        : this._call("humidifier", "set_mode", { entity_id: e.humidifier, mode: value });
+    else if (act === "target" && e.humidifier)
+      this._call("humidifier", "set_humidity", { entity_id: e.humidifier, humidity: Number(value) });
+  }
+
+  _render() {
+    if (!this._config) return;
+    const c = this._config;
+    const r = this._room;
+    let body = "";
+    if (!this._hass) body = "";
+    else if (!c.area && !c.room) body = `<div class="msg">Pick a room's area</div>`;
+    else if (this._error && !this._snap) body = `<div class="msg">${esc(this._error)}</div>`;
+    else if (this._snap && !r) {
+      // a room made after the page loaded: ask once more
+      if (!this._retried && !this._loading) {
+        this._retried = true;
+        this._load(true);
+      }
+      body = `<div class="msg">${esc(`${this._hass.areas?.[c.area]?.name || c.area || c.room} has no Room Climate room`)}</div>`;
+    } else if (r) body = this._body(r);
+    this.shadowRoot.innerHTML = `<style>${BASE_STYLE}${CARD_STYLE}${GROUP_STYLE}${ROOM_STYLE}</style><ha-card>${body}</ha-card>`;
+  }
+
+  // a value tile: 21.4 °C, Temperature, its min–max
+  _value(key) {
+    const st = this._hass.states[this._room.entities?.[key]];
+    const v = numberOf(st);
+    if (v == null) return null;
+    const info = ROOM_VALUES[key];
+    const round = (x) => (Math.round(x * 10 ** info.digits) / 10 ** info.digits).toFixed(info.digits);
+    const a = st.attributes;
+    const range = (a.sensors || []).length > 1 && a.min != null && a.max != null && a.min !== a.max ? `${round(a.min)}–${round(a.max)}` : "";
+    return { key, value: round(v), unit: info.unit || a.unit_of_measurement || "", label: info.label, range };
+  }
+
+  _body(r) {
+    const hass = this._hass;
+    const c = this._config;
+    const e = r.entities || {};
+    const show = new Set(c.show || ROOM_SHOW);
+    const controls = new Set(c.controls || ROOM_CONTROLS);
+    const name = c.name || r.name;
+    const values = ["temperature", "humidity", "pm25"].filter((k) => show.has(k) && e[k]).map((k) => this._value(k)).filter(Boolean);
+    const aqiSt = show.has("aqi") && e.room_aqi ? hass.states[e.room_aqi] : null;
+    const aqiValue = numberOf(aqiSt);
+    const [aqiWord, aqiColor] = AQI_CATEGORIES[aqiSt?.attributes?.category] || AQI_CATEGORIES.good;
+    const aqi =
+      aqiValue != null
+        ? `<button class="aqi" data-act="more" data-value="${esc(e.room_aqi)}" title="Room AQI, 10-minute average"><i style="background: ${aqiColor}"></i>AQI <b>${Math.round(
+            aqiValue,
+          )}</b> · ${esc(aqiWord)}</button>`
+        : "";
+
+    // air quality: the room's fan
+    const fan = e.fan ? hass.states[e.fan] : null;
+    const aqOn = fan?.state === "on";
+    const aqMode = aqOn ? fan.attributes.preset_mode || "Normal" : "off";
+    const level = aqOn ? Math.round((Number(fan.attributes.percentage) || 0) / 25) : 0;
+    const quality = levelOf(numberOf(hass.states[e.air_quality]));
+    // humidity: the room's humidifier
+    const hum = e.humidifier ? hass.states[e.humidifier] : null;
+    const humOn = hum?.state === "on";
+    const humMode = humOn ? hum.attributes.mode || "Auto" : "off";
+    const humLevel = humOn ? Number(hum.attributes.level) || 0 : 0;
+    const target = Number(hum?.attributes?.humidity);
+
+    const bars = (n, cls) => `<span class="lv">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? cls : ""}"></i>`).join("")}</span>`;
+    const seg = (act, items, current, offline, label) =>
+      `<div class="seg" role="group" aria-label="${esc(label)}">${items
+        .map(
+          ([value, text]) =>
+            `<button class="${value === current ? "on" : ""}" aria-pressed="${value === current}" data-act="${act}" data-value="${value}" ${
+              offline ? "disabled" : ""
+            }>${text}</button>`,
+        )
+        .join("")}</div>`;
+    const { rows } = this._size(0);
+
+    if (rows === 1) {
+      const text = [
+        ...values.map((v) => `${v.value} ${v.unit}`.trim()),
+        aqOn && level ? `${aqMode} · L${level}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `<div class="compact" data-act="more" role="button" tabindex="0" aria-label="${esc(name)}">
+        <span class="icn sm${aqOn || humOn ? " on" : ""}" aria-hidden="true">${icon("home")}</span>
+        <div class="who"><div class="trunc nm">${esc(name)}</div><div class="trunc muted st">${esc(text)}</div></div>
+      </div>`;
+    }
+
+    const tiles = values.length
+      ? `<div class="stats" style="--n:${values.length}">${values
+          .map(
+            (v) =>
+              `<div class="stat" data-act="more" data-value="${esc(e[v.key])}"><b>${esc(v.value)}<small>${esc(v.unit)}</small></b><span class="trunc">${esc(
+                v.label,
+              )}${v.range ? ` · ${esc(v.range)}` : ""}</span></div>`,
+          )
+          .join("")}</div>`
+      : "";
+    const air =
+      controls.has("air_quality") && fan
+        ? `<div class="rsec">
+            <div class="rsh"><span>Air quality</span><span class="muted">${esc(
+              !aqOn ? "Off" : aqMode === "Manual" ? "Hands off" : level ? `Level ${level}${quality ? ` · ${AQI_WORDS[quality]}` : ""}` : "Watching",
+            )}</span>${bars(level, "f")}</div>
+            ${seg("aq", AQ_SEGS, aqMode, !usable(fan), `Air quality mode for ${name}`)}
+          </div>`
+        : "";
+    const step = (delta, text, label) => {
+      const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
+      return `<button class="pwr sm" aria-label="${label}" data-act="target" data-value="${next}" ${
+        next === target || !Number.isFinite(target) ? "disabled" : ""
+      }>${icon(text)}</button>`;
+    };
+    const humidity =
+      controls.has("humidity") && hum
+        ? `<div class="rsec">
+            <div class="rsh"><span>Humidity</span><span class="muted">${esc(
+              !humOn ? "Off" : humMode === "Manual" ? "Hands off" : humLevel ? `Humidifying · level ${humLevel}` : "Target reached",
+            )}</span>${bars(humLevel, "h")}</div>
+            <div class="rrow">${seg("hum", HUM_SEGS, humMode, !usable(hum), `Humidity mode for ${name}`)}${
+              humMode === "Auto"
+                ? `<div class="tgt">${step(-1, "minus", "Lower the target")}<span>${Number.isFinite(target) ? `${target} %` : "—"}</span>${step(
+                    1,
+                    "plus",
+                    "Raise the target",
+                  )}</div>`
+                : ""
+            }</div>
+          </div>`
+        : "";
+    return `<div class="large room">
+      <div class="head"><span class="icn${aqOn || humOn ? " on" : ""}" aria-hidden="true">${icon("home")}</span>
+        <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div></div>${aqi}</div>
+      ${tiles}${air}${humidity}
+    </div>`;
+  }
+}
+
+const ROOM_STYLE = `
+.room { height: auto; }
+.aqi { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 13px;
+  background: var(--lv-track); color: var(--primary-text-color); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; flex: none; }
+.aqi i { width: 9px; height: 9px; border-radius: 50%; }
+.aqi b { font-weight: 500; }
+.stat { cursor: pointer; }
+.stat b small { font-size: 12px; font-weight: 400; color: var(--secondary-text-color); margin-left: 3px; }
+.stat span { display: block; }
+.rsec { display: flex; flex-direction: column; gap: 8px; }
+.rsh { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+.rsh .muted { flex: 1; font-weight: 400; font-size: 12px; }
+.lv i.h { background: #0288d1; }
+.rrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rrow .seg { flex: 1 1 200px; }
+.tgt { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.tgt span { min-width: 44px; text-align: center; }
+.pwr.sm { width: 36px; height: 36px; }
+.pwr.sm .i { width: 16px; height: 16px; }
+`;
+
 // --- the humidifier card ------------------------------------------------------------
 
 const HUMIDIFIER_SHOW = ["humidity", "temperature", "mist", "water"];
@@ -1194,9 +1474,9 @@ class RoomClimateListCard extends RoomClimateCardBase {
             select: {
               mode: "dropdown",
               options: [
-                { value: "all", label: "Groups, purifiers and humidifiers" },
-                { value: "purifiers", label: "Groups and purifiers" },
-                { value: "groups", label: "Groups" },
+                { value: "all", label: "Rooms, purifiers and humidifiers" },
+                { value: "purifiers", label: "Rooms and purifiers" },
+                { value: "rooms", label: "Rooms" },
                 { value: "devices", label: "Purifiers" },
                 { value: "humidifiers", label: "Humidifiers" },
               ],
@@ -1220,10 +1500,10 @@ class RoomClimateListCard extends RoomClimateCardBase {
         },
       ],
       computeLabel: (s) =>
-        ({ title: "Title", items: "Show", nest_members: "Purifiers under their group", controls: "Controls" })[s.name],
+        ({ title: "Title", items: "Show", nest_members: "Purifiers under their room", controls: "Controls" })[s.name],
       computeHelper: (s) =>
         s.name === "items"
-          ? "In YAML also a list of group ids, purifier fans and humidifier entities, in that order"
+          ? "In YAML also a list of room ids, purifier fans and humidifier entities, in that order"
           : undefined,
     };
   }
@@ -1240,8 +1520,8 @@ class RoomClimateListCard extends RoomClimateCardBase {
     return { columns: 12, rows: "auto", min_columns: 6, min_rows: 2 };
   }
 
-  // groups (with their members under them) and purifiers, each once, then the
-  // humidifiers (their own section)
+  // rooms with a purifier (their purifiers under them) and purifiers, each
+  // once, then the humidifiers (their own section)
   _rows() {
     const snap = this._snap;
     if (!snap) return [];
@@ -1250,7 +1530,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
     const nest = c.nest_members !== false;
     const purifiers = snap.purifiers || [];
     const humidifiers = snap.humidifiers || [];
-    const groups = (snap.groups || []).filter((g) => g.entities?.fan);
+    const groups = (snap.rooms || []).filter((r) => r.entities?.fan).map((r) => ({ ...r, members: r.purifiers }));
     const rows = [];
     const humRows = [];
     const seen = new Set();
@@ -1278,7 +1558,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
         else addPurifier(purifiers.find((p) => p.entity_id === id), false);
       }
     else {
-      if (items === "all" || items === "purifiers" || items === "groups") groups.forEach(addGroup);
+      if (["all", "purifiers", "rooms", "groups"].includes(items)) groups.forEach(addGroup);
       if (items === "all" || items === "purifiers" || items === "devices") for (const p of purifiers) addPurifier(p, false);
       if (items === "all" || items === "humidifiers") humidifiers.forEach(addHumidifier);
     }
@@ -1429,7 +1709,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
     const summary =
       [count(purifiers, "purifier"), count(humidifiers, "humidifier"), offline ? `${offline} offline` : ""]
         .filter(Boolean)
-        .join(" · ") || `${groups} group${groups === 1 ? "" : "s"}`;
+        .join(" · ") || `${groups} room${groups === 1 ? "" : "s"}`;
     const title = c.title ?? "Room Climate";
     const head = `<div class="lhead">${title ? `<div class="trunc nm lg">${esc(title)}</div>` : ""}<div class="trunc muted st">${esc(
       summary,
@@ -1458,7 +1738,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
                 ? "PM2.5 —"
                 : "No air sensor";
       const who = `<span class="icn xs${v.photo ? " photo" : ""}${v.offline ? " offline" : v.on ? " on" : ""}" aria-hidden="true">${icon(
-        v.group ? "group" : v.humidifier ? "humidifier" : "purifier",
+        v.group ? "home" : v.humidifier ? "humidifier" : "purifier",
       )}${photoImg(v.photo)}</span>
         <div class="who" data-act="more" data-id="${esc(v.id)}"><div class="trunc nm${v.group ? " grp" : ""}">${esc(v.name)}</div>
           <div class="trunc air${v.offline ? " bad-text" : v.alert ? " low-text" : " muted"}">${
@@ -1529,6 +1809,7 @@ const LIST_STYLE = `
 // card picker offers Room Climate's.
 const CARDS = [
   ["purifier", RoomClimatePurifierCard],
+  ["room", RoomClimateRoomCard],
   ["group", RoomClimateGroupCard],
   ["humidifier", RoomClimateHumidifierCard],
   ["list", RoomClimateListCard],
@@ -1536,6 +1817,8 @@ const CARDS = [
 for (const [kind, Card] of CARDS) {
   const name = `room-climate-${kind}-card`;
   customElements.get(name) || customElements.define(name, Card);
+  // Levoit ESPHome had no room card
+  if (kind === "room") continue;
   const alias = `levoit-${kind}-card`;
   customElements.get(alias) || customElements.define(alias, class extends Card {});
 }
@@ -1548,9 +1831,14 @@ for (const card of [
     description: "A purifier: power, PM2.5, AQI, CADR, filter, speed and mode. From 12 × 4 down to 3 × 1.",
   },
   {
+    type: "room-climate-room-card",
+    name: "Room",
+    description: "A room: temperature, humidity, PM2.5, its AQI, the air quality mode and the humidity mode and target.",
+  },
+  {
     type: "room-climate-group-card",
-    name: "Purifier group",
-    description: "A purifier group: its air, CADR, purifiers, Auto / Manual and level. From 12 × 5 down to 3 × 1.",
+    name: "Room air quality",
+    description: "A room's purifiers: its air, CADR, purifiers, mode and level. From 12 × 5 down to 3 × 1.",
   },
   {
     type: "room-climate-humidifier-card",
@@ -1561,7 +1849,7 @@ for (const card of [
   {
     type: "room-climate-list-card",
     name: "Room Climate list",
-    description: "Groups, purifiers and humidifiers in rows, each with mode, speed, level or mist, and power.",
+    description: "Rooms, purifiers and humidifiers in rows, each with mode, speed, level or mist, and power.",
   },
 ])
   if (!window.customCards.some((c) => c.type === card.type))

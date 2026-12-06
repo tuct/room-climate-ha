@@ -1,8 +1,8 @@
 # Sidebar page and dashboard cards
 
 **Room Climate** shows up in the sidebar once the integration is set up,
-visible to admins only. It has two tabs, *Devices* and *Purifier groups*
-([groups](groups.md)), and updates live. It is a plain web component served by the
+visible to admins only. It has two tabs, *Rooms* and *Devices*
+([rooms](rooms.md)), and updates live. It is a plain web component served by the
 integration; nothing is loaded from outside Home Assistant. After updating the
 integration, reload the browser once to get the new page.
 
@@ -83,9 +83,24 @@ The night light stays a Home Assistant light entity; the page only calls it.
 
 Cards for any Home Assistant dashboard, for every user (not only admins). The
 integration loads them on every page: no resource to add. In the dashboard
-editor, *Add card* lists them as **Purifier**, **Purifier group**,
-**Humidifier** and **Room Climate list**. Each card's picker offers only its
-own kind: purifiers, groups or humidifiers.
+editor, *Add card* lists them as **Room**, **Purifier**, **Room air
+quality**, **Humidifier** and **Room Climate list**. Each card's picker offers
+only its own kind: rooms, purifiers or humidifiers.
+
+### Room card
+
+```yaml
+type: custom:room-climate-room-card
+area: living_room   # the room's area (or room: <its id>)
+show: [temperature, humidity, pm25, aqi]   # no key: all
+controls: [air_quality, humidity]          # default: both
+```
+
+The room's values as tiles (temperature with its min and max), its AQI, and
+its two modes: Off, Manual, Quiet, Normal and Fast for the air quality, Off,
+Manual and Auto with the target for the humidity. A room without purifiers
+or humidifiers leaves that row out. At 1 row: the values and modes in one
+line.
 
 ### Purifier card
 
@@ -110,11 +125,11 @@ one switches to Manual.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.1.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; small with the speeds; medium with PM2.5 large, the speeds and the modes; compact with the state only">
 
-### Group card
+### Room air quality card
 
 ```yaml
 type: custom:room-climate-group-card
-entity: fan.living_room   # the group's fan (or group: <its id>)
+entity: fan.living_room   # the room's fan (or group: <its id>)
 show: [pm25, aqi, cadr, members]   # no key: all; a new card lists them
 controls: [mode, level]            # default: both
 grid_options:
@@ -166,9 +181,9 @@ one switches to Manual.
 ```yaml
 type: custom:room-climate-list-card
 title: Room Climate
-items: all            # purifiers (groups and purifiers) / groups / devices /
-                      # humidifiers / a list of group ids, fans and humidifiers
-nest_members: true    # the purifiers under their group
+items: all            # purifiers (rooms and purifiers) / rooms / devices /
+                      # humidifiers / a list of room ids, fans and humidifiers
+nest_members: true    # the purifiers under their room
 controls: [mode, speed, power]
 grid_options:
   columns: 12         # 6 = narrow: the controls on a second line
