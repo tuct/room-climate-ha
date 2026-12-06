@@ -21,6 +21,10 @@ only it does: putting Levoit units on ESPHome and updating them.
 - **0.1.0** is the move itself: the same pages, cards and groups, for the
   same Levoit devices. Existing groups, entities and dashboard cards come
   along with their entity ids and history.
+- **0.2.0: rooms.** One per Home Assistant area: its air quality (Manual,
+  or Auto in Quiet, Normal or Fast), its humidity (Manual, or Auto with a
+  target) and its temperature in one place. Rooms replace the purifier
+  groups. See [docs/design/rooms.md](docs/design/rooms.md).
 - **After that:**
   - **profiles,** which map known devices without a step by the user: Levoit
     on VeSync first, then Xiaomi;

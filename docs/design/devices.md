@@ -384,7 +384,9 @@ its status and offers its action.
   - Prerequisite: `humidifier.py` calls its fan and target services without
     a context, so a group would mistake its own calls for a person's change.
 - **Rooms as Home Assistant areas,** with the temperature and humidity
-  sensors each area already has assigned.
+  sensors each area already has assigned. Designed in
+  [rooms.md](rooms.md); they come first, in 0.2.0, and replace the
+  purifier groups.
 - **Rules across devices:** windows, heating, A/C, as ordinary Home
   Assistant automations that Room Climate helps to set up.
 
@@ -498,7 +500,7 @@ Two integrations, each installed on its own:
 ## PRs, in order
 
 In [tuct/room-climate-ha](https://github.com/tuct/room-climate-ha), after
-its 0.1.0:
+its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
 
 1. The contract table, the feature table and required-role checks in code,
    with no behaviour change.
