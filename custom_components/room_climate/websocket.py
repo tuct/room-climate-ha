@@ -5,6 +5,9 @@
   sent again whenever that changes. The device pages read their entities from it too.
 * room_climate/device_store/list | get | save | delete: what the user adds to
   a device (custom sections), by Home Assistant device id.
+* room_climate/mapping/contract | devices | suggest: for mapping by hand, the
+  roles that can be mapped, the devices that can be, and what a device's
+  entities suggest (suggest.py).
 """
 
 from __future__ import annotations
@@ -16,10 +19,13 @@ import probatio
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_INDEX, SOURCE_LEVOIT_ESPHOME, SOURCE_MAPPED
-from .device_store import ERR_MAPPED, StoreError
+from .contract import KINDS
+from .device_store import ERR_DEVICE, ERR_MAPPED, StoreError
+from .suggest import contract, mappable_devices, suggest
 
 if TYPE_CHECKING:
     from . import RoomClimateData
@@ -35,6 +41,9 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_store_get)
     websocket_api.async_register_command(hass, ws_store_save)
     websocket_api.async_register_command(hass, ws_store_delete)
+    websocket_api.async_register_command(hass, ws_mapping_contract)
+    websocket_api.async_register_command(hass, ws_mapping_devices)
+    websocket_api.async_register_command(hass, ws_mapping_suggest)
 
 
 def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
@@ -200,3 +209,45 @@ async def ws_store_delete(
     if (data := _data_or_error(hass, connection, msg)) is not None:
         await data.store.async_delete(msg["device_id"])
         connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "room_climate/mapping/contract"})
+@callback
+def ws_mapping_contract(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The roles, required sets, features and options that can be mapped."""
+    connection.send_result(msg["id"], contract())
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "room_climate/mapping/devices"})
+@callback
+def ws_mapping_devices(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The devices that can be mapped by hand, those mapped already first."""
+    if (data := _data_or_error(hass, connection, msg)) is not None:
+        connection.send_result(
+            msg["id"], {"devices": mappable_devices(hass, data.index, data.store)}
+        )
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/mapping/suggest",
+        probatio.Required("device_id"): str,
+        probatio.Optional("kind"): probatio.In(KINDS),
+    }
+)
+@callback
+def ws_mapping_suggest(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """What a device's entities suggest for each role of the kind (guessed when not given)."""
+    if dr.async_get(hass).async_get(msg["device_id"]) is None:
+        connection.send_error(msg["id"], ERR_DEVICE, "No such device")
+        return
+    connection.send_result(msg["id"], suggest(hass, msg["device_id"], msg.get("kind")))
