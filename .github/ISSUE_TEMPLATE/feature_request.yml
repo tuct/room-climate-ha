@@ -1,0 +1,16 @@
+name: Feature request
+description: Something Room Climate should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+      description: What it should do, and what you would use it for.
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: Your devices
+      description: Which purifiers, humidifiers or sensors it is about, if any.

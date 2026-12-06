@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in Room Climate does not work as it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Room Climate version
+      description: HACS, or Settings → Devices & services → Room Climate.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.12.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the device comes from
+      description: The chip on its card in Room Climate's device list.
+      multiple: true
+      options:
+        - Levoit on the tuct/levoit ESPHome firmware
+        - Levoit on VeSync
+        - Xiaomi
+        - Mapped by hand
+        - Not about one device (a room, a card, the panel)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: Core 300S, Air Purifier 3H …
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        Lines with `room_climate` from Settings → System → Logs, and for the
+        panel or a card the browser console's errors.
+      render: text

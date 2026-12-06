@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas and questions
+    url: https://github.com/tuct/levoit-esphome-ha/discussions/87
+    about: Rooms, windows, heating, new brands, how to set something up.
+  - name: Documentation
+    url: https://github.com/tuct/room-climate-ha#documentation
+    about: Rooms, device pages, cards, profiles and mapping by hand.
