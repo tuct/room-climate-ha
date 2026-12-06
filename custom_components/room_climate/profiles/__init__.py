@@ -18,11 +18,13 @@ from .xiaomi import XIAOMI
 
 # the profiles we write and ship, one per integration, in the order they apply
 RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC, XIAOMI, BOSCH_SHC)
+# the profiles the user can turn off, in the order they apply
+SWITCHABLE: tuple[str, ...] = (*(spec.source for spec in RULE_PROFILES), SOURCE_CLIMATE)
 
 if TYPE_CHECKING:
     from ..device_store import DeviceStore
 
-__all__ = ["RULE_PROFILES", "ClimateDevice", "Profile", "profiles"]
+__all__ = ["RULE_PROFILES", "SWITCHABLE", "ClimateDevice", "Profile", "profiles"]
 
 
 def profiles(

@@ -29,12 +29,31 @@ reading, its target (or its range in heat and cool), its humidity and valve
 position where it has them, and chips for its mode and an open window. It is
 shown only: set it on its Home Assistant page for now.
 
-Under the cards, *Add a device* maps a purifier or humidifier of any other
-integration by hand: see [Other devices](mapping.md#mapping-by-hand). A device
-mapped by hand or found by a profile has a notice on its page: *Edit the
-mapping*, or *Correct the mapping* and *Don't map this device*.
+Under the cards, *Map a device* opens the Mappings tab. A device mapped by
+hand or found by a profile has a notice on its page: *Edit the mapping*, or
+*Correct the mapping* and *Don't map this device*.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.1.0" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
+
+## Mappings tab
+
+How Room Climate knows each device, in three parts:
+
+* **Profiles:** each shipped profile (Levoit ESPHome, Levoit on VeSync,
+  Xiaomi, Bosch Smart Home, Thermostats and A/C) with what it maps and how
+  many devices it maps now. The switch turns it off or on, as the
+  integration's options do; Room Climate reloads and its devices leave or
+  come back, with their rooms. Levoit ESPHome's is always on.
+* **Mapped devices:** every device with its kind, what mapped it (a profile
+  or *By hand*), its roles and how many of them you changed, and its status
+  (*OK*, *Offline*, or *Old record?* for a flashed unit's old record).
+  Filter by *By profile*, *By hand* or *Needs attention*; the tab's badge
+  counts those. *Mapping* opens the mapping editor, *Open* the device page.
+* **Not mapped:** devices with a fan, a humidifier or a temperature to set
+  that no profile knows: *Map by hand*, or *Leave out*. The ones left out
+  (here, or with *Don't map this device*) have *Show it again*.
+
+See [Other devices](mapping.md).
 
 ## Device page
 

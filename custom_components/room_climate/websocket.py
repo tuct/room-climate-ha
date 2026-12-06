@@ -9,23 +9,34 @@
   roles that can be mapped, the devices that can be, and what a device's
   entities suggest (suggest.py); room_climate/mapping/profile: a mapped
   device as a ProfileSpec, to start a profile from.
+* room_climate/profiles | profiles/set: the shipped profiles, on or off, with
+  how many devices each maps; turning one off or on reloads the entry.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import probatio
 
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_INDEX, SOURCE_LEVOIT_ESPHOME, SOURCE_MAPPED
+from .const import (
+    CONF_DISABLED_PROFILES,
+    DOMAIN,
+    SIGNAL_INDEX,
+    SOURCE_CLIMATE,
+    SOURCE_LEVOIT_ESPHOME,
+    SOURCE_MAPPED,
+)
 from .contract import KINDS
-from .device_store import ERR_DEVICE, ERR_MAPPED, StoreError
+from .device_store import ERR_DEVICE, ERR_INVALID, ERR_MAPPED, StoreError
+from .profiles import RULE_PROFILES, SWITCHABLE
 from .suggest import contract, mappable_devices, profile_snippet, suggest
 
 if TYPE_CHECKING:
@@ -46,6 +57,8 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_mapping_devices)
     websocket_api.async_register_command(hass, ws_mapping_suggest)
     websocket_api.async_register_command(hass, ws_mapping_profile)
+    websocket_api.async_register_command(hass, ws_profiles)
+    websocket_api.async_register_command(hass, ws_profiles_set)
 
 
 def entry_data(hass: HomeAssistant) -> RoomClimateData | None:
@@ -277,3 +290,82 @@ def ws_mapping_profile(
         hass, device.id, device.kind, dict(device.controls), dict(device.options)
     )
     connection.send_result(msg["id"], {"profile": text})
+
+
+def _loaded_entry(hass: HomeAssistant) -> ConfigEntry | None:
+    """The Room Climate entry that runs (or is being set up)."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
+            return entry
+    return None
+
+
+@callback
+def profile_list(entry: ConfigEntry, data: RoomClimateData) -> list[dict[str, Any]]:
+    """The shipped profiles in the order they apply: on or off, and their devices now."""
+    disabled = set(entry.options.get(CONF_DISABLED_PROFILES, ()))
+    counts = Counter(device.source for device in data.index.devices.values())
+    rows = [
+        (SOURCE_LEVOIT_ESPHOME, "esphome", False),
+        *((spec.source, spec.integration, True) for spec in RULE_PROFILES),
+        (SOURCE_CLIMATE, None, True),
+    ]
+    return [
+        {
+            "source": source,
+            "integration": integration,
+            "enabled": source not in disabled,
+            "can_disable": switchable,
+            "devices": counts.get(source, 0),
+        }
+        for source, integration, switchable in rows
+    ]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): "room_climate/profiles"})
+@callback
+def ws_profiles(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The shipped profiles, and the devices mapped by hand."""
+    if (data := _data_or_error(hass, connection, msg)) is None:
+        return
+    if (entry := _loaded_entry(hass)) is None:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
+        return
+    connection.send_result(msg["id"], {"profiles": profile_list(entry, data)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/profiles/set",
+        probatio.Required("source"): str,
+        probatio.Required("enabled"): bool,
+    }
+)
+@callback
+def ws_profiles_set(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Turn a shipped profile on or off, as the options do: the entry reloads."""
+    if (entry := _loaded_entry(hass)) is None:
+        connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
+        return
+    source = msg["source"]
+    if source not in SWITCHABLE:
+        connection.send_error(msg["id"], ERR_INVALID, f"{source} can't be turned off")
+        return
+    disabled = set(entry.options.get(CONF_DISABLED_PROFILES, ()))
+    if msg["enabled"]:
+        disabled.discard(source)
+    else:
+        disabled.add(source)
+    ordered = [s for s in SWITCHABLE if s in disabled]
+    if ordered != list(entry.options.get(CONF_DISABLED_PROFILES, ())):
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_DISABLED_PROFILES: ordered}
+        )
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+    connection.send_result(msg["id"], {"disabled": ordered})
