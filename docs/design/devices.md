@@ -526,7 +526,10 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
 8. The profile engine: matching, applying at start and on registry changes,
    overrides, the switches, flashed units' old records, *Copy for a
    profile*.
-9. The `levoit_vesync` profile, with fixtures from real devices.
+9. The `levoit_vesync` profile (`profiles/vesync.py`), written from Home
+   Assistant core's `vesync` source (pyvesync 3.6's model list); its
+   fixtures follow what that source registers. The profile switch in the
+   integration options.
 10. Updates: the Firmware update feature with its status and action roles,
     filled by both profiles; the firmware section and the *Update* badges;
     the action through `update.install` or the mapped button.
@@ -558,6 +561,8 @@ the panel.
    whose names do not match?
 9. Xiaomi: many newer models are only in the custom `xiaomi_miot`
    integration, not in `xiaomi_miio`. A profile for both?
-10. Which VeSync models get an `update` entity, and can it install, or does
-    it only report? That decides between Install and "install in the app"
-    in their firmware section.
+10. ~~Which VeSync models get an `update` entity, and can it install?~~
+    Answered from the source: every VeSync device gets one
+    (`device_class: firmware`, installed and latest version), and it only
+    reports: no install feature. So their firmware section says "install in
+    the VeSync app".

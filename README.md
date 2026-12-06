@@ -65,8 +65,8 @@ integration uses GitHub only for the device photos.
 
 **Levoit first, every brand next.** Today Room Climate finds Levoit units
 running the [tuct/levoit](https://github.com/tuct/levoit) ESPHome firmware by
-itself. Levoit units on VeSync, Xiaomi and mapping any other device by hand
-come next: see [What's next](#whats-next).
+itself, and Levoit units on Home Assistant's VeSync integration too. Xiaomi
+and mapping any other device by hand come next: see [What's next](#whats-next).
 
 ## Features
 
@@ -282,10 +282,21 @@ All of them running the [tuct/levoit](https://github.com/tuct/levoit)
 firmware. How to get a unit onto it:
 [Levoit ESPHome's *Add device*](https://github.com/tuct/levoit-esphome-ha#add-a-new-purifier).
 
+**Levoit on VeSync.** Levoit purifiers and humidifiers in Home Assistant's
+[VeSync](https://www.home-assistant.io/integrations/vesync/) integration
+(the cloud) are found by themselves too, by the `levoit_vesync` profile:
+the models above, plus the LV-PUR131S, Vital Pet, Eleva 500X, Classic 200S,
+Dual 200S, OasisMist 600S and 1000S and the Sprout Humidifier. Their page
+shows what VeSync offers: power, speeds and modes, PM, filter, display,
+child lock, night light, and for humidifiers the target, the mist level,
+warm mist, the water alerts and drying. They join cards and rooms like the
+others. A profile can be turned off in Room Climate's integration options
+(*Configure*), and a single device on its page (*Don't map this device*).
+
 ## What's next
 
-- **Profiles,** which map known devices without a step by the user: Levoit on
-  VeSync first, then Xiaomi.
+- **Profiles,** which map known devices without a step by the user: Xiaomi,
+  after Levoit on VeSync.
 - **Mapping by hand** for any other purifier or humidifier.
 - **Custom sections** on the device page, for entities no role covers.
 - **Rooms:** schedules (a setting per time of day) and presence rules, then

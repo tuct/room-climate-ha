@@ -22,7 +22,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from . import rooms_websocket, websocket
-from .const import DOMAIN, SIGNAL_INDEX
+from .const import CONF_DISABLED_PROFILES, DOMAIN, SIGNAL_INDEX
 from .device_store import DeviceStore
 from .devices import DeviceIndex
 from .handover import ISSUE_LEVOIT_TOO_OLD, async_check_levoit, async_take_over
@@ -85,7 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RoomClimateConfigEntry) 
     store = DeviceStore(hass)
     await store.async_load()
     entry.async_on_unload(store.async_follow_devices())
-    index = DeviceIndex(hass, store, frozenset(entry.options.get("disabled_profiles", ())))
+    index = DeviceIndex(hass, store, frozenset(entry.options.get(CONF_DISABLED_PROFILES, ())))
     await index.async_load()
     # a mapping saved or gone: the device list follows
     entry.async_on_unload(store.async_add_listener(index.async_schedule_refresh))

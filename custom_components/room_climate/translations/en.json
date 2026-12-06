@@ -97,5 +97,26 @@
       "title": "Update Levoit ESPHome for Room Climate",
       "description": "Room Climate did not start: Levoit ESPHome {version} still runs the purifier groups and humidifiers, and two integrations would run the same groups. Update Levoit ESPHome to 0.14 or later in HACS and restart Home Assistant. Levoit ESPHome then hands the groups and humidifiers over to Room Climate, with their entity ids, history and dashboards."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Profiles",
+        "description": "A profile maps another integration's devices by itself: their fan, sensors and switches, so they get a page, cards and a place in rooms. Untick one to map its devices by hand instead, or not at all.",
+        "data": {
+          "profiles": "Profiles that are on"
+        },
+        "data_description": {
+          "profiles": "A device's own corrections and \"Don't map this one\" stay, whatever is on here."
+        }
+      }
+    }
+  },
+  "selector": {
+    "profiles": {
+      "options": {
+        "levoit_vesync": "Levoit on VeSync (VeSync integration)"
+      }
+    }
   }
 }

@@ -22,7 +22,7 @@ const OURS = { id: "d2", title: "Den (ESPHome)", source: "levoit_esphome", contr
 
 test("a profile's device says which, and offers the way out", () => {
   const html = panel(DEN)._profileNotice();
-  assert.match(html, /Found by the <b>levoit_vesync<\/b> profile/);
+  assert.match(html, /Found by the <b>VeSync<\/b> profile/);
   assert.match(html, /data-action="ignore-device"/);
   assert.doesNotMatch(html, /old record/);
   assert.equal(panel({ ...DEN, source: "levoit_esphome" })._profileNotice(), "");
@@ -47,4 +47,16 @@ test("Don't map this device keeps the rest of its record", async () => {
   const save = p._hass.calls.find((c) => c.type === "room_climate/device_store/save");
   assert.deepEqual(save.record, { roles: { "sensor.pm25": "sensor.x" }, sections: [], ignored: true });
   assert.equal(went, "/room-climate/devices");
+});
+
+test("a profile's device card names its profile", () => {
+  const p = panel(DEN);
+  p._updateDue = () => false;
+  p._water = () => "";
+  p._roomChip = () => "";
+  p._devicePath = (name) => `/room-climate/devices/${name}`;
+  const card = (d) => p._deviceCard({ name: "den", kind: "purifier", online: true, model: "CORE300S", ...d });
+  assert.match(card(DEN), /<span class="chip info" title="Found by the VeSync profile">VeSync<\/span>/);
+  assert.doesNotMatch(card(OURS), /Found by the/);
+  assert.doesNotMatch(card({ ...DEN, source: "mapped" }), /Found by the/);
 });
