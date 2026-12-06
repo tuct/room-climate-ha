@@ -119,6 +119,7 @@ from .rooms_logic import (
     Step,
     air_quality,
     evaluate,
+    hum_level,
     member_step,
     merge_sensors,
     parse_config,
@@ -956,7 +957,45 @@ class RoomManager:
                 }
                 for m in config.purifiers
             ],
+            "humidity": self._preview_humidity(config, by_type),
         }
+
+    @callback
+    def _preview_humidity(self, config: RoomConfig, by_type: dict[str, Any]) -> dict[str, Any]:
+        """What the humidifiers would run at now: the level and each one's mist.
+
+        As the runner: off at the target, on only once 2 % below it while off.
+        """
+        humidity = by_type[HUMIDITY].value if HUMIDITY in by_type else None
+        deficit = None if humidity is None else config.hum_target - humidity
+        level = 0
+        if config.hum_enabled and config.hum_mode != HUM_MANUAL and deficit is not None:
+            level = hum_level(deficit, config.hum_steps)
+            runner = self._runners.get(config.id)
+            running = runner is not None and runner.hum_keeper.level > 0
+            if not running and deficit < HUM_START:
+                level = 0
+        units = self.humidifiers()
+        result = []
+        for unit in config.humidifiers:
+            info = units.get(unit)
+            state = self.hass.states.get(info.fan) if info and info.fan else None
+            if info is None:
+                step: Step | bool | None = level > 0  # on or off
+            elif state is None or not level:
+                step = None
+            else:
+                step = member_step(
+                    level, _fan_speeds(state), has_sleep(state), config.mist_of(unit)
+                )
+            result.append(
+                {
+                    "entity_id": unit,
+                    "step": step,
+                    "warm": config.warm_of(unit, level) if info and info.warm and level else None,
+                }
+            )
+        return {"humidity": humidity, "deficit": deficit, "level": level, "units": result}
 
 
 def idle_humidity(config: RoomConfig, humidity: float | None) -> dict[str, Any]:

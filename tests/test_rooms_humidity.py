@@ -258,3 +258,59 @@ async def test_on_off_units_tank_and_manual(
     assert msg["success"], msg
     await _settle(hass)
     assert er.async_get(hass).async_get(ROOM) is None
+
+
+async def test_panel_humidifiers_and_preview(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The panel lists the humidifiers; the editor's preview shows their mist."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls)
+    ids = await _oasismist(hass)
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    unit = _unit(hass)
+
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["humidifiers"]
+    assert listed["entity_id"] == unit
+    assert listed["fan"] == ids["fan.humidifier"]
+    assert (listed["speeds"], listed["sleep"], listed["warm"]) == (9, True, True)
+    assert listed["room_id"] is None
+
+    area = ar.async_get(hass).async_get_or_create("Living room")
+    room = {
+        "area_id": area.id,
+        "sensors": [{"entity_id": HYGROMETER, "type": "humidity", "source": "manual"}],
+        "humidifiers": [unit, PLUG],
+        "hum_target": 50,
+    }
+    msg = await _call(client, {"type": "room_climate/rooms/preview", "room": room})
+    assert msg["success"], msg
+    # 6 % below: level 3, mist 7 of 9 and warm 2; the plug is on
+    assert msg["result"]["humidity"] == {
+        "humidity": 44,
+        "deficit": 6,
+        "level": 3,
+        "units": [
+            {"entity_id": unit, "step": 7, "warm": 2},
+            {"entity_id": PLUG, "step": True, "warm": None},
+        ],
+    }
+    # 1 % below and not running yet: it starts only 2 % below the target
+    _humidity(hass, 49)
+    msg = await _call(client, {"type": "room_climate/rooms/preview", "room": room})
+    assert msg["result"]["humidity"]["level"] == 0
+    assert msg["result"]["humidity"]["units"][1]["step"] is False
+    # Manual: nothing
+    msg = await _call(
+        client,
+        {"type": "room_climate/rooms/preview", "room": {**room, "hum_mode": "manual"}},
+    )
+    assert msg["result"]["humidity"]["level"] == 0
+
+    msg = await _call(client, {"type": "room_climate/rooms/save", "room": room})
+    assert msg["success"], msg
+    await _settle(hass)
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    assert msg["result"]["humidifiers"][0]["room_id"] == msg["result"]["rooms"][0]["id"]

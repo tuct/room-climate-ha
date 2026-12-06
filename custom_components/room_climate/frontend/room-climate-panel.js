@@ -1,5 +1,5 @@
-// Room Climate sidebar panel: every purifier and humidifier with its page, and
-// the purifier groups. Plain web component, no build step; data comes from the
+// Room Climate sidebar panel: the rooms, and every purifier and humidifier with
+// its page. Plain web component, no build step; data comes from the
 // integration's WebSocket commands (room_climate/*), admins only. Moved from
 // Levoit ESPHome's panel, which keeps Add device and the firmware updates.
 
@@ -23,6 +23,7 @@ const ICONS = {
   chevron: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
   download: "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  water: "M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z",
   group:
     "M20,16V4H8V16H20M22,16A2,2 0 0,1 20,18H8C6.89,18 6,17.1 6,16V4C6,2.89 6.89,2 8,2H20A2,2 0 0,1 22,4V16M16,20V22H4A2,2 0 0,1 2,20V7H4V20H16Z",
   close:
@@ -137,12 +138,14 @@ const HISTORY_SERIES = [
   // humidifiers
   { key: "sensor.humidity", title: "Humidity", color: "pm", axis: "left", area: true },
 ];
-// a group's page: its combined PM values on one left axis, its total CADR on
-// the right, and its level as the band (keys of the group's entities)
-const GROUP_HISTORY_SERIES = [
+// a room's page: its combined PM values on one left axis, its humidity (or,
+// without one, its total CADR) on the right, and its level as the band (keys
+// of the room's entities)
+const ROOM_HISTORY_SERIES = [
   { key: "pm1", title: "PM1", color: "pm1", axis: "left" },
   { key: "pm25", title: "PM2.5", color: "pm", axis: "left", area: true },
   { key: "pm10", title: "PM10", color: "pm10", axis: "left" },
+  { key: "humidity", title: "Humidity", color: "hum", axis: "right" },
   { key: "cadr", title: "CADR", color: "cadr", axis: "right" },
 ];
 
@@ -160,34 +163,65 @@ const aqiIndexLevel = (value) => {
 };
 // plot geometry in viewBox units; the plot stretches to the card's width
 // (preserveAspectRatio none), so all text is HTML beside and under it
-// Purifier groups: a new group's settings (as the backend's defaults)
-const GROUP_DEFAULTS = {
+// Rooms: a new room's settings (as the backend's defaults)
+const AIR_TYPES = ["pm1", "pm25", "pm10", "aqi"];
+const SENSOR_TYPES = [...AIR_TYPES, "temperature", "humidity", "pressure", "co2", "voc"];
+// the PM types have thresholds (where levels 2-4 start); the AQI level is the level
+const THRESHOLD_TYPES = ["pm1", "pm25", "pm10"];
+const ROOM_DEFAULTS = {
   name: "",
   area_id: null,
   enabled: true,
-  members: [],
+  purifiers: [],
   sensors: [],
   removed_sensors: [],
-  combine: { pm1: "max", pm25: "max", pm10: "max", aqi: "max" },
+  combine: Object.fromEntries(SENSOR_TYPES.map((t) => [t, AIR_TYPES.includes(t) ? "max" : "avg"])),
   thresholds: { pm1: [12, 35, 55], pm25: [12, 35, 55], pm10: [55, 155, 255] },
+  levels_from: "thresholds",
   rise: { enabled: true, pm25: 20, window_min: 5 },
   hold_min: 2,
   turn_on: true,
   respect_manual: true,
   manual_pause_min: 30,
-  mode: "auto",
-  manual_level: 1,
+  aq_mode: "normal",
   member_speeds: {},
+  humidifiers: [],
+  hum_enabled: true,
+  hum_mode: "auto",
+  hum_target: 50,
+  hum_steps: [3, 6, 10],
+  mist_ranges: {},
+  warm_levels: {},
+  hum_hold_min: 2,
+  hum_turn_on: true,
+  hum_respect_manual: true,
+  hum_manual_pause_min: 30,
 };
-const GROUP_LEVELS = [1, 2, 3, 4];
-const SENSOR_TYPES = ["pm1", "pm25", "pm10", "aqi"];
-// the PM types have thresholds (where levels 2-4 start); the AQI level is the level
-const THRESHOLD_TYPES = ["pm1", "pm25", "pm10"];
+const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
+const ROOM_LEVELS = [1, 2, 3, 4];
 const SENSOR_TYPE_INFO = {
   pm1: { label: "PM1", unit: "µg/m³" },
   pm25: { label: "PM2.5", unit: "µg/m³" },
   pm10: { label: "PM10", unit: "µg/m³" },
   aqi: { label: "AQI index", unit: "Levoit 1–4" },
+  temperature: { label: "Temperature", unit: "°C" },
+  humidity: { label: "Humidity", unit: "%" },
+  pressure: { label: "Pressure", unit: "hPa" },
+  co2: { label: "CO₂", unit: "ppm" },
+  voc: { label: "VOC", unit: "index" },
+};
+// the device classes of sensors a room can use (as rooms.DEVICE_CLASS_TYPES)
+const DEVICE_CLASS_TYPES = {
+  pm1: "pm1",
+  pm25: "pm25",
+  pm10: "pm10",
+  temperature: "temperature",
+  humidity: "humidity",
+  atmospheric_pressure: "pressure",
+  pressure: "pressure",
+  carbon_dioxide: "co2",
+  volatile_organic_compounds: "voc",
+  volatile_organic_compounds_parts: "voc",
 };
 const COMBINE_OPTIONS = [
   ["max", "Highest"],
@@ -196,18 +230,58 @@ const COMBINE_OPTIONS = [
   ["min", "Lowest"],
 ];
 const COMBINE_WORDS = { max: "highest", avg: "average", median: "median", min: "lowest" };
+const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+// air quality: Off (the control switched off), hands off, or Auto in a profile
+const AQ_MODES = [
+  ["off", "Off"],
+  ["manual", "Manual"],
+  ["quiet", "Quiet"],
+  ["normal", "Normal"],
+  ["fast", "Fast"],
+];
+const AQ_WORDS = { off: "Off", manual: "Manual", quiet: "Quiet", normal: "Normal", fast: "Fast" };
+// the room's level for the sensors' level in a profile (as rooms_logic.profile_level)
+const profileLevel = (level, mode) =>
+  mode === "quiet" ? Math.max(1, level - 1) : mode === "fast" ? Math.min(4, level + 1) : level;
+const LEVELS_FROM = [
+  ["thresholds", "Own thresholds"],
+  ["aqi", "US AQI"],
+];
+const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5], pm10: [55, 155, 255] };
+// the room's AQI (US EPA): its categories, with their colours and widths on 0-500
+const AQI_CATEGORIES = {
+  good: { label: "Good", color: "#00e400", span: 50 },
+  moderate: { label: "Moderate", color: "#ffff00", span: 50 },
+  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#ff7e00", span: 50 },
+  unhealthy: { label: "Unhealthy", color: "#ff0000", span: 50 },
+  very_unhealthy: { label: "Very unhealthy", color: "#8f3f97", span: 100 },
+  hazardous: { label: "Hazardous", color: "#7e0023", span: 200 },
+};
+const POLLUTANTS = { pm25: "PM2.5", pm10: "PM10" };
+// humidity: Off, hands off, or Auto on the room's humidity
+const HUM_MODES = [
+  ["off", "Off"],
+  ["manual", "Manual"],
+  ["auto", "Auto"],
+];
+const HUM_WORDS = { 1: "Low", 2: "Medium", 3: "High", 4: "Max" };
+const HUM_TARGET = [30, 70];
+const HUM_START = 2; // the humidifiers start this far below the target
+const HUM_STEPS = [3, 6, 10];
+const HUM_STEPS_MAX = 30;
+const DEFAULT_WARM = [0, 1, 2, 3];
 // the threshold sliders: 0-500 µg/m³ on a square-root scale, so the low values
 // that matter most get most of the width
 const TH_MAX = 500;
 const thFrac = (v) => Math.sqrt(Math.min(TH_MAX, Math.max(0, v)) / TH_MAX);
 const thValue = (u) => Math.round(TH_MAX * u * u);
-// a member's steps, slowest first (as groups_logic.member_ladder)
+// a device's steps, slowest first (as rooms_logic.member_ladder)
 const memberLadder = (p) => [
   "off",
   ...(p?.sleep ? ["sleep"] : []),
   ...Array.from({ length: Math.max(1, p?.speeds || 4) }, (_, i) => i + 1),
 ];
-// a member's lowest and highest step as the group uses them: Sleep without the
+// a device's lowest and highest step as the room uses them: Sleep without the
 // preset is speed 1, a speed above its fastest is its fastest
 const memberRange = (p, rng) => {
   const ladder = memberLadder(p);
@@ -220,8 +294,8 @@ const memberRange = (p, rng) => {
 };
 // a step's speed, doubled: Off 0, Sleep 1 (speed 0.5), speed n 2n
 const stepValue = (s) => (s === "off" ? 0 : s === "sleep" ? 1 : 2 * s);
-// a member's step for a group level, lowest at 1 and highest at 4 (as
-// groups_logic.member_step): up to 4 steps one per level, the rest at the
+// a device's step for a room level, lowest at 1 and highest at 4 (as
+// rooms_logic.member_step): up to 4 steps one per level, the rest at the
 // highest; more spread evenly by speed and rounded up, bigger jumps on the left
 const memberStep = (level, p, rng) => {
   if (level <= 0) return null;
@@ -278,7 +352,7 @@ class RoomClimatePanel extends HTMLElement {
     this._deferred = false;
     // device page (route /room-climate/device/<name>): which entity is which setting
     this._route = null;
-    this._view = "overview"; // overview, device, groups, group or groupdetail
+    this._view = "rooms"; // rooms, roomdetail, room (the editor), overview or device
     this._pageName = null;
     this._page = null; // the open device, from room_climate/devices
     this._pageError = null;
@@ -291,17 +365,18 @@ class RoomClimatePanel extends HTMLElement {
     this._historyError = null;
     this._hoverT = null; // time under the crosshair
     this._histHidden = new Set(); // history series switched off in the legend
-    // purifier groups (route /room-climate/groups/...)
-    this._groups = null; // room_climate/groups/subscribe: {groups, purifiers, dismissed_areas}
-    this._groupsError = null;
-    this._groupsUnsub = null;
-    this._groupsSubscribing = false;
-    this._groupKey = null; // the editor's group id, "new" or "new/<area_id>"
-    this._detailId = null; // the group page's group id
-    this._edit = null; // the editor: {draft, addOpen, saving, preview, previewError, previewSeq}
+    // rooms (route /room-climate/rooms/...)
+    this._rooms = null; // room_climate/rooms/subscribe: {rooms, purifiers, humidifiers, dismissed_areas}
+    this._roomsError = null;
+    this._roomsUnsub = null;
+    this._roomsSubscribing = false;
+    this._roomKey = null; // the editor's room id, "new" or "new/<area_id>"
+    this._detailId = null; // the room page's room id
+    // the editor: {draft, addOpen ("sensor", "onoff"), saving, preview, previewError, previewSeq, suggested}
+    this._edit = null;
     this._previewTimer = null;
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
-    // the group name: kept as it is typed, so Save sees it without a re-render
+    // a room's name: kept as it is typed, so Save sees it without a re-render
     this.shadowRoot.addEventListener("input", (ev) => {
       const field = ev.target?.closest?.('input[data-ed-field="name"]');
       if (field && this._edit?.draft) this._edit.draft.name = field.value;
@@ -314,6 +389,17 @@ class RoomClimatePanel extends HTMLElement {
         if (label) {
           label.textContent = formatNumber(v);
           label.style.left = `calc(10px + (100% - 20px) * ${thFrac(v).toFixed(4)})`;
+        }
+      }
+      // a humidity step slider: the same
+      const hs = ev.target?.closest?.("input[data-hs]");
+      if (hs && this._edit?.draft) {
+        const i = Number(hs.dataset.hs);
+        const v = this._humAt(i, Number(hs.value))[i];
+        const label = hs.parentElement?.querySelector(`[data-hs-label="${i}"]`);
+        if (label) {
+          label.textContent = formatNumber(v);
+          label.style.left = `calc(10px + (100% - 20px) * ${(v / HUM_STEPS_MAX).toFixed(4)})`;
         }
       }
     });
@@ -355,9 +441,9 @@ class RoomClimatePanel extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     if (!this._unsub && !this._subscribing) this._subscribe();
-    if (!this._groupsUnsub && !this._groupsSubscribing) this._subscribeGroups();
+    if (!this._roomsUnsub && !this._roomsSubscribing) this._subscribeRooms();
     if (
-      (this._page || this._view === "groupdetail") &&
+      (this._page || this._view === "roomdetail") &&
       this._history &&
       !this._historyLoading &&
       Date.now() - this._history.at > HISTORY_REFRESH_MS
@@ -367,28 +453,35 @@ class RoomClimatePanel extends HTMLElement {
     if (first || this._pageStatesChanged()) this._render();
   }
 
-  // Routes under the panel: "" the device overview, "/device/<name>" a
-  // device's page, "/groups" the groups, "/groups/<id>" a group's page,
-  // "/groups/<id>/edit" and "/groups/new[/<area_id>]" the editor.
+  // Routes under the panel: "" the rooms (the start page), "/rooms/<id>" a
+  // room's page, "/rooms/<id>/edit" and "/rooms/new[/<area_id>]" the editor,
+  // "/devices" the device overview and "/device/<name>" a device's page. The
+  // purifier groups' "/groups/..." are the rooms' now.
   set route(route) {
     this._route = route;
     const parts = (route?.path || "").split("/").filter(Boolean).map(decodeURIComponent);
     let name = null;
-    let groupKey = null;
+    let roomKey = null;
     let detailId = null;
     if (parts[0] === "groups") {
-      const rest = parts.slice(1);
-      if (!rest.length) this._view = "groups";
-      else if (rest[0] === "new") groupKey = rest.join("/");
-      else if (rest[1] === "edit") groupKey = rest[0];
-      else detailId = rest[0];
-      if (groupKey) this._view = "group";
-      if (detailId) this._view = "groupdetail";
-    } else if (parts[0] === "device" && parts[1]) name = parts[1];
-    if (name) this._view = "device";
-    else if (parts[0] !== "groups") this._view = "overview";
-    if (groupKey !== this._groupKey) {
-      this._groupKey = groupKey;
+      // an old link or bookmark: the same place under /rooms
+      parts[0] = "rooms";
+      const path = `${this._base}/${parts.map(encodeURIComponent).join("/")}`;
+      if (globalThis.history?.replaceState) history.replaceState(null, "", path);
+    }
+    if (parts[0] === "device" && parts[1]) {
+      name = parts[1];
+      this._view = "device";
+    } else if (parts[0] === "devices") this._view = "overview";
+    else {
+      const rest = parts[0] === "rooms" ? parts.slice(1) : [];
+      if (rest[0] === "new") roomKey = rest.join("/");
+      else if (rest[1] === "edit") roomKey = rest[0];
+      else if (rest[0]) detailId = rest[0];
+      this._view = roomKey ? "room" : detailId ? "roomdetail" : "rooms";
+    }
+    if (roomKey !== this._roomKey) {
+      this._roomKey = roomKey;
       this._edit = null;
     }
     if (detailId !== this._detailId) {
@@ -414,6 +507,10 @@ class RoomClimatePanel extends HTMLElement {
     return this._route?.prefix || "/room-climate";
   }
 
+  get _devicesPath() {
+    return `${this._base}/devices`;
+  }
+
   // the open device page's device, from the devices subscription; its
   // history is loaded once it is there
   _syncPage() {
@@ -434,15 +531,23 @@ class RoomClimatePanel extends HTMLElement {
       [...Object.values(controls || {}), d?.humidifier, d?.filter, d?.update].filter(Boolean);
     if (this._view === "device") return live(this._page?.controls, this._device(this._pageName));
     if (this._view === "overview") return (this._data?.devices || []).flatMap((d) => live(d.controls, d));
-    if (this._view === "groups") return (this._groups?.groups || []).flatMap((g) => g.members);
-    if (this._view === "groupdetail") {
-      const g = this._detailGroup();
-      if (!g) return [];
-      const cadr = (g.members || []).map((m) => this._purifier(m)?.cadr).filter(Boolean);
-      return [...g.members, ...g.sensors.map((s) => s.entity_id), ...Object.values(g.entities || {}), ...cadr];
+    // a room's devices: purifiers, and humidifiers by their fan
+    const devices = (r) => [
+      ...r.purifiers,
+      ...(r.humidifiers || []).map((h) => this._humidifierInfo(h)?.fan || h),
+    ];
+    if (this._view === "rooms") return (this._rooms?.rooms || []).flatMap(devices);
+    if (this._view === "roomdetail") {
+      const r = this._detailRoom();
+      if (!r) return [];
+      const cadr = r.purifiers.map((m) => this._purifier(m)?.cadr).filter(Boolean);
+      return [...devices(r), ...r.sensors.map((s) => s.entity_id), ...Object.values(r.entities || {}), ...cadr];
     }
-    if (this._view === "group" && this._edit?.draft && this._groups)
-      return [...this._edit.draft.members, ...this._draftSensors().map((s) => s.entity_id)];
+    if (this._view === "room" && this._edit?.draft && this._rooms)
+      return [
+        ...devices({ purifiers: this._draftPurifiers(), humidifiers: this._draftHumidifiers() }),
+        ...this._draftSensors().map((s) => s.entity_id),
+      ];
     return [];
   }
 
@@ -466,7 +571,7 @@ class RoomClimatePanel extends HTMLElement {
 
   connectedCallback() {
     if (this._hass && !this._unsub && !this._subscribing) this._subscribe();
-    if (this._hass && !this._groupsUnsub && !this._groupsSubscribing) this._subscribeGroups();
+    if (this._hass && !this._roomsUnsub && !this._roomsSubscribing) this._subscribeRooms();
     this._render();
   }
 
@@ -475,9 +580,9 @@ class RoomClimatePanel extends HTMLElement {
       this._unsub.then((unsub) => unsub()).catch(() => {});
       this._unsub = null;
     }
-    if (this._groupsUnsub) {
-      this._groupsUnsub.then((unsub) => unsub()).catch(() => {});
-      this._groupsUnsub = null;
+    if (this._roomsUnsub) {
+      this._roomsUnsub.then((unsub) => unsub()).catch(() => {});
+      this._roomsUnsub = null;
     }
   }
 
@@ -524,9 +629,9 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   async _onClick(ev) {
-    // a click outside the editor's Add sensor menu closes it
+    // a click outside the editor's Add menus closes them
     if (this._edit?.addOpen && !ev.target.closest(".add-wrap")) {
-      this._edit.addOpen = false;
+      this._edit.addOpen = null;
       this._render();
     }
     const target = ev.target.closest("[data-action]");
@@ -579,20 +684,26 @@ class RoomClimatePanel extends HTMLElement {
         this._infoOpen = !this._infoOpen;
         this._render();
         break;
-      case "groups-retry":
-        this._groupsError = null;
+      case "rooms-retry":
+        this._roomsError = null;
         this._render();
-        this._subscribeGroups();
+        this._subscribeRooms();
         break;
-      case "group-set":
-        await this._setGroup(target.dataset.id, target.dataset.field, parseValue(target.dataset.value));
+      case "room-aq": {
+        const value = target.dataset.value;
+        await this._setRoom(target.dataset.id, value === "off" ? { enabled: false } : { enabled: true, aq_mode: value });
         break;
-      case "group-level":
-        await this._setGroup(target.dataset.id, {
-          enabled: true,
-          mode: "manual",
-          manual_level: Number(target.dataset.value),
-        });
+      }
+      case "room-hum": {
+        const value = target.dataset.value;
+        await this._setRoom(
+          target.dataset.id,
+          value === "off" ? { hum_enabled: false } : { hum_enabled: true, hum_mode: value },
+        );
+        break;
+      }
+      case "room-target":
+        await this._setRoom(target.dataset.id, "hum_target", Number(target.dataset.value));
         break;
       case "sug-dismiss":
         await this._dismissArea(target.dataset.area);
@@ -600,20 +711,41 @@ class RoomClimatePanel extends HTMLElement {
       case "ed-set":
         if (this._edit?.draft) this._setDraft(target.dataset.field, parseValue(target.dataset.value));
         break;
-      case "ed-add-toggle":
-        this._edit.addOpen = !this._edit.addOpen;
+      case "ed-aq":
+      case "ed-hum": {
+        // a mode with Off: Off switches the control off, a mode switches it on
+        const d = this._edit?.draft;
+        if (!d) break;
+        const value = target.dataset.value;
+        const [enabled, field] = action === "ed-aq" ? ["enabled", "aq_mode"] : ["hum_enabled", "hum_mode"];
+        d[enabled] = value !== "off";
+        if (value !== "off") d[field] = value;
+        this._schedulePreview();
         this._render();
         break;
+      }
+      case "ed-add-toggle": {
+        const menu = target.dataset.menu;
+        this._edit.addOpen = this._edit.addOpen === menu ? null : menu;
+        this._render();
+        break;
+      }
+      case "ed-add-onoff": {
+        const d = this._edit.draft;
+        this._edit.addOpen = null;
+        this._setDraft("humidifiers", [...d.humidifiers.filter((h) => h !== target.dataset.entity), target.dataset.entity]);
+        break;
+      }
       case "ed-add-sensor": {
         const d = this._edit.draft;
         const entity = target.dataset.entity;
         d.sensors = [...d.sensors, { entity_id: entity, type: target.dataset.type, source: "manual" }];
-        this._edit.addOpen = false;
+        this._edit.addOpen = null;
         this._setDraft("removed_sensors", d.removed_sensors.filter((e) => e !== entity));
         break;
       }
       case "ed-restore-sensor":
-        this._edit.addOpen = false;
+        this._edit.addOpen = null;
         this._setDraft(
           "removed_sensors",
           this._edit.draft.removed_sensors.filter((e) => e !== target.dataset.entity),
@@ -648,26 +780,47 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   async _onChange(ev) {
-    if (this._view === "group" && this._edit?.draft) {
+    if (this._view === "room" && this._edit?.draft) {
       const t = ev.target;
-      if (t.matches?.("input[data-member]")) {
-        const d = this._edit.draft;
-        const entity = t.dataset.member;
+      const d = this._edit.draft;
+      for (const [attr, field] of [
+        ["purifier", "purifiers"],
+        ["humidifier", "humidifiers"],
+      ])
+        if (t.matches?.(`input[data-${attr}]`)) {
+          const entity = t.dataset[attr];
+          t.blur();
+          this._setDraft(field, t.checked ? [...d[field], entity] : d[field].filter((m) => m !== entity));
+          return;
+        }
+      // a purifier's speeds or a humidifier's mist: its lowest and highest step
+      for (const [lo, hi, field, of] of [
+        ["memberLo", "memberHi", "member_speeds", (e) => this._purifier(e)],
+        ["mistLo", "mistHi", "mist_ranges", (e) => this._humidifierInfo(e)],
+      ])
+        if (t.dataset?.[lo] || t.dataset?.[hi]) {
+          const entity = t.dataset[lo] || t.dataset[hi];
+          const all = { ...(d[field] || {}) };
+          const rng = { lowest: 1, highest: null, ...(all[entity] || {}) };
+          rng[t.dataset[lo] ? "lowest" : "highest"] = parseValue(t.value);
+          const ladder = memberLadder(of(entity));
+          if (rng.highest != null && rng.highest >= ladder[ladder.length - 1]) rng.highest = null;
+          if (rng.lowest === 1 && rng.highest == null) delete all[entity];
+          else all[entity] = rng;
+          t.blur();
+          this._setDraft(field, all);
+          return;
+        }
+      if (t.matches?.("select[data-warm]")) {
+        const entity = t.dataset.warm;
+        const warm = [...(d.warm_levels?.[entity] || DEFAULT_WARM)];
+        warm[Number(t.dataset.warmLevel)] = Number(t.value);
         t.blur();
-        this._setDraft("members", t.checked ? [...d.members, entity] : d.members.filter((m) => m !== entity));
+        this._setDraft("warm_levels", { ...(d.warm_levels || {}), [entity]: warm });
         return;
       }
-      if (t.matches?.("select[data-member-lo], select[data-member-hi]")) {
-        const entity = t.dataset.memberLo || t.dataset.memberHi;
-        const all = { ...(this._edit.draft.member_speeds || {}) };
-        const rng = { lowest: 1, highest: null, ...(all[entity] || {}) };
-        rng[t.dataset.memberLo ? "lowest" : "highest"] = parseValue(t.value);
-        const ladder = memberLadder(this._purifier(entity));
-        if (rng.highest != null && rng.highest >= ladder[ladder.length - 1]) rng.highest = null;
-        if (rng.lowest === 1 && rng.highest == null) delete all[entity];
-        else all[entity] = rng;
-        t.blur();
-        this._setDraft("member_speeds", all);
+      if (t.matches?.("input[data-hs]")) {
+        this._setDraft("hum_steps", this._humAt(Number(t.dataset.hs), Number(t.value)));
         return;
       }
       if (t.matches?.("input[data-th]")) {
@@ -811,33 +964,42 @@ class RoomClimatePanel extends HTMLElement {
     const showMenu = this._narrow || this._hass?.dockedSidebar === "always_hidden";
     const version = this._panel?.config?.version;
     const onPage = this._view === "device" && Boolean(this._pageName);
-    const onGroups = this._view === "groups";
-    const onEditor = this._view === "group";
-    const onDetail = this._view === "groupdetail";
-    const detail = onDetail ? this._detailGroup() : null;
+    const onRooms = this._view === "rooms";
+    const onEditor = this._view === "room";
+    const onDetail = this._view === "roomdetail";
+    const detail = onDetail ? this._detailRoom() : null;
     const pageTitle =
       this._page?.title || this._device(this._pageName)?.title || this._pageName || "";
-    const onDevices = !onGroups;
+    const onDevices = this._view === "overview";
     const tabs =
       onPage || onEditor || onDetail
         ? ""
         : `<div class="tabs" role="tablist">
-          <button class="tab${onDevices ? " on" : ""}" role="tab" aria-selected="${onDevices}" data-action="navigate" data-path="${esc(this._base)}">Devices</button>
-          <button class="tab${onGroups ? " on" : ""}" role="tab" aria-selected="${onGroups}" data-action="navigate" data-path="${esc(this._groupsPath())}">Purifier groups</button>
+          <button class="tab${onRooms ? " on" : ""}" role="tab" aria-selected="${onRooms}" data-action="navigate" data-path="${esc(this._roomsPath())}">Rooms</button>
+          <button class="tab${onDevices ? " on" : ""}" role="tab" aria-selected="${onDevices}" data-action="navigate" data-path="${esc(this._devicesPath)}">Devices</button>
         </div>`;
     // the view first: the editor makes its draft, which the toolbar shows
     const view = onPage
       ? this._devicePage()
-      : onGroups
-          ? this._groupsView()
+      : onRooms
+          ? this._roomsView()
           : onEditor
-            ? this._groupEditor()
+            ? this._roomEditor()
             : onDetail
-              ? this._groupDetail()
+              ? this._roomDetail()
               : this._overview();
     const draft = onEditor ? this._edit?.draft : null;
-    const invalid =
-      !draft || this._draftMembers().length < 2 || Boolean(this._thresholdError()) || this._edit.saving;
+    const invalid = !draft || !this._draftName() || Boolean(this._thresholdError()) || this._edit.saving;
+    const detailCount = detail
+      ? [
+          detail.purifiers.length ? `${detail.purifiers.length} purifier${detail.purifiers.length > 1 ? "s" : ""}` : "",
+          (detail.humidifiers || []).length
+            ? `${detail.humidifiers.length} humidifier${detail.humidifiers.length > 1 ? "s" : ""}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
     // the theme's light or dark mode: a few colours of our own follow it
     this.toggleAttribute("dark", Boolean(this._hass?.themes?.darkMode));
     const haDevice = onPage && this._page?.id ? `/config/devices/device/${this._page.id}` : null;
@@ -849,36 +1011,36 @@ class RoomClimatePanel extends HTMLElement {
             : ""
         }${
           onPage
-            ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._base)}" aria-label="All devices" title="All devices">${icon("back")}</button>`
+            ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._devicesPath)}" aria-label="All devices" title="All devices">${icon("back")}</button>`
             : onEditor && draft?.id
-              ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._groupsPath(encodeURIComponent(draft.id)))}" aria-label="Back to the group" title="Back to the group">${icon("back")}</button>`
+              ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath(encodeURIComponent(draft.id)))}" aria-label="Back to the room" title="Back to the room">${icon("back")}</button>`
               : onEditor || onDetail
-                ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._groupsPath())}" aria-label="All purifier groups" title="All purifier groups">${icon("back")}</button>`
+                ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath())}" aria-label="All rooms" title="All rooms">${icon("back")}</button>`
                 : ""
         }
         <div class="title">${
           onPage
             ? esc(pageTitle)
             : onEditor
-              ? `${esc(draft?.name?.trim() || (draft?.id ? "Purifier group" : "New group"))}<div class="subtitle">Purifier group</div>`
+              ? `${esc(this._draftName() || (draft?.id ? "Room" : "New room"))}<div class="subtitle">Room</div>`
               : detail
-                ? `${esc(detail.name)}<div class="subtitle">Purifier group · ${detail.members.length} purifiers</div>`
+                ? `${esc(detail.name)}<div class="subtitle">Room${detailCount ? ` · ${esc(detailCount)}` : ""}</div>`
                 : "Room Climate"
         }</div>
         ${
           detail
             ? `<button class="tb-btn" data-action="navigate" data-path="${esc(
-                this._groupsPath(`${encodeURIComponent(detail.id)}/edit`),
-              )}" title="Edit the group">${icon("pencil")}<span>Edit group</span></button>`
+                this._roomsPath(`${encodeURIComponent(detail.id)}/edit`),
+              )}" title="Edit the room">${icon("pencil")}<span>Edit room</span></button>`
             : ""
         }
         ${
           draft?.id
-            ? `<button class="tb-btn" data-action="ed-delete" title="Delete this group">${icon("delete")}<span>Delete group</span></button>`
+            ? `<button class="tb-btn" data-action="ed-delete" title="Delete this room">${icon("delete")}<span>Delete room</span></button>`
             : ""
         }${
           draft
-            ? `<button class="tb-btn strong" data-action="ed-save" ${invalid ? "disabled" : ""} title="Save the group">${icon(
+            ? `<button class="tb-btn strong" data-action="ed-save" ${invalid ? "disabled" : ""} title="Save the room">${icon(
                 "check",
               )}<span>Save</span></button>`
             : ""
@@ -1091,7 +1253,7 @@ class RoomClimatePanel extends HTMLElement {
         : "",
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
     ].join("");
-    const groupChip = this._groupChip(d);
+    const groupChip = this._roomChip(d);
     const path = this._devicePath(d.name);
     return `<div class="dcard${on && !offline ? " on" : ""}${offline ? " offline" : ""}" role="link" tabindex="0" data-action="navigate" data-path="${esc(
       path,
@@ -1111,58 +1273,73 @@ class RoomClimatePanel extends HTMLElement {
     </div>`;
   }
 
-  // --- purifier groups ------------------------------------------------------------
-  // Routes: /groups the list, /groups/<id> the editor, /groups/new (or
-  // /groups/new/<area_id> from a room suggestion) a new group.
+  // --- rooms -------------------------------------------------------------------------
+  // Routes: "" (and /rooms) the list, /rooms/<id> a room's page,
+  // /rooms/<id>/edit the editor, /rooms/new[/<area_id>] a new room.
 
-  async _subscribeGroups() {
-    this._groupsSubscribing = true;
+  async _subscribeRooms() {
+    this._roomsSubscribing = true;
     try {
-      this._groupsUnsub = this._hass.connection.subscribeMessage(
+      this._roomsUnsub = this._hass.connection.subscribeMessage(
         (data) => {
-          this._groups = data;
-          this._groupsError = null;
-          if (this._view === "group") this._schedulePreview(1000);
-          // the Devices cards and device pages show a group's status: render
+          this._rooms = data;
+          this._roomsError = null;
+          if (this._view === "room") this._schedulePreview(1000);
+          // the Devices cards and device pages show a room's status: render
           // them when that changed, not on every reading
           const sig = JSON.stringify(
-            (data.groups || []).map((g) => [
-              g.id,
-              g.name,
-              g.enabled,
-              g.mode,
-              g.state?.status,
-              g.state?.level,
-              g.state?.reason,
-              (g.state?.members || []).map((m) => [m.entity_id, m.in_control, m.paused_until]),
+            (data.rooms || []).map((r) => [
+              r.id,
+              r.name,
+              r.enabled,
+              r.aq_mode,
+              r.hum_enabled,
+              r.hum_mode,
+              r.hum_target,
+              r.state?.status,
+              r.state?.level,
+              r.state?.reason,
+              r.state?.humidity?.status,
+              r.state?.humidity?.level,
+              (r.state?.members || []).map((m) => [m.entity_id, m.in_control, m.paused_until]),
+              (r.state?.humidity?.units || []).map((m) => [m.entity_id, m.in_control, m.paused_until]),
             ]),
           );
-          const changed = sig !== this._groupsSig;
-          this._groupsSig = sig;
-          if (this._view === "groups" || this._view === "group" || changed) this._render();
+          const changed = sig !== this._roomsSig;
+          this._roomsSig = sig;
+          if (ROOM_VIEWS.has(this._view) || changed) this._render();
         },
-        { type: "room_climate/groups/subscribe" },
+        { type: "room_climate/rooms/subscribe" },
       );
-      await this._groupsUnsub;
+      await this._roomsUnsub;
     } catch (err) {
-      this._groupsUnsub = null;
-      this._groupsError = err?.message || String(err);
+      this._roomsUnsub = null;
+      this._roomsError = err?.message || String(err);
       this._render();
     } finally {
-      this._groupsSubscribing = false;
+      this._roomsSubscribing = false;
     }
   }
 
-  _groupsPath(rest = "") {
-    return `${this._base}/groups${rest ? `/${rest}` : ""}`;
+  _roomsPath(rest = "") {
+    return `${this._base}/rooms${rest ? `/${rest}` : ""}`;
   }
 
   _purifier(entityId) {
-    return (this._groups?.purifiers || []).find((p) => p.entity_id === entityId) || null;
+    return (this._rooms?.purifiers || []).find((p) => p.entity_id === entityId) || null;
+  }
+
+  // a Levoit humidifier by its humidifier entity (null for an on/off unit)
+  _humidifierInfo(entityId) {
+    return (this._rooms?.humidifiers || []).find((h) => h.entity_id === entityId) || null;
   }
 
   _areaName(areaId) {
     return (areaId && this._hass?.areas?.[areaId]?.name) || "";
+  }
+
+  _friendly(entityId) {
+    return this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
   }
 
   _offline(entityId) {
@@ -1177,14 +1354,21 @@ class RoomClimatePanel extends HTMLElement {
     return turbo && n === 4 && (p.speeds || 4) === 4 ? "Turbo" : String(n);
   }
 
-  // a member's step as the group editor names it: Off, Sleep or its speed
+  // a purifier's step as the editor names it: Off, Sleep or its speed
   _stepLabel(p, step) {
     if (step === "off") return "Off";
     if (step === "sleep") return "Sleep";
     return step == null ? "—" : this._speedLabel(p, step);
   }
 
-  // what a member does right now: Off, Manual · 3, Auto, Offline
+  // a humidifier's step: Off, Sleep or Mist n
+  _mistLabel(step) {
+    if (step === "off") return "Off";
+    if (step === "sleep") return "Sleep";
+    return step == null ? "—" : `Mist ${step}`;
+  }
+
+  // what a purifier does right now: Off, Manual · 3, Auto, Offline
   _memberState(entityId, member) {
     if (this._offline(entityId)) return "Offline";
     if (member?.paused_until) return `Changed by hand · until ${this._time(member.paused_until)}`;
@@ -1197,301 +1381,491 @@ class RoomClimatePanel extends HTMLElement {
     return `Manual · ${this._speedLabel(this._purifier(entityId), n)}`;
   }
 
-  _levelBars(level, max) {
-    const bars = Array.from({ length: max }, (_, i) => `<i${i < level ? ' class="f"' : ""}></i>`).join("");
-    return `<span class="lvl" role="img" aria-label="${
-      level ? `Level ${level} of ${max}` : "Not controlling"
-    }">${bars}</span>`;
+  // what a humidifier does right now: Off, Mist 3, Auto, On, Tank empty, Offline
+  _unitState(entityId, unit) {
+    const info = this._humidifierInfo(entityId);
+    const fan = info?.fan || entityId;
+    if (this._offline(fan)) return "Offline";
+    if (unit?.paused_until) return `Changed by hand · until ${this._time(unit.paused_until)}`;
+    const d = info ? this._device(info.name) : null;
+    const water = this._water(d);
+    if (water) return water;
+    const st = this._hass.states[fan];
+    if (st.state !== "on") return "Off";
+    if (!info) return "On";
+    const preset = st.attributes.preset_mode;
+    if (preset && preset !== "Manual") return preset;
+    const step = Number(st.attributes.percentage_step) || 100 / (info.speeds || 9);
+    return `Mist ${Math.round((Number(st.attributes.percentage) || 0) / step)}`;
+  }
+
+  _levelBars(level, max, cls = "f") {
+    const bars = Array.from({ length: max }, (_, i) => `<i${i < level ? ` class="${cls}"` : ""}></i>`).join("");
+    return `<span class="lvl" role="img" aria-label="${level ? `Level ${level} of ${max}` : "Not running"}">${bars}</span>`;
   }
 
   // what the backend takes: the config without its state; sensors picked from
-  // the members are picked again there, so only the user's own are sent
-  _groupPayload(g) {
-    const { state, entities, ...rest } = g;
+  // the devices are picked again there, so only the user's own are sent
+  _roomPayload(r) {
+    const { state, entities, ...rest } = r;
     return { ...rest, sensors: (rest.sensors || []).filter((s) => s.source === "manual") };
   }
 
-  // change a group's settings: one field, or several as an object
-  async _setGroup(id, field, value) {
-    const g = (this._groups?.groups || []).find((x) => x.id === id);
-    if (!g) return;
+  // change a room's settings: one field, or several as an object
+  async _setRoom(id, field, value) {
+    const r = (this._rooms?.rooms || []).find((x) => x.id === id);
+    if (!r) return;
     const changes = typeof field === "object" ? field : { [field]: value };
     try {
-      await this._hass.callWS({
-        type: "room_climate/groups/save",
-        group: { ...this._groupPayload(g), ...changes },
-      });
+      await this._hass.callWS({ type: "room_climate/rooms/save", room: { ...this._roomPayload(r), ...changes } });
     } catch (err) {
-      this._toast(`${g.name}: ${err.message || err}`);
+      this._toast(`${r.name}: ${err.message || err}`);
     }
   }
 
   async _dismissArea(areaId) {
     try {
-      await this._hass.callWS({ type: "room_climate/groups/dismiss", area_id: areaId });
+      await this._hass.callWS({ type: "room_climate/rooms/dismiss", area_id: areaId });
     } catch (err) {
       this._toast(`${err.message || err}`);
     }
   }
 
-  _groupsView() {
-    if (this._groupsError)
-      return `<div class="card empty"><p class="bad">${esc(this._groupsError)}</p>
-        <button class="btn" data-action="groups-retry">Try again</button></div>`;
-    if (!this._groups) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
-    const { groups, purifiers } = this._groups;
+  _roomsStatus() {
+    if (this._roomsError)
+      return `<div class="card empty"><p class="bad">${esc(this._roomsError)}</p>
+        <button class="btn" data-action="rooms-retry">Try again</button></div>`;
+    if (!this._rooms) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    return "";
+  }
+
+  _roomsView() {
+    const status = this._roomsStatus();
+    if (status) return status;
+    const { rooms } = this._rooms;
     const head = `<div class="page-head">
-        <span class="muted grp-intro">A group watches shared air sensors and sets the speed of all its purifiers together. Each purifier can be in one group.</span>
+        <span class="muted grp-intro">A room is one of your Home Assistant areas. It keeps its air clean and its humidity at the target with the purifiers and humidifiers you give it.</span>
         <span class="spacer"></span>
-        <button class="btn primary" data-action="navigate" data-path="${esc(this._groupsPath("new"))}" ${
-          purifiers.length < 2 ? "disabled" : ""
-        }>${icon("plus")}New group</button>
+        <button class="btn primary" data-action="navigate" data-path="${esc(this._roomsPath("new"))}">${icon("plus")}New room</button>
       </div>`;
-    const body = groups.length
-      ? `<div class="groups">${groups.map((g) => this._groupCard(g)).join("")}</div>`
+    const body = rooms.length
+      ? `<div class="groups rooms">${rooms.map((r) => this._roomCard(r)).join("")}</div>`
       : `<div class="card empty">
-          <div class="big-icon">${icon("purifier")}</div>
-          <p>No purifier groups yet.</p>
-          <p class="muted">${
-            purifiers.length < 2
-              ? "A group needs at least 2 purifiers with this integration."
-              : "Put purifiers that share a room in a group: the worst air sensor sets the speed of all of them."
-          }</p>
+          <div class="big-icon">${icon("home")}</div>
+          <p>No rooms yet.</p>
+          <p class="muted">Make a room for an area with a purifier or humidifier: it runs them on the area's sensors.</p>
         </div>`;
     return `${head}${body}${this._suggestions()}`;
   }
 
-  // the group the purifier with this fan entity is in
-  _groupOf(fanEntity) {
-    const p = fanEntity ? this._purifier(fanEntity) : null;
-    return p?.group_id ? (this._groups?.groups || []).find((g) => g.id === p.group_id) || null : null;
+  // the room a purifier or humidifier is in
+  _roomOf(entityId) {
+    if (!entityId) return null;
+    return (
+      (this._rooms?.rooms || []).find(
+        (r) => r.purifiers.includes(entityId) || (r.humidifiers || []).includes(entityId),
+      ) || null
+    );
   }
 
-  _groupPill(g) {
-    const st = g.state || {};
+  // the air control's mode, with Off for the control switched off
+  _aqMode(r) {
+    return r.enabled ? r.aq_mode : "off";
+  }
+
+  _humMode(r) {
+    return r.hum_enabled ? r.hum_mode : "off";
+  }
+
+  _aqPill(r) {
+    const st = r.state || {};
+    const mode = this._aqMode(r);
     const level = st.level || 0;
-    const [kind, text] = !g.enabled
-      ? ["paused", "Paused"]
-      : g.mode === "manual"
-        ? ["act", `Manual · level ${level} of 4`]
-        : level > 0
-          ? ["act", `Auto · level ${level} of 4`]
-          : st.status === "no_sensors"
-            ? ["warn", "No sensor values"]
-            : ["watch", "Auto · watching"];
+    const [kind, text] =
+      mode === "off"
+        ? ["paused", "Off · purifiers off"]
+        : mode === "manual"
+          ? ["paused", "Manual · hands off"]
+          : st.status === "override"
+            ? ["act", `Level ${level} of 4 · set on the fan`]
+            : level > 0
+              ? ["act", `${AQ_WORDS[mode]} · level ${level} of 4`]
+              : st.status === "no_sensors"
+                ? ["warn", "No sensor values"]
+                : ["watch", `${AQ_WORDS[mode]} · watching`];
     return `<span class="pill ${kind}"><i></i>${esc(text)}</span>`;
   }
 
-  _groupReason(g) {
-    const st = g.state || {};
-    if (!g.enabled) return "Group is off · its purifiers are off";
-    if (g.mode === "manual") return "All purifiers follow the speed you set";
+  _aqReason(r) {
+    const st = r.state || {};
+    const mode = this._aqMode(r);
+    if (mode === "off") return "";
+    if (mode === "manual") return "Each purifier runs as you set it";
     if ((st.level || 0) > 0) return st.reason || "";
     if (st.status === "no_sensors")
-      return g.sensors.length ? "None of its sensors has a value right now" : "No air sensors: add one in the editor";
+      return r.sensors.some((s) => AIR_TYPES.includes(s.type))
+        ? "None of its air sensors has a value right now"
+        : "No air sensors: add one in the editor";
     return "Waiting for sensor values · purifiers run on their own";
   }
 
-  // Devices card: the group the purifier is in, tinted while the group runs it
-  _groupChip(d) {
-    const g = this._groupOf(d.controls?.["fan.fan"]);
-    if (!g) return "";
-    const active = g.enabled && (g.state?.level || 0) > 0;
-    const path = this._groupsPath(encodeURIComponent(g.id));
-    return `<button class="chip group-chip${active ? " act" : ""}" data-action="navigate" data-path="${esc(
-      path,
-    )}" title="${esc(`Purifier group ${g.name}${active ? ": in control" : ""}`)}">${icon("group")}${esc(g.name)}</button>`;
+  _humPill(r) {
+    const h = r.state?.humidity || {};
+    const mode = this._humMode(r);
+    const level = h.level || 0;
+    const [kind, text] =
+      mode === "off"
+        ? ["paused", "Off · humidifiers off"]
+        : mode === "manual"
+          ? ["paused", "Manual · hands off"]
+          : level > 0
+            ? ["act", `Humidifying · level ${level} of 4`]
+            : h.status === "no_sensors"
+              ? ["warn", "No humidity value"]
+              : ["watch", "Target reached"];
+    return `<span class="pill ${kind}"><i></i>${esc(text)}</span>`;
   }
 
-  // device page: which group runs this purifier, and what a change here does
-  _groupBanner() {
+  _humReason(r) {
+    const h = r.state?.humidity || {};
+    const mode = this._humMode(r);
+    if (mode === "off") return "";
+    if (mode === "manual") return "Each humidifier runs as you set it";
+    return h.reason || "";
+  }
+
+  // Devices card: the room the device is in, tinted while the room runs it
+  _roomChip(d) {
+    const r = this._roomOf(d.controls?.["fan.fan"]) || this._roomOf(d.humidifier);
+    if (!r) return "";
+    const isPurifier = r.purifiers.includes(d.controls?.["fan.fan"]);
+    const active = isPurifier
+      ? r.enabled && (r.state?.level || 0) > 0
+      : r.hum_enabled && (r.state?.humidity?.level || 0) > 0;
+    const path = this._roomsPath(encodeURIComponent(r.id));
+    return `<button class="chip group-chip${active ? " act" : ""}" data-action="navigate" data-path="${esc(
+      path,
+    )}" title="${esc(`Room ${r.name}${active ? ": in control" : ""}`)}">${icon("home")}${esc(r.name)}</button>`;
+  }
+
+  // device page: which room runs this device, and what a change here does
+  _roomBanner() {
     const fan = this._page?.controls?.["fan.fan"];
-    const g = this._groupOf(fan);
-    if (!g) return "";
-    const member = (g.state?.members || []).find((m) => m.entity_id === fan);
-    const note = !g.enabled
+    const unit = this._device(this._pageName)?.humidifier;
+    const r = this._roomOf(fan) || this._roomOf(unit);
+    if (!r) return "";
+    const purifier = r.purifiers.includes(fan);
+    const on = purifier ? r.enabled && r.aq_mode !== "manual" : r.hum_enabled && r.hum_mode !== "manual";
+    const member = purifier
+      ? (r.state?.members || []).find((m) => m.entity_id === fan)
+      : (r.state?.humidity?.units || []).find((m) => m.entity_id === unit);
+    const respect = purifier ? r.respect_manual : r.hum_respect_manual;
+    const pause = purifier ? r.manual_pause_min : r.hum_manual_pause_min;
+    const what = purifier ? "purifier" : "humidifier";
+    const note = !on
       ? ""
       : member?.paused_until
-        ? `Changed by hand: the group leaves this purifier alone until ${this._time(member.paused_until)}.`
-        : g.respect_manual
-          ? `Changing mode or speed here pauses the group for this purifier for ${g.manual_pause_min} minutes.`
-          : "The group sets mode and speed again after a change here.";
-    const path = this._groupsPath(encodeURIComponent(g.id));
+        ? `Changed by hand: the room leaves this ${what} alone until ${this._time(member.paused_until)}.`
+        : respect
+          ? `A change here pauses the room for this ${what} for ${pause} minutes.`
+          : `The room sets this ${what} again after a change here.`;
+    const path = this._roomsPath(encodeURIComponent(r.id));
     return `<div class="card group-banner">
-      <span class="gb-icon">${icon("group")}</span>
+      <span class="gb-icon">${icon("home")}</span>
       <div class="gb-text">
-        <div class="gb-title"><span>In the group <b>${esc(g.name)}</b></span>${this._groupPill(g)}</div>
-        <div class="gb-reason">${esc(this._groupReason(g))}</div>
+        <div class="gb-title"><span>In the room <b>${esc(r.name)}</b></span>${purifier ? this._aqPill(r) : this._humPill(r)}</div>
+        <div class="gb-reason">${esc(purifier ? this._aqReason(r) : this._humReason(r))}</div>
         ${note ? `<div class="hint">${esc(note)}</div>` : ""}
       </div>
-      <button class="btn" data-action="navigate" data-path="${esc(path)}">Open group</button>
+      <button class="btn" data-action="navigate" data-path="${esc(path)}">Open room</button>
     </div>`;
   }
 
-  _groupCard(g) {
-    const st = g.state || {};
-    const on = g.enabled;
-    const manual = g.mode === "manual";
-    const level = st.level || 0;
-    const active = on && level > 0;
-    const max = GROUP_LEVELS.length;
-    const id = esc(g.id);
-    const dis = on ? "" : "disabled";
-    const seg = (field, value, label, current) =>
-      `<button class="seg sm${current ? " on" : ""}" aria-pressed="${current}" ${dis} data-action="group-set" data-id="${id}" data-field="${field}" data-value="${value}">${esc(
-        label,
-      )}</button>`;
-    const modes = [
-      ["auto", "Auto"],
-      ["manual", "Manual"],
-    ]
-      .map(([k, l]) => seg("mode", k, l, g.mode === k))
+  _aqSegs(r, small = false) {
+    const mode = this._aqMode(r);
+    return `<div class="segs" role="group" aria-label="Air quality mode for ${esc(r.name)}">${AQ_MODES.map(
+      ([k, l]) =>
+        `<button class="seg${small ? " sm" : ""}${mode === k ? " on" : ""}" aria-pressed="${mode === k}" data-action="room-aq" data-id="${esc(
+          r.id,
+        )}" data-value="${k}">${l}</button>`,
+    ).join("")}</div>`;
+  }
+
+  _humSegs(r, small = false) {
+    const mode = this._humMode(r);
+    return `<div class="segs" role="group" aria-label="Humidity mode for ${esc(r.name)}">${HUM_MODES.map(
+      ([k, l]) =>
+        `<button class="seg${small ? " sm" : ""}${mode === k ? " on" : ""}" aria-pressed="${mode === k}" data-action="room-hum" data-id="${esc(
+          r.id,
+        )}" data-value="${k}">${l}</button>`,
+    ).join("")}</div>`;
+  }
+
+  // the humidity target: − Target 50 % + (Auto only)
+  _targetStepper(target, action, attrs = "") {
+    const button = (delta, text, label) => {
+      const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
+      return `<button class="step" aria-label="${label}" ${next === target ? "disabled" : ""} data-action="${action}" ${attrs} data-value="${next}">${text}</button>`;
+    };
+    return `<div class="stepper">${button(-1, "−", "Lower the target")}<span class="val">Target ${esc(
+      target,
+    )} %</span>${button(1, "+", "Raise the target")}</div>`;
+  }
+
+  // a value of the room: 21.4 °C, with its unit from a sensor
+  _roomValue(r, type) {
+    const v = r.state?.values?.[type];
+    if (!v || v.value == null) return null;
+    const digits = type === "temperature" ? 1 : 0;
+    const round = (x) => formatNumber(Math.round(x * 10 ** digits) / 10 ** digits);
+    const unit =
+      type === "aqi"
+        ? ""
+        : this._hass?.states?.[v.sensors[0]]?.attributes?.unit_of_measurement || SENSOR_TYPE_INFO[type].unit;
+    const range = v.sensors.length > 1 && v.min != null && v.max != null && v.min !== v.max ? `${round(v.min)}–${round(v.max)}` : "";
+    return { value: type === "aqi" ? AQI_WORDS[v.level] || round(v.value) : round(v.value), unit, range, v };
+  }
+
+  // the room's AQI as a badge: AQI 42 · Good
+  _aqiBadge(aqi) {
+    if (!aqi) return "";
+    const cat = AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good;
+    return `<span class="aqi-pill" title="Room AQI from ${esc(POLLUTANTS[aqi.main_pollutant] || "PM2.5")}, 10-minute average"><i style="background: ${
+      cat.color
+    }"></i>AQI <b>${esc(aqi.value)}</b> · ${esc(cat.label)}</span>`;
+  }
+
+  _roomCard(r) {
+    const st = r.state || {};
+    const id = esc(r.id);
+    const path = this._roomsPath(encodeURIComponent(r.id));
+    const humidifiers = r.humidifiers || [];
+    const counts = [
+      r.purifiers.length ? `${r.purifiers.length} purifier${r.purifiers.length > 1 ? "s" : ""}` : "",
+      humidifiers.length ? `${humidifiers.length} humidifier${humidifiers.length > 1 ? "s" : ""}` : "",
+      `${r.sensors.length} sensor${r.sensors.length === 1 ? "" : "s"}`,
+    ].filter(Boolean);
+    const tiles = ["temperature", "humidity", "pm25", "pressure", "co2", "pm10"]
+      .map((t) => [t, this._roomValue(r, t)])
+      .filter(([, x]) => x)
+      .slice(0, 3)
+      .map(
+        ([t, x]) => `<div class="rc-tile"><div class="gd-tv"><b>${esc(x.value)}</b><span>${esc(x.unit)}</span></div>
+          <div class="rc-tl">${esc(SENSOR_TYPE_INFO[t].label)}</div>${x.range ? `<div class="rc-tl">${esc(x.range)}</div>` : ""}</div>`,
+      )
       .join("");
-    const speeds = manual
-      ? `<div class="segs" role="group" aria-label="Speed for ${esc(g.name)}">${Array.from({ length: max }, (_, i) =>
-          seg("manual_level", i + 1, String(i + 1), g.manual_level === i + 1),
-        ).join("")}</div>`
-      : `<span class="hint">Speed follows the sensors</span>`;
-    const members = (st.members || g.members.map((m) => ({ entity_id: m })))
-      .map((m) => {
+    const air = r.purifiers.length
+      ? `<div class="rc-sec">
+          <div class="rc-sh"><span>Air quality</span>${this._levelBars(r.enabled ? st.level || 0 : 0, 4)}</div>
+          ${this._aqSegs(r, true)}
+          <div class="rc-why">${this._aqPill(r)}<span>${esc(this._aqReason(r))}</span></div>
+        </div>`
+      : "";
+    const hum = st.humidity || {};
+    const humidity = humidifiers.length
+      ? `<div class="rc-sec rc-line">
+          <div class="rc-sh"><span>Humidity</span>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
+          <div class="rc-row">${this._humSegs(r, true)}${
+            this._humMode(r) === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${id}"`) : ""
+          }</div>
+          <div class="rc-why">${this._humPill(r)}<span>${esc(this._humReason(r))}</span></div>
+        </div>`
+      : "";
+    const devices = [
+      ...(st.members || r.purifiers.map((m) => ({ entity_id: m }))).map((m) => {
         const p = this._purifier(m.entity_id);
-        return `<div class="gc-member"><span class="gc-mname">${esc(p?.title || m.entity_id)}</span><span class="${
-          m.in_control && on ? "accent" : "muted"
-        }">${esc(this._memberState(m.entity_id, m))}</span></div>`;
-      })
+        return [p?.title || this._friendly(m.entity_id), this._memberState(m.entity_id, m), m.in_control && r.enabled, p?.name];
+      }),
+      ...(hum.units || humidifiers.map((h) => ({ entity_id: h }))).map((u) => {
+        const info = this._humidifierInfo(u.entity_id);
+        return [info?.title || this._friendly(u.entity_id), this._unitState(u.entity_id, u), u.in_control && r.hum_enabled, info?.name];
+      }),
+    ]
+      .map(
+        ([name, state, active, device]) => `<div class="gc-member">${
+          device
+            ? `<a class="gc-mname" href="${esc(this._devicePath(device))}" data-action="navigate" data-path="${esc(
+                this._devicePath(device),
+              )}">${esc(name)}</a>`
+            : `<span class="gc-mname">${esc(name)}</span>`
+        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>`,
+      )
       .join("");
-    const counts = {};
-    for (const s of g.sensors) counts[s.type] = (counts[s.type] || 0) + 1;
-    const chips = SENSOR_TYPES.filter((t) => counts[t])
-      .map((t) => `<span class="chip">${esc(SENSOR_TYPE_INFO[t].label)} ×${counts[t]}</span>`)
-      .join("");
-    const path = this._groupsPath(encodeURIComponent(g.id));
-    const area = this._areaName(g.area_id);
+    const noArea = r.area_id ? "" : `<span class="tag err">No area: pick one in the editor</span>`;
     return `<div class="card gcard">
       <div class="gc-head">
+        <span class="rc-icon">${icon("home")}</span>
         <div class="gc-title">
-          <a class="gc-name" href="${esc(path)}" data-action="navigate" data-path="${esc(path)}">${esc(g.name)}</a>
-          <div class="hint">${g.members.length} purifiers${area ? ` · ${esc(area)}` : ""}</div>
+          <a class="gc-name" href="${esc(path)}" data-action="navigate" data-path="${esc(path)}">${esc(r.name)}</a>
+          <div class="hint">${esc(counts.join(" · "))}</div>
         </div>
-        <button class="switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Group control for ${esc(
-          g.name,
-        )}" data-action="group-set" data-id="${id}" data-field="enabled" data-value="${!on}"><span></span></button>
+        ${this._aqiBadge(st.aqi)}
       </div>
-      <div class="gc-status">
-        <div>${this._groupPill(g)}<div class="gc-reason">${esc(this._groupReason(g))}</div></div>
-        ${this._levelBars(active ? level : 0, max)}
-      </div>
-      <div class="gc-mode"><div class="segs" role="group" aria-label="Mode for ${esc(g.name)}">${modes}</div>${speeds}</div>
-      <div class="gc-members">${members}</div>
-      <div class="gc-foot">${chips}<button class="btn text" data-action="navigate" data-path="${esc(
-        this._groupsPath(`${encodeURIComponent(g.id)}/edit`),
+      ${noArea}
+      ${tiles ? `<div class="rc-tiles">${tiles}</div>` : ""}
+      ${air}${humidity}
+      ${devices ? `<div class="gc-members">${devices}</div>` : ""}
+      <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
+        this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
       )}">Edit</button></div>
     </div>`;
   }
 
-  // rooms with 2 or more purifiers in no group
+  // areas with a purifier or humidifier in no room, and no room of their own
   _suggestions() {
-    const dismissed = new Set(this._groups.dismissed_areas || []);
+    const dismissed = new Set(this._rooms.dismissed_areas || []);
+    const taken = new Set((this._rooms.rooms || []).map((r) => r.area_id).filter(Boolean));
     const byArea = {};
-    for (const p of this._groups.purifiers)
-      if (p.area_id && !p.group_id && !dismissed.has(p.area_id)) (byArea[p.area_id] ||= []).push(p);
+    for (const p of [...(this._rooms.purifiers || []), ...(this._rooms.humidifiers || [])])
+      if (p.area_id && !p.room_id && !dismissed.has(p.area_id) && !taken.has(p.area_id))
+        (byArea[p.area_id] ||= []).push(p);
     const cards = Object.entries(byArea)
-      .filter(([, list]) => list.length >= 2)
       .map(
         ([area, list]) => `<div class="sug">
           ${icon("home")}
           <div class="sug-text">
             <div class="sug-name">${esc(this._areaName(area) || area)}</div>
             <div class="hint">${esc(
-              list.map((p) => p.title + (this._offline(p.entity_id) ? " (offline)" : "")).join(", "),
+              list.map((p) => p.title + (this._offline(p.fan || p.entity_id) ? " (offline)" : "")).join(" · "),
             )}</div>
           </div>
           <button class="btn text" data-action="sug-dismiss" data-area="${esc(area)}">Dismiss</button>
           <button class="btn" data-action="navigate" data-path="${esc(
-            this._groupsPath(`new/${encodeURIComponent(area)}`),
-          )}">Create group</button>
+            this._roomsPath(`new/${encodeURIComponent(area)}`),
+          )}">Create room</button>
         </div>`,
       )
       .join("");
     if (!cards) return "";
     return `<div class="sug-wrap">
-      <h2>Suggested from your rooms</h2>
-      <div class="hint">Rooms in Home Assistant with 2 or more purifiers that aren't in a group yet.</div>
+      <h2>Suggested from your areas</h2>
+      <div class="hint">Areas in Home Assistant with a purifier or humidifier that aren't a room yet.</div>
       ${cards}
     </div>`;
   }
 
-  // --- group page ------------------------------------------------------------------
+  // --- room page ---------------------------------------------------------------------
 
-  _detailGroup() {
-    return (this._groups?.groups || []).find((g) => g.id === this._detailId) || null;
+  _detailRoom() {
+    return (this._rooms?.rooms || []).find((r) => r.id === this._detailId) || null;
   }
 
-  // a sensor's name: the purifier it belongs to, else its own
+  // a sensor's name: the device it belongs to, else its own
   _sensorOwner(entityId) {
-    const owner = (this._groups?.purifiers || []).find((p) => p.sensors.some((s) => s.entity_id === entityId));
-    return owner ? owner.title : this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
+    const owner = [...(this._rooms?.purifiers || []), ...(this._rooms?.humidifiers || [])].find((p) =>
+      p.sensors.some((s) => s.entity_id === entityId),
+    );
+    return owner ? owner.title : this._friendly(entityId);
   }
 
-  _groupDetail() {
-    if (this._groupsError)
-      return `<div class="card empty"><p class="bad">${esc(this._groupsError)}</p>
-        <button class="btn" data-action="groups-retry">Try again</button></div>`;
-    if (!this._groups) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
-    const g = this._detailGroup();
-    if (!g)
-      return `<div class="card empty"><p>This group no longer exists.</p>
-        <button class="btn" data-action="navigate" data-path="${esc(this._groupsPath())}">All groups</button></div>`;
+  // the room page's AQI card: the number, its category on the 0-500 scale and
+  // the PM2.5 and PM10 sub-indices
+  _aqiCard(r) {
+    const aqi = r.state?.aqi;
+    if (!aqi) return "";
+    const cat = AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good;
+    const pos = Math.min(100, (aqi.value / 500) * 100);
+    const bands = Object.values(AQI_CATEGORIES)
+      .map((c) => `<i style="background: ${c.color}; flex: ${c.span}"></i>`)
+      .join("");
+    const subs = [
+      ["PM2.5", aqi.pm25_aqi, "pm25"],
+      ["PM10", aqi.pm10_aqi, "pm10"],
+    ]
+      .filter(([, v]) => v != null)
+      .map(([label, v, type]) => {
+        const x = this._roomValue(r, type);
+        return `<div class="aq-sub"><span>${label}${x ? ` <span class="hint">${esc(x.value)} ${esc(x.unit)}</span>` : ""}</span><b>${esc(v)}</b></div>`;
+      })
+      .join("");
+    return `<div class="card aq-card">
+      <div class="aq-big">
+        <div class="aq-num">${esc(aqi.value)}</div>
+        <div><div class="aq-cat"><i style="background: ${cat.color}"></i>${esc(cat.label)}</div>
+          <div class="hint">Room AQI · mostly ${esc(POLLUTANTS[aqi.main_pollutant] || "PM2.5")} · 10-minute average</div></div>
+      </div>
+      <div class="aq-scale-wrap">
+        <div class="aq-mark" style="left: ${pos.toFixed(1)}%">▼</div>
+        <div class="aq-scale" role="img" aria-label="AQI ${esc(aqi.value)} on the scale from 0 to 500">${bands}</div>
+        <div class="aq-ticks" aria-hidden="true">${[0, 50, 100, 150, 200, 300, 500]
+          .map((v) => `<span style="left: ${v / 5}%">${v}</span>`)
+          .join("")}</div>
+      </div>
+      <div class="aq-subs">${subs}${r.entities?.room_aqi ? `<div class="mono-id">${esc(r.entities.room_aqi)}</div>` : ""}</div>
+    </div>`;
+  }
+
+  _roomDetail() {
+    const status = this._roomsStatus();
+    if (status) return status;
+    const r = this._detailRoom();
+    if (!r)
+      return `<div class="card empty"><p>This room no longer exists.</p>
+        <button class="btn" data-action="navigate" data-path="${esc(this._roomsPath())}">All rooms</button></div>`;
     if (!this._history && !this._historyLoading && !this._historyError && this._historySeries().length)
       Promise.resolve().then(() => this._loadHistory());
-    const st = g.state || {};
-    const on = g.enabled;
-    const manual = g.mode === "manual";
+    const st = r.state || {};
+    const hum = st.humidity || {};
+    const humidifiers = r.humidifiers || [];
+
+    // air quality and humidity: mode, level and why
+    const aqMode = this._aqMode(r);
     const level = st.level || 0;
-    const id = esc(g.id);
-    const dis = on ? "" : "disabled";
+    const aqTitle =
+      aqMode === "off"
+        ? "Off"
+        : aqMode === "manual"
+          ? "Manual"
+          : level
+            ? `${AQ_WORDS[aqMode]} · Level ${level} · ${AQI_WORDS[level]}`
+            : `${AQ_WORDS[aqMode]} · not controlling`;
+    const aqSub = aqMode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r);
+    const air = r.purifiers.length
+      ? `<div class="card rd-mode">
+          <div class="rc-sh"><h2>Air quality</h2>${this._levelBars(r.enabled ? level : 0, 4)}</div>
+          <div class="rd-title">${esc(aqTitle)}</div><div class="hint">${esc(aqSub)}</div>
+          ${this._aqSegs(r)}
+          <div class="hint">Quiet runs one level lower, Fast one higher. Manual leaves each purifier as you set it.</div>
+        </div>`
+      : "";
+    const humMode = this._humMode(r);
+    const humTitle =
+      humMode === "off"
+        ? "Off"
+        : humMode === "manual"
+          ? "Manual"
+          : hum.level
+            ? `Auto · Level ${hum.level}`
+            : "Auto · target reached";
+    const humidity = humidifiers.length
+      ? `<div class="card rd-mode">
+          <div class="rc-sh"><h2>Humidity</h2>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
+          <div class="rd-title">${esc(humTitle)}</div><div class="hint">${esc(
+            humMode === "off" ? "Humidity control is off · its humidifiers are off" : this._humReason(r),
+          )}</div>
+          <div class="rc-row">${this._humSegs(r)}${
+            humMode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""
+          }</div>
+          <div class="hint">Auto runs the humidifiers in their manual mode on the room's humidity: on below ${esc(
+            r.hum_target - HUM_START,
+          )} %, off at the target.</div>
+        </div>`
+      : "";
+    const modes = air || humidity ? `<div class="rd-modes">${air}${humidity}</div>` : "";
 
-    // power, mode and level
-    const modes = [
-      ["auto", "Auto"],
-      ["manual", "Manual"],
-    ]
-      .map(
-        ([k, l]) =>
-          `<button class="seg${on && g.mode === k ? " on" : ""}" aria-pressed="${on && g.mode === k}" ${dis} data-action="group-set" data-id="${id}" data-field="mode" data-value="${k}">${l}</button>`,
-      )
-      .join("");
-    const levels = GROUP_LEVELS.map((n) => {
-      const current = on && (manual ? g.manual_level === n : level === n);
-      return `<button class="seg${current ? " on" : ""}" aria-pressed="${current}" ${dis} aria-label="Level ${n}" title="Run every purifier at level ${n} (Manual)" data-action="group-level" data-id="${id}" data-value="${n}">${n}</button>`;
-    }).join("");
-    const title = !on
-      ? "Off"
-      : manual
-        ? `Manual · Level ${g.manual_level}`
-        : level
-          ? `Auto · Level ${level}`
-          : "Auto · not controlling";
-    const sub = !on
-      ? "Group is off · its purifiers are off"
-      : manual
-        ? "All purifiers follow this level"
-        : level
-          ? `${AQI_WORDS[level]} · ${st.reason || ""}`
-          : this._groupReason(g);
-
-    // tiles: the combined value of each sensor type, and the total CADR
+    // tiles: the room's value of each type, and the total CADR
     const values = st.values || {};
-    const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
     const tiles = SENSOR_TYPES.filter((t) => values[t]).map((t) => {
+      const x = this._roomValue(r, t);
       const v = values[t];
       const n = v.sensors.length;
       return {
         label: SENSOR_TYPE_INFO[t].label,
-        value: t === "aqi" ? formatNumber(Math.round(v.value * 10) / 10) : formatNumber(Math.round(v.value)),
-        unit: t === "aqi" ? AQI_WORDS[v.level] : "µg/m³",
+        value: x ? x.value : "—",
+        unit: x?.unit || "",
         note: n > 1 ? `${cap(COMBINE_WORDS[v.how] || "highest")} of ${n}` : this._sensorOwner(v.sensors[0]),
-        dot: `q${v.level}`,
+        range: x?.range ? `min ${x.range.replace("–", " · max ")}` : "",
+        dot: AIR_TYPES.includes(t) ? `q${v.level}` : "",
       };
     });
     if (st.cadr?.sensors?.length)
@@ -1500,176 +1874,248 @@ class RoomClimatePanel extends HTMLElement {
         value: st.cadr.value == null ? "—" : formatNumber(Math.round(st.cadr.value)),
         unit: "m³/h",
         note: `Total of ${st.cadr.sensors.length}`,
+        range: "",
         dot: "cadr",
       });
     const tileHtml = tiles.length
-      ? `<div class="gd-tiles">${tiles
+      ? `<div class="gd-tiles rd-tiles">${tiles
           .map(
             (t) => `<div class="gd-tile"><div class="gd-tl">${esc(t.label)}</div>
-              <div class="gd-tv"><b>${esc(t.value)}</b><span>${esc(t.unit || "")}</span></div>
-              <div class="gd-tn"><i class="gd-dot ${t.dot}"></i>${esc(t.note)}</div></div>`,
+              <div class="gd-tv"><b>${esc(t.value)}</b><span>${esc(t.unit)}</span></div>
+              <div class="gd-tn">${t.dot ? `<i class="gd-dot ${t.dot}"></i>` : ""}${esc(t.note)}</div>${
+                t.range ? `<div class="gd-tn">${esc(t.range)}</div>` : ""
+              }</div>`,
           )
           .join("")}</div>`
-      : `<div class="hint">No sensor values yet</div>`;
-    const controls = `<div class="card gd-controls">
-      <div class="gd-main">
-        <button class="gd-power${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Group control" data-action="group-set" data-id="${id}" data-field="enabled" data-value="${!on}">${icon(
-          "power",
-        )}</button>
-        <div class="gd-state">
-          <div class="gd-title"><span>${esc(title)}</span></div>
-          <div class="hint">${esc(sub)}</div>
-          <div class="gd-segs"><div class="segs" role="group" aria-label="Group mode">${modes}</div>
-            <div class="segs" role="group" aria-label="Group level">${levels}</div></div>
-        </div>
-      </div>
-      ${tileHtml}
-    </div>`;
+      : `<div class="card empty"><p class="muted">No sensor values yet</p></div>`;
 
-    // history of the group's own sensors
     const history = this._historyCard();
     const historyNote = history
-      ? `<div class="hint gd-note">Values are the group's combined readings, as set per sensor type in the editor; CADR is the total of its purifiers (right axis); the strip shows the group's level.</div>`
+      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality level.</div>`
       : "";
 
-    // the purifiers
+    // the devices
     const levelOf = st.air_quality_levels || {};
     let online = 0;
     let running = 0;
-    const rows = g.members
-      .map((m) => {
+    const chip = (s) => {
+      const lvl = levelOf[s.entity_id];
+      return `<span class="chip gd-chip">${lvl ? `<i class="gd-dot q${lvl}"></i>` : ""}${esc(
+        SENSOR_TYPE_INFO[s.type]?.label || s.type,
+      )} <b>${esc(this._sensorValue(s.entity_id, s.type))}</b></span>`;
+    };
+    const row = ({ entity, info, live, state, active, kind, filter }) => {
+      const offline = this._offline(live);
+      const isOn = this._hass?.states?.[live]?.state === "on";
+      if (!offline) online += 1;
+      if (isOn) running += 1;
+      const pill = offline ? "warn" : active ? "act" : isOn ? "watch" : "paused";
+      const name = info?.title || this._friendly(entity);
+      const link = info?.name
+        ? `<a class="gd-name" href="${esc(this._devicePath(info.name))}" data-action="navigate" data-path="${esc(
+            this._devicePath(info.name),
+          )}">${esc(name)}</a>`
+        : `<span class="gd-name">${esc(name)}</span>`;
+      return `<div class="gd-row">
+        ${info ? deviceTile(info.model, info.photo_url) : `<span class="dev-tile">${icon("power")}</span>`}
+        <div class="gd-who">${link}<div class="gd-meta"><span class="pill ${pill}"><i></i>${esc(state)}</span><span class="hint">${esc(
+          kind,
+        )}</span></div></div>
+        <div class="gd-chips">${(info?.sensors || []).map(chip).join("")}</div>
+        <div class="gd-filter">${filter}</div>
+      </div>`;
+    };
+    const rows = [
+      ...r.purifiers.map((m) => {
         const p = this._purifier(m);
-        const d = p ? this._device(p.name) : null;
         const member = (st.members || []).find((x) => x.entity_id === m);
-        const offline = this._offline(m);
-        const isOn = this._hass?.states?.[m]?.state === "on";
-        if (!offline) online += 1;
-        if (isOn) running += 1;
-        const pill = offline ? "warn" : on && member?.in_control ? "act" : isOn ? "watch" : "paused";
-        const chips = (p?.sensors || [])
-          .map((s) => {
-            const lvl = levelOf[s.entity_id];
-            return `<span class="chip gd-chip"><i class="gd-dot${lvl ? ` q${lvl}` : ""}"></i>${esc(
-              SENSOR_TYPE_INFO[s.type]?.label || s.type,
-            )} <b>${esc(this._sensorValue(s.entity_id, s.type))}</b></span>`;
-          })
-          .join("");
-        const name = p?.title || m;
-        const link = p?.name
-          ? `<a class="gd-name" href="${esc(this._devicePath(p.name))}" data-action="navigate" data-path="${esc(
-              this._devicePath(p.name),
-            )}">${esc(name)}</a>`
-          : `<span class="gd-name">${esc(name)}</span>`;
-        return `<div class="gd-row">
-          ${deviceTile(p?.model, p?.photo_url)}
-          <div class="gd-who">${link}<div class="gd-meta"><span class="pill ${pill}"><i></i>${esc(
-            this._memberState(m, member),
-          )}</span><span class="hint">${esc(p?.model || "")}</span></div></div>
-          <div class="gd-chips">${chips}</div>
-          <div class="gd-filter">${d ? this._filter(d) : ""}</div>
+        const d = p ? this._device(p.name) : null;
+        return row({
+          entity: m,
+          info: p,
+          live: m,
+          state: this._memberState(m, member),
+          active: r.enabled && member?.in_control,
+          kind: `Purifier${p?.model ? ` · ${p.model}` : ""}`,
+          filter: d ? this._filter(d) : "",
+        });
+      }),
+      ...humidifiers.map((h) => {
+        const info = this._humidifierInfo(h);
+        const unit = (hum.units || []).find((x) => x.entity_id === h);
+        return row({
+          entity: h,
+          info,
+          live: info?.fan || h,
+          state: this._unitState(h, unit),
+          active: r.hum_enabled && unit?.in_control,
+          kind: info ? `Humidifier${info.model ? ` · ${info.model}` : ""}` : "On/off humidifier",
+          filter: "",
+        });
+      }),
+    ].join("");
+    const devices = rows
+      ? `<div class="card gd-card gd-wide">
+          <div class="gd-head"><h2>Devices</h2><span class="hint">${online} online · ${running} running</span></div>
+          ${rows}
+        </div>`
+      : "";
+
+    // every sensor by type: which count, and the value picked
+    const own = new Set(
+      [...r.purifiers, ...humidifiers].flatMap(
+        (e) => (this._purifier(e) || this._humidifierInfo(e))?.sensors.map((s) => s.entity_id) || [],
+      ),
+    );
+    const types = SENSOR_TYPES.filter((t) => r.sensors.some((s) => s.type === t))
+      .map((t) => {
+        const v = values[t];
+        const x = this._roomValue(r, t);
+        const list = r.sensors.filter((s) => s.type === t);
+        const summary = x
+          ? `${cap(COMBINE_WORDS[v.how] || "average")} ${x.value}${x.unit ? ` ${x.unit}` : ""} of ${v.sensors.length}${
+              x.range ? ` · ${x.range}` : ""
+            }`
+          : "No value right now";
+        return `<div class="rd-type">
+          <div class="rd-tl">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(summary)}</div></div>
+          <div class="rd-sensors">${list
+            .map((s) => {
+              const counts = v?.sensors.includes(s.entity_id);
+              const source = own.has(s.entity_id) ? "Device" : "Added";
+              return `<div class="rd-sensor${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
+                s.entity_id,
+              )}</span></span><span class="tag">${source}</span><b>${esc(counts ? this._sensorValue(s.entity_id, s.type) : "no value")}</b></div>`;
+            })
+            .join("")}</div>
         </div>`;
       })
       .join("");
-    const purifiers = `<div class="card gd-card gd-wide">
-      <div class="gd-head"><h2>Purifiers</h2><span class="hint">${online} online · ${running} running</span></div>
-      ${rows}
-    </div>`;
-
-    // sensors added in the editor, not part of a purifier
-    const extra = g.sensors.filter((s) => s.source === "manual");
-    const extras = extra.length
-      ? `<div class="card gd-card gd-side">
-          <div class="gd-head"><div><h2>Additional sensors</h2><div class="hint">Not part of a purifier, added in the editor</div></div></div>
-          ${extra
-            .map((s) => {
-              const lvl = levelOf[s.entity_id];
-              return `<div class="gd-xrow"><div class="gd-who"><div>${esc(
-                this._hass?.states?.[s.entity_id]?.attributes?.friendly_name || s.entity_id,
-              )}</div><div class="mono-id">${esc(s.entity_id)}</div></div>
-              <span class="chip gd-chip"><i class="gd-dot${lvl ? ` q${lvl}` : ""}"></i>${esc(
-                SENSOR_TYPE_INFO[s.type]?.label || s.type,
-              )} <b>${esc(this._sensorValue(s.entity_id, s.type))}</b></span></div>`;
-            })
-            .join("")}
+    const sensors = types
+      ? `<div class="card gd-card gd-wide">
+          <div class="gd-head"><div><h2>Sensors</h2><div class="hint">Only sensors with a value count. The value shown is the one picked for each type.</div></div></div>
+          ${types}
         </div>`
       : "";
-    return `<div class="gd">${controls}${history}${historyNote}<div class="gd-cols">${purifiers}${extras}</div></div>`;
+    return `<div class="gd">${modes}${this._aqiCard(r)}${tileHtml}${history}${historyNote}${devices}${sensors}</div>`;
   }
 
-  // --- group editor ----------------------------------------------------------------
+  // --- room editor -------------------------------------------------------------------
 
-  // the draft for the route's group, once the groups are in
+  // the draft for the route's room, once the rooms are in
   _ensureEdit() {
-    if (this._edit || !this._groups) return;
-    const key = this._groupKey || "new";
+    if (this._edit || !this._rooms) return;
+    const key = this._roomKey || "new";
     let draft;
     if (key === "new" || key.startsWith("new/")) {
+      draft = JSON.parse(JSON.stringify(ROOM_DEFAULTS));
       const area = key.slice(4) || null;
-      draft = JSON.parse(JSON.stringify(GROUP_DEFAULTS));
-      if (area) {
-        draft.area_id = area;
-        draft.name = this._areaName(area);
-        draft.members = this._groups.purifiers
-          .filter((p) => p.area_id === area && !p.group_id)
-          .map((p) => p.entity_id);
-      }
+      this._edit = { draft, addOpen: null, saving: false, preview: null, previewError: null, previewSeq: 0, suggested: [] };
+      if (area) this._pickArea(area);
     } else {
-      const g = this._groups.groups.find((x) => x.id === key);
-      if (!g) {
+      const r = this._rooms.rooms.find((x) => x.id === key);
+      if (!r) {
         this._edit = { missing: true };
         return;
       }
-      const { state, entities, ...rest } = g;
+      const { state, entities, ...rest } = r;
       draft = JSON.parse(JSON.stringify(rest));
+      this._edit = { draft, addOpen: null, saving: false, preview: null, previewError: null, previewSeq: 0, suggested: [] };
+      if (draft.area_id) this._loadSuggest(draft.area_id, false);
     }
-    this._edit = { draft, addOpen: false, saving: false, preview: null, previewError: null, previewSeq: 0 };
     this._schedulePreview(0);
+  }
+
+  // a new room's area: its devices in no room are picked at once, its
+  // sensors once the backend has suggested them
+  _pickArea(area) {
+    const d = this._edit.draft;
+    d.area_id = area;
+    if (d.id) return;
+    const free = (list) => list.filter((p) => p.area_id === area && !p.room_id).map((p) => p.entity_id);
+    d.purifiers = free(this._rooms.purifiers || []);
+    d.humidifiers = free(this._rooms.humidifiers || []);
+    d.sensors = [];
+    d.removed_sensors = [];
+    this._loadSuggest(area, true);
+  }
+
+  // the area's sensors: picked ones (the area's own temperature and humidity)
+  // are added to a new room; the rest are offered under Add sensor
+  async _loadSuggest(area, pick) {
+    const e = this._edit;
+    if (!this._hass?.callWS) return;
+    try {
+      const result = await this._hass.callWS({ type: "room_climate/rooms/suggest", area_id: area });
+      if (this._edit !== e || e.draft.area_id !== area) return;
+      e.suggested = result.sensors || [];
+      if (pick) {
+        const have = new Set(e.draft.sensors.map((s) => s.entity_id));
+        for (const s of e.suggested)
+          if (s.picked && !have.has(s.entity_id))
+            e.draft.sensors.push({ entity_id: s.entity_id, type: s.type, source: "manual" });
+        this._schedulePreview(0);
+      }
+      this._render();
+    } catch (err) {
+      // no suggestions: the sensors are added by hand
+    }
   }
 
   _setPath(obj, path, value) {
     const keys = path.split(".");
     let at = obj;
-    for (const k of keys.slice(0, -1)) at = at[k];
+    for (const k of keys.slice(0, -1)) at = at[k] ||= {};
     at[keys[keys.length - 1]] = value;
   }
 
   _setDraft(field, value) {
     const d = this._edit.draft;
-    this._setPath(d, field, value);
-    if (field === "area_id" && !d.name.trim()) d.name = this._areaName(value);
+    if (field === "area_id") this._pickArea(value || null);
+    else this._setPath(d, field, value);
     this._schedulePreview();
     this._render();
   }
 
-  // members that can be saved: not in another group
-  _draftMembers() {
+  // purifiers that can be saved: not in another room
+  _draftPurifiers() {
     const d = this._edit.draft;
-    return d.members.filter((m) => {
+    return d.purifiers.filter((m) => {
       const p = this._purifier(m);
-      return p && (!p.group_id || p.group_id === d.id);
+      return p && (!p.room_id || p.room_id === d.id);
     });
   }
 
-  // the sensors as the backend will pick them: the members' (minus removed
+  // humidifiers that can be saved: Levoit ones in no other room, and on/off units
+  _draftHumidifiers() {
+    const d = this._edit.draft;
+    return (d.humidifiers || []).filter((h) => {
+      const info = this._humidifierInfo(h);
+      return !info || !info.room_id || info.room_id === d.id;
+    });
+  }
+
+  // the sensors as the backend will pick them: the devices' (minus removed
   // ones), then the user's own
   _draftSensors() {
     const d = this._edit.draft;
     const removed = new Set(d.removed_sensors);
     const out = [];
     const seen = new Set();
-    for (const m of this._draftMembers()) {
-      const p = this._purifier(m);
+    const devices = [
+      ...this._draftPurifiers().map((m) => this._purifier(m)),
+      ...this._draftHumidifiers().map((h) => this._humidifierInfo(h)),
+    ].filter(Boolean);
+    for (const p of devices)
       for (const s of p.sensors) {
         if (removed.has(s.entity_id) || seen.has(s.entity_id)) continue;
         seen.add(s.entity_id);
         out.push({ ...s, source: "auto", label: p.title });
       }
-    }
     for (const s of d.sensors) {
       if (s.source !== "manual" || seen.has(s.entity_id)) continue;
       seen.add(s.entity_id);
-      const st = this._hass?.states?.[s.entity_id];
-      out.push({ ...s, label: st?.attributes?.friendly_name || s.entity_id });
+      out.push({ ...s, label: this._friendly(s.entity_id) });
     }
     return out;
   }
@@ -1681,13 +2127,16 @@ class RoomClimatePanel extends HTMLElement {
     if (!Number.isFinite(v)) return st.state;
     if (type === "aqi") return AQI_WORDS[aqiLevel(v)] || formatNumber(Math.round(v));
     const unit = st.attributes.unit_of_measurement;
-    return `${formatNumber(Math.round(v))}${unit ? ` ${unit}` : ""}`;
+    const digits = type === "temperature" ? 1 : 0;
+    return `${formatNumber(Math.round(v * 10 ** digits) / 10 ** digits)}${unit ? ` ${unit}` : ""}`;
   }
 
   _thresholdError() {
     const t = this._edit.draft.thresholds;
     const bad = THRESHOLD_TYPES.find((k) => t[k].some((v, i) => !Number.isFinite(v) || (i && v < t[k][i - 1])));
-    return bad ? `${SENSOR_TYPE_INFO[bad].label}: each level must start at or above the one before` : "";
+    if (bad) return `${SENSOR_TYPE_INFO[bad].label}: each level must start at or above the one before`;
+    const h = this._edit.draft.hum_steps || [];
+    return h.some((v, i) => i && v <= h[i - 1]) ? "Humidity: each level must start further below the target" : "";
   }
 
   // the thresholds of a type with handle i moved to slider position u (0-1),
@@ -1700,12 +2149,22 @@ class RoomClimatePanel extends HTMLElement {
     return values;
   }
 
+  // the humidity steps with handle i moved to v % below the target
+  _humAt(i, v) {
+    const values = [...(this._edit.draft.hum_steps || HUM_STEPS)];
+    const low = i ? values[i - 1] + 1 : Math.ceil(HUM_START) + 1;
+    const high = i < values.length - 1 ? values[i + 1] - 1 : HUM_STEPS_MAX;
+    values[i] = Math.max(low, Math.min(high, Math.round(v)));
+    return values;
+  }
+
   _draftPayload() {
     const d = this._edit.draft;
     return {
       ...d,
       id: d.id || undefined,
-      members: this._draftMembers(),
+      purifiers: this._draftPurifiers(),
+      humidifiers: this._draftHumidifiers(),
       sensors: d.sensors.filter((s) => s.source === "manual"),
     };
   }
@@ -1717,13 +2176,10 @@ class RoomClimatePanel extends HTMLElement {
 
   async _loadPreview() {
     const e = this._edit;
-    if (!e || e.missing || !this._hass || this._view !== "group") return;
+    if (!e || e.missing || !this._hass || this._view !== "room") return;
     const seq = ++e.previewSeq;
     try {
-      const result = await this._hass.callWS({
-        type: "room_climate/groups/preview",
-        group: this._draftPayload(),
-      });
+      const result = await this._hass.callWS({ type: "room_climate/rooms/preview", room: this._draftPayload() });
       if (this._edit !== e || e.previewSeq !== seq) return;
       e.preview = result;
       e.previewError = null;
@@ -1734,21 +2190,26 @@ class RoomClimatePanel extends HTMLElement {
     this._render();
   }
 
+  _draftName() {
+    const d = this._edit?.draft;
+    if (!d) return "";
+    return this._areaName(d.area_id) || d.name?.trim() || "";
+  }
+
   async _saveEdit() {
     const e = this._edit;
     if (!e?.draft || e.saving) return;
-    const d = e.draft;
-    if (!d.name.trim()) {
-      this._toast("Give the group a name");
+    if (!this._draftName()) {
+      this._toast("Pick the room's area");
       return;
     }
     e.saving = true;
     this._render();
     try {
-      await this._hass.callWS({ type: "room_climate/groups/save", group: this._draftPayload() });
-      this._toast(`${d.name.trim()} saved`);
+      const saved = await this._hass.callWS({ type: "room_climate/rooms/save", room: this._draftPayload() });
+      this._toast(`${this._draftName()} saved`);
       this._edit = null;
-      this._navigate(this._groupsPath());
+      this._navigate(this._roomsPath(saved?.id ? encodeURIComponent(saved.id) : ""));
     } catch (err) {
       this._toast(`${err.message || err}`);
     } finally {
@@ -1757,13 +2218,13 @@ class RoomClimatePanel extends HTMLElement {
     }
   }
 
-  // the apply button: the saved group runs its settings now
+  // the apply button: the saved room runs its settings now
   async _applyEdit() {
     const d = this._edit?.draft;
     if (!d?.id) return;
     try {
-      await this._hass.callWS({ type: "room_climate/groups/apply", group_id: d.id });
-      this._toast(`${d.name.trim() || "Group"}: applied to the purifiers`);
+      await this._hass.callWS({ type: "room_climate/rooms/apply", room_id: d.id });
+      this._toast(`${this._draftName() || "Room"}: sent to the devices`);
     } catch (err) {
       this._toast(`${err.message || err}`);
     }
@@ -1772,11 +2233,11 @@ class RoomClimatePanel extends HTMLElement {
   async _deleteEdit() {
     const d = this._edit?.draft;
     if (!d?.id) return;
-    if (!confirm(`Delete the group ${d.name}?\n\nIts purifiers keep running as they are.`)) return;
+    if (!confirm(`Delete the room ${this._draftName()}?\n\nIts devices keep running as they are.`)) return;
     try {
-      await this._hass.callWS({ type: "room_climate/groups/delete", group_id: d.id });
+      await this._hass.callWS({ type: "room_climate/rooms/delete", room_id: d.id });
       this._edit = null;
-      this._navigate(this._groupsPath());
+      this._navigate(this._roomsPath());
     } catch (err) {
       this._toast(`${err.message || err}`);
     }
@@ -1796,198 +2257,283 @@ class RoomClimatePanel extends HTMLElement {
     )}">`;
   }
 
-  _edSegs(field, options, current, label) {
+  // segments that set one field, or a mode with Off (`action` ed-aq / ed-hum)
+  _edSegs(field, options, current, label, action = "ed-set") {
     return `<div class="segs" role="group" aria-label="${esc(label)}">${options
       .map(
         ([value, text]) =>
-          `<button class="seg${value === current ? " on" : ""}" aria-pressed="${value === current}" data-action="ed-set" data-field="${field}" data-value="${value}">${esc(
+          `<button class="seg${value === current ? " on" : ""}" aria-pressed="${value === current}" data-action="${action}" data-field="${field}" data-value="${value}">${esc(
             text,
           )}</button>`,
       )
       .join("")}</div>`;
   }
 
-  _groupEditor() {
-    if (this._groupsError)
-      return `<div class="card empty"><p class="bad">${esc(this._groupsError)}</p>
-        <button class="btn" data-action="groups-retry">Try again</button></div>`;
-    if (!this._groups) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+  // a device row of the editor: its checkbox, picture and tags
+  _edDevice(p, { kind, chosen, other, sub }) {
+    const d = this._edit.draft;
+    const tags = [];
+    if (other) tags.push(["", `In ${(this._rooms.rooms || []).find((r) => r.id === p.room_id)?.name || "a room"}`]);
+    else if (d.area_id && p.area_id === d.area_id) tags.push(["sug", "In this area"]);
+    else if (p.area_id) tags.push(["", this._areaName(p.area_id)]);
+    if (this._offline(p.fan || p.entity_id)) tags.push(["err", "Offline"]);
+    return `<label class="mem${other ? " dis" : ""}">
+      <input type="checkbox" data-${kind}="${esc(p.entity_id)}" ${chosen ? "checked" : ""} ${other ? "disabled" : ""} aria-label="${esc(
+        p.title,
+      )}">
+      ${deviceTile(p.model, p.photo_url)}
+      <span class="mem-text"><span class="mem-name">${esc(p.title)}</span><span class="hint">${esc(sub)}</span></span>
+      <span class="tags">${tags
+        .filter(([, label]) => label)
+        .map(([k, label]) => `<span class="tag ${k}">${esc(label)}</span>`)
+        .join("")}</span>
+    </label>`;
+  }
+
+  _roomEditor() {
+    const status = this._roomsStatus();
+    if (status) return status;
     this._ensureEdit();
     const e = this._edit;
     if (e.missing)
-      return `<div class="card empty"><p>This group no longer exists.</p>
-        <button class="btn" data-action="navigate" data-path="${esc(this._groupsPath())}">All groups</button></div>`;
+      return `<div class="card empty"><p>This room no longer exists.</p>
+        <button class="btn" data-action="navigate" data-path="${esc(this._roomsPath())}">All rooms</button></div>`;
     const d = e.draft;
-    const manual = d.mode === "manual";
-    const autoOnly = manual ? `<span class="tag">Used in Auto only</span>` : "";
-    const levels = GROUP_LEVELS;
+    const areaName = this._areaName(d.area_id) || "the room's area";
 
-    // General
+    // General: the area (a room takes its name from it)
+    const roomOf = {};
+    for (const r of this._rooms.rooms || []) if (r.area_id && r.id !== d.id) roomOf[r.area_id] = r;
     const areas = Object.values(this._hass?.areas || {}).sort((a, b) => a.name.localeCompare(b.name));
-    const areaOptions = `<option value="">No room</option>${areas
+    const areaOptions = `${d.area_id ? "" : `<option value="" selected>Pick an area</option>`}${areas
       .map(
         (a) =>
-          `<option value="${esc(a.area_id)}"${a.area_id === d.area_id ? " selected" : ""}>${esc(a.name)}</option>`,
+          `<option value="${esc(a.area_id)}"${a.area_id === d.area_id ? " selected" : ""}${roomOf[a.area_id] ? " disabled" : ""}>${esc(
+            a.name,
+          )}${roomOf[a.area_id] ? " · a room already" : ""}</option>`,
       )
       .join("")}`;
     const general = `<div class="card section">
       <div class="sec-head"><h2>General</h2></div>
       <div class="ged-fields">
-        <label class="field">Name<input class="inp" type="text" data-ed-field="name" value="${esc(d.name)}" placeholder="Living room"></label>
         <label class="field">Room (Home Assistant area)<select class="inp" data-ed-field="area_id">${areaOptions}</select></label>
+        ${
+          d.area_id
+            ? `<label class="field">Name and icon<input class="inp" type="text" value="From the area" disabled></label>`
+            : `<label class="field">Name<input class="inp" type="text" data-ed-field="name" value="${esc(d.name)}" placeholder="Living room"></label>`
+        }
       </div>
-      ${this._setting(
-        "Mode",
-        manual ? "You pick one speed; every purifier follows it" : "The sensors pick the speed",
-        `<div class="ged-modes">${this._edSegs(
-          "mode",
-          [
-            ["auto", "Auto"],
-            ["manual", "Manual"],
-          ],
-          d.mode,
-          "Group mode",
-        )}${
-          manual
-            ? this._edSegs(
-                "manual_level",
-                levels.map((n) => [n, String(n)]),
-                d.manual_level,
-                "Group speed",
-              )
-            : ""
-        }</div>`,
-      )}
-      ${this._setting("Group control", "When off, the group turns its purifiers off", this._edSwitch("enabled", "Group control"))}
+      ${d.area_id ? "" : `<div class="hint pad">A room is one of your areas: pick one and the room takes its name and icon.</div>`}
     </div>`;
 
-    // Purifiers
-    const chosen = new Set(this._draftMembers());
-    const rows = this._groups.purifiers
-      .map((p) => {
-        const other = p.group_id && p.group_id !== d.id;
-        const tags = [];
-        if (other)
-          tags.push(["", `In ${this._groups.groups.find((g) => g.id === p.group_id)?.name || "a group"}`]);
-        else if (d.area_id && p.area_id === d.area_id) tags.push(["sug", "In this room"]);
-        else if (p.area_id) tags.push(["", this._areaName(p.area_id)]);
-        if (this._offline(p.entity_id)) tags.push(["err", "Offline"]);
-        const sub = `${p.model || "Levoit"} · ${p.speeds} speeds${p.sensors.length ? "" : " · no air sensor"}`;
-        return `<label class="mem${other ? " dis" : ""}">
-          <input type="checkbox" data-member="${esc(p.entity_id)}" ${chosen.has(p.entity_id) ? "checked" : ""} ${
-            other ? "disabled" : ""
-          } aria-label="${esc(p.title)}">
-          ${deviceTile(p.model, p.photo_url)}
-          <span class="mem-text"><span class="mem-name">${esc(p.title)}</span><span class="hint">${esc(sub)}</span></span>
-          <span class="tags">${tags
-            .filter(([, label]) => label)
-            .map(([kind, label]) => `<span class="tag ${kind}">${esc(label)}</span>`)
-            .join("")}</span>
-        </label>`;
-      })
-      .join("");
-    const count = chosen.size;
-    const purifiers = `<div class="card section">
-      <div class="sec-head"><div><h2>Purifiers</h2><div class="hint">Purifiers in ${esc(
-        this._areaName(d.area_id) || "the group's room",
-      )} are suggested; you can add any purifier.</div></div>
-        <span class="tag ${count < 2 ? "err" : "sug"}">${count} selected${count < 2 ? " · pick at least 2" : ""}</span></div>
-      ${rows}
+    // Devices: purifiers and humidifiers, each brings its sensors
+    const purifiers = new Set(this._draftPurifiers());
+    const humidifiers = new Set(this._draftHumidifiers());
+    const sensorWords = (p) =>
+      p.sensors.length ? p.sensors.map((s) => SENSOR_TYPE_INFO[s.type]?.label || s.type).join(", ") : "no sensors";
+    const deviceRows = [
+      ...(this._rooms.purifiers || []).map((p) =>
+        this._edDevice(p, {
+          kind: "purifier",
+          chosen: purifiers.has(p.entity_id),
+          other: p.room_id && p.room_id !== d.id,
+          sub: `Purifier · ${p.speeds} speeds · ${sensorWords(p)}`,
+        }),
+      ),
+      ...(this._rooms.humidifiers || []).map((p) =>
+        this._edDevice(p, {
+          kind: "humidifier",
+          chosen: humidifiers.has(p.entity_id),
+          other: p.room_id && p.room_id !== d.id,
+          sub: `Humidifier · ${p.speeds} mist levels${p.warm ? " · warm mist" : ""} · ${sensorWords(p)}`,
+        }),
+      ),
+    ];
+    // on/off humidifiers: any switch, humidifier or fan entity
+    const onOff = [...humidifiers].filter((h) => !this._humidifierInfo(h));
+    for (const h of onOff)
+      deviceRows.push(`<label class="mem">
+        <input type="checkbox" data-humidifier="${esc(h)}" checked aria-label="${esc(this._friendly(h))}">
+        <span class="dev-tile">${icon("power")}</span>
+        <span class="mem-text"><span class="mem-name">${esc(this._friendly(h))}</span><span class="hint">On/off humidifier · ${esc(h)}</span></span>
+        <span class="tags">${this._offline(h) ? `<span class="tag err">Offline</span>` : ""}</span>
+      </label>`);
+    const known = new Set([
+      ...(this._rooms.humidifiers || []).map((h) => h.entity_id),
+      ...(this._rooms.humidifiers || []).map((h) => h.fan),
+      ...(this._rooms.purifiers || []).map((p) => p.entity_id),
+      ...humidifiers,
+    ]);
+    const plugs =
+      e.addOpen === "onoff"
+        ? Object.values(this._hass?.states || {})
+            .filter((st) => /^(switch|humidifier)\./.test(st.entity_id) && !known.has(st.entity_id))
+            .map((st) => ({ entity_id: st.entity_id, label: st.attributes.friendly_name || st.entity_id }))
+            .sort((a, b) => a.label.localeCompare(b.label))
+            .slice(0, 60)
+        : [];
+    const plugMenu =
+      e.addOpen === "onoff"
+        ? `<div class="menu" role="menu"><div class="mh">Switches and humidifiers</div>${
+            plugs.length
+              ? plugs
+                  .map(
+                    (x) =>
+                      `<button role="menuitem" data-action="ed-add-onoff" data-entity="${esc(x.entity_id)}"><span>${esc(
+                        x.label,
+                      )}</span><span class="mono-id">${esc(x.entity_id)}</span></button>`,
+                  )
+                  .join("")
+              : `<div class="hint menu-empty">No other switch or humidifier entity</div>`
+          }</div>`
+        : "";
+    const count = purifiers.size + humidifiers.size;
+    const devices = `<div class="card section">
+      <div class="sec-head"><div><h2>Devices</h2><div class="hint">Purifiers and humidifiers in ${esc(
+        areaName,
+      )} are suggested; you can add any. Each brings its own sensors.</div></div>
+        <span class="tag sug">${count} selected</span></div>
+      ${deviceRows.join("")}
+      <div class="mem"><span></span><span class="dev-tile">${icon("power")}</span><span class="mem-text"><span class="mem-name">On/off humidifier</span><span class="hint">A humidifier on a smart plug, or any switch or humidifier entity</span></span>
+        <span class="add-wrap"><button class="btn" data-action="ed-add-toggle" data-menu="onoff" aria-haspopup="menu" aria-expanded="${
+          e.addOpen === "onoff"
+        }">${icon("plus")}Add</button>${plugMenu}</span></div>
       <div class="mem dis"><input type="checkbox" disabled aria-label="Other fans"><span class="dev-tile">${icon(
         "fan",
       )}</span><span class="mem-text"><span class="mem-name">Other fans</span><span class="hint">Any Home Assistant fan entity</span></span><span class="tags"><span class="tag">Coming later</span></span></div>
     </div>`;
 
-    // Air quality sensors
+    return `<div class="ged">
+      <div class="ged-main">${general}${devices}${this._edSensors()}${this._edAir()}${this._edHumidity()}</div>
+      <aside class="ged-aside" aria-label="Live preview">${this._rightNow()}
+        <div class="hint now-note">The preview uses the current readings and updates as you change settings. Nothing is sent to the devices until you save. ▶ runs the saved settings now, also for devices changed by hand.</div>
+      </aside>
+    </div>`;
+  }
+
+  // the editor's Sensors: per type the sensors, and how several are combined
+  _edSensors() {
+    const e = this._edit;
+    const d = e.draft;
     const shown = this._draftSensors();
     const shownIds = new Set(shown.map((s) => s.entity_id));
-    const typeRows = SENSOR_TYPES.map((t) => {
-      const chips = shown
-        .filter((s) => s.type === t)
-        .map(
-          (s) => `<span class="schip"><span>${esc(s.label)}</span><b>${esc(this._sensorValue(s.entity_id, t))}</b>
-            <button data-action="ed-remove-sensor" data-entity="${esc(s.entity_id)}" aria-label="Remove ${esc(
-              s.label,
-            )} ${esc(SENSOR_TYPE_INFO[t].label)}">${icon("close")}</button></span>`,
-        )
-        .join("");
-      const several = shown.filter((s) => s.type === t).length > 1;
-      const how = d.combine?.[t] || "max";
-      const combine = several
-        ? `<label class="combine"><span class="hint">Combine</span><select class="inp sm" data-combine="${t}" aria-label="Combine the ${esc(
-            SENSOR_TYPE_INFO[t].label,
-          )} sensors">${COMBINE_OPTIONS.map(
-            ([value, label]) => `<option value="${value}"${value === how ? " selected" : ""}>${label}</option>`,
-          ).join("")}</select></label>`
-        : "";
-      return `<div class="stype"><div class="stype-label">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(
-        SENSOR_TYPE_INFO[t].unit,
-      )}</div></div><div class="stype-chips">${chips || `<span class="hint">None: this type is not used</span>`}</div>${combine}</div>`;
-    }).join("");
-    const removed = [];
-    const removedIds = new Set(d.removed_sensors);
-    const knownTypes = {};
-    for (const p of this._groups.purifiers) for (const s of p.sensors) knownTypes[s.entity_id] = s.type;
-    for (const m of this._draftMembers()) {
-      const p = this._purifier(m);
-      for (const s of p.sensors) if (removedIds.has(s.entity_id)) removed.push({ ...s, label: p.title });
-    }
-    const extras = Object.values(this._hass?.states || {})
-      .filter((st) => {
-        const dc = st.attributes.device_class;
-        return (
-          st.entity_id.startsWith("sensor.") &&
-          (dc === "pm1" || dc === "pm25" || dc === "pm10" || knownTypes[st.entity_id]) &&
-          !shownIds.has(st.entity_id) &&
-          !removedIds.has(st.entity_id)
-        );
+    const fromArea = new Set((e.suggested || []).map((s) => s.entity_id));
+    const used = SENSOR_TYPES.filter((t) => shown.some((s) => s.type === t));
+    const typeRows = used
+      .map((t) => {
+        const list = shown.filter((s) => s.type === t);
+        const chips = list
+          .map(
+            (s) => `<span class="schip"><span>${esc(s.label)}</span><b>${esc(this._sensorValue(s.entity_id, t))}</b>${
+              s.source === "manual" && fromArea.has(s.entity_id) ? `<span class="tag">Area</span>` : ""
+            }
+            <button data-action="ed-remove-sensor" data-entity="${esc(s.entity_id)}" aria-label="Remove ${esc(s.label)} ${esc(
+              SENSOR_TYPE_INFO[t].label,
+            )}">${icon("close")}</button></span>`,
+          )
+          .join("");
+        const how = d.combine?.[t] || (AIR_TYPES.includes(t) ? "max" : "avg");
+        const combine =
+          list.length > 1
+            ? `<label class="combine"><span class="hint">Combine</span><select class="inp sm" data-combine="${t}" aria-label="Combine the ${esc(
+                SENSOR_TYPE_INFO[t].label,
+              )} sensors">${COMBINE_OPTIONS.map(
+                ([value, label]) => `<option value="${value}"${value === how ? " selected" : ""}>${label}</option>`,
+              ).join("")}</select></label>`
+            : "";
+        return `<div class="stype"><div class="stype-label">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(
+          SENSOR_TYPE_INFO[t].unit,
+        )}</div></div><div class="stype-chips">${chips}</div>${combine}</div>`;
       })
-      .map((st) => ({
-        entity_id: st.entity_id,
-        type: knownTypes[st.entity_id] || st.attributes.device_class,
-        label: st.attributes.friendly_name || st.entity_id,
-      }))
-      .sort((a, b) => a.label.localeCompare(b.label))
-      .slice(0, 40);
-    const menu = e.addOpen
-      ? `<div class="menu" role="menu">${
-          removed.length
-            ? `<div class="mh">From this group's purifiers</div>${removed
-                .map(
-                  (s) =>
-                    `<button role="menuitem" data-action="ed-restore-sensor" data-entity="${esc(s.entity_id)}"><span>${esc(
-                      s.label,
-                    )} · ${esc(SENSOR_TYPE_INFO[s.type].label)}</span><span class="hint">${esc(
-                      this._sensorValue(s.entity_id, s.type),
-                    )}</span></button>`,
-                )
-                .join("")}`
-            : ""
-        }<div class="mh">Other Home Assistant sensors</div>${
-          extras.length
-            ? extras
-                .map(
-                  (x) =>
-                    `<button role="menuitem" data-action="ed-add-sensor" data-entity="${esc(x.entity_id)}" data-type="${x.type}"><span>${esc(
-                      x.label,
-                    )} · ${esc(SENSOR_TYPE_INFO[x.type].label)}</span><span class="mono-id">${esc(x.entity_id)}</span></button>`,
-                )
-                .join("")
-            : `<div class="hint menu-empty">No other PM1, PM2.5 or PM10 sensors</div>`
-        }</div>`
-      : "";
-    const sensors = `<div class="card section">
-      <div class="sec-head"><div><h2>Air quality sensors${autoOnly}</h2><div class="hint">Picked from the purifiers above. With several sensors of one type, pick how they are combined; the worst type decides the group's level.</div></div></div>
-      ${typeRows}
-      <div class="add-wrap"><button class="btn" data-action="ed-add-toggle" aria-haspopup="menu" aria-expanded="${e.addOpen}">${icon(
-        "plus",
-      )}Add sensor</button>${menu}</div>
+      .join("");
+    const unused = SENSOR_TYPES.filter((t) => !used.includes(t)).map((t) => SENSOR_TYPE_INFO[t].label);
+    // the Add sensor menu: removed ones of the devices, the area's, any other
+    const removedIds = new Set(d.removed_sensors);
+    const removed = [];
+    for (const p of [
+      ...this._draftPurifiers().map((m) => this._purifier(m)),
+      ...this._draftHumidifiers().map((h) => this._humidifierInfo(h)),
+    ].filter(Boolean))
+      for (const s of p.sensors) if (removedIds.has(s.entity_id)) removed.push({ ...s, label: p.title });
+    const area = (e.suggested || []).filter((s) => !shownIds.has(s.entity_id) && !removedIds.has(s.entity_id));
+    const areaIds = new Set(area.map((s) => s.entity_id));
+    const extras =
+      e.addOpen === "sensor"
+        ? Object.values(this._hass?.states || {})
+            .map((st) => ({ st, type: DEVICE_CLASS_TYPES[st.attributes.device_class] }))
+            .filter(
+              ({ st, type }) =>
+                type &&
+                st.entity_id.startsWith("sensor.") &&
+                !shownIds.has(st.entity_id) &&
+                !removedIds.has(st.entity_id) &&
+                !areaIds.has(st.entity_id),
+            )
+            .map(({ st, type }) => ({ entity_id: st.entity_id, type, label: st.attributes.friendly_name || st.entity_id }))
+            .sort((a, b) => a.label.localeCompare(b.label))
+            .slice(0, 60)
+        : [];
+    const item = (action, s, label, side) =>
+      `<button role="menuitem" data-action="${action}" data-entity="${esc(s.entity_id)}" data-type="${esc(s.type)}"><span>${esc(
+        label,
+      )} · ${esc(SENSOR_TYPE_INFO[s.type]?.label || s.type)}</span>${side}</button>`;
+    const menu =
+      e.addOpen === "sensor"
+        ? `<div class="menu" role="menu">${
+            removed.length
+              ? `<div class="mh">From this room's devices</div>${removed
+                  .map((s) =>
+                    item("ed-restore-sensor", s, s.label, `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type))}</span>`),
+                  )
+                  .join("")}`
+              : ""
+          }${
+            area.length
+              ? `<div class="mh">In ${esc(this._areaName(d.area_id) || "the area")}</div>${area
+                  .map((s) =>
+                    item("ed-add-sensor", s, this._friendly(s.entity_id), `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type))}</span>`),
+                  )
+                  .join("")}`
+              : ""
+          }<div class="mh">Other Home Assistant sensors</div>${
+            extras.length
+              ? extras.map((x) => item("ed-add-sensor", x, x.label, `<span class="mono-id">${esc(x.entity_id)}</span>`)).join("")
+              : `<div class="hint menu-empty">No other sensor of a type a room knows</div>`
+          }</div>`
+        : "";
+    return `<div class="card section">
+      <div class="sec-head"><div><h2>Sensors</h2><div class="hint">Picked from the devices above and the area. With several sensors of one type, pick how they are combined; the worst air type decides the room's level, and the room's humidity drives humidity Auto.</div></div></div>
+      ${typeRows || `<div class="hint pad">No sensors yet: pick a device or add one.</div>`}
+      ${unused.length ? `<div class="hint pad">Not used: ${esc(unused.join(", "))}</div>` : ""}
+      <div class="add-wrap"><button class="btn" data-action="ed-add-toggle" data-menu="sensor" aria-haspopup="menu" aria-expanded="${
+        e.addOpen === "sensor"
+      }">${icon("plus")}Add sensor</button>${menu}</div>
+    </div>`;
+  }
+
+  // the editor's Air purifiers: mode, speeds, when to step in and step down
+  _edAir() {
+    const e = this._edit;
+    const d = e.draft;
+    const members = this._draftPurifiers().map((m) => this._purifier(m)).filter(Boolean);
+    if (!members.length) return "";
+    const mode = d.enabled ? d.aq_mode : "off";
+    const handsOff = mode === "off" || mode === "manual";
+    const autoOnly = handsOff ? `<span class="tag">Used in Quiet, Normal and Fast</span>` : "";
+    const hint =
+      mode === "off"
+        ? "Off: the purifiers are turned off"
+        : mode === "manual"
+          ? "Manual: each purifier runs as you set it"
+          : `${AQ_WORDS[mode]}: the sensors pick the level${mode === "normal" ? "" : `, one ${mode === "quiet" ? "lower" : "higher"}`}`;
+    const head = `<div class="grp">
+      <h2><span class="gi">${icon("purifier")}</span>Air purifiers</h2>
+      <div class="grp-ctl"><span class="hint">${esc(hint)}</span>${this._edSegs("aq_mode", AQ_MODES, mode, "Air quality mode", "ed-aq")}</div>
     </div>`;
 
     // Speeds: each purifier's lowest and highest step, and its step per level
-    const members = [...chosen].map((m) => this._purifier(m)).filter(Boolean);
     const ranges = d.member_speeds || {};
-    const now = d.enabled && e.preview ? e.preview.level || 0 : 0;
+    const now = d.enabled && !handsOff && e.preview ? e.preview.level || 0 : 0;
     const mapRows = members
       .map((p) => {
         const rng = ranges[p.entity_id] || {};
@@ -1997,48 +2543,35 @@ class RoomClimatePanel extends HTMLElement {
         const option = (step, current) =>
           `<option value="${step}"${step === current ? " selected" : ""}>${esc(this._stepLabel(p, step))}</option>`;
         const lows = ladder.filter((_, i) => i < hi || i === li).map((s) => option(s, low));
-        const highs = ladder
-          .filter((s, i) => typeof s === "number" && (i > li || i === hi))
-          .map((s) => option(s, high));
+        const highs = ladder.filter((s, i) => typeof s === "number" && (i > li || i === hi)).map((s) => option(s, high));
         return `<div class="gl"><span class="mem-name">${esc(p.title)}</span><span class="hint">${p.speeds} speeds${
           p.sleep ? " + Sleep" : ""
         }</span></div>
-          <div><select class="inp sm" data-member-lo="${esc(p.entity_id)}" aria-label="Lowest step of ${esc(
-            p.title,
-          )}">${lows.join("")}</select></div>
-          <div><select class="inp sm" data-member-hi="${esc(p.entity_id)}" aria-label="Highest speed of ${esc(
-            p.title,
-          )}">${highs.join("")}</select></div>
-          ${levels
-            .map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._stepLabel(p, memberStep(l, p, rng)))}</div>`)
-            .join("")}`;
+          <div><select class="inp sm" data-member-lo="${esc(p.entity_id)}" aria-label="Lowest step of ${esc(p.title)}">${lows.join("")}</select></div>
+          <div><select class="inp sm" data-member-hi="${esc(p.entity_id)}" aria-label="Highest speed of ${esc(p.title)}">${highs.join("")}</select></div>
+          ${ROOM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._stepLabel(p, memberStep(l, p, rng)))}</div>`).join("")}`;
       })
       .join("");
-    const speed = `<div class="card section">
-      <div class="sec-head"><div><h2>Speeds</h2><div class="hint">The group works in 4 levels; each purifier spreads them over its own speeds</div></div>
+    const speeds = `<div class="card section">
+      <div class="sec-head"><div><h2>Speeds</h2><div class="hint">The room works in 4 levels; each purifier spreads them over its own speeds</div></div>
         ${now ? `<span class="tag sug">Now: level ${now} · ${esc(AQI_WORDS[now])}</span>` : ""}</div>
-      ${
-        members.length
-          ? `<div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${levels
-              .map(
-                (l) =>
-                  `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}<span>${esc(AQI_WORDS[l])}</span></div>`,
-              )
-              .join("")}${mapRows}</div></div>`
-          : ""
-      }
+      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
+        (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}<span>${esc(AQI_WORDS[l])}</span></div>`,
+      ).join("")}${mapRows}</div></div>
       <div class="hint pad">Pick what each purifier runs at in very good air (Off, Sleep or a speed) and its highest speed; the levels in between are spread across that range.</div>
     </div>`;
 
-    // When to step in
+    // When to step in: the room's thresholds or the AQI's, and the profiles
+    const aqi = d.levels_from === "aqi";
     const thError = this._thresholdError();
+    const nowOf = {};
+    for (const t of e.preview?.types || []) nowOf[t.type] = t.value;
     const pos = (v) => `calc(10px + (100% - 20px) * ${thFrac(v).toFixed(4)})`;
     const pct = (v) => `${(thFrac(v) * 100).toFixed(2)}%`;
-    const ticks = [0, 10, 25, 50, 100, 250, 500]
-      .map((v) => `<span class="mt" style="left: ${pos(v)}">${v}</span>`)
-      .join("");
+    const ticks = [0, 10, 25, 50, 100, 250, 500].map((v) => `<span class="mt" style="left: ${pos(v)}">${v}</span>`).join("");
     const thRows = THRESHOLD_TYPES.map((t) => {
-      const th = d.thresholds[t];
+      const fixed = aqi && AQI_THRESHOLDS[t];
+      const th = fixed || d.thresholds[t];
       const label = SENSOR_TYPE_INFO[t].label;
       const track = `linear-gradient(90deg, var(--lv-q1) 0 ${pct(th[0])}, var(--lv-q2) ${pct(th[0])} ${pct(
         th[1],
@@ -2047,29 +2580,44 @@ class RoomClimatePanel extends HTMLElement {
         .map(
           (v, i) =>
             `<span class="mv" data-th-label="${i}" style="left: ${pos(v)}">${esc(formatNumber(v))}</span>
-            <input type="range" min="0" max="1000" step="1" value="${Math.round(thFrac(v) * 1000)}" data-th="${t}.${i}" aria-label="${esc(
-              label,
-            )}: level ${i + 2} starts at" aria-valuetext="${esc(formatNumber(v))} µg/m³">`,
+            <input type="range" min="0" max="1000" step="1" value="${Math.round(thFrac(v) * 1000)}" data-th="${t}.${i}" ${
+              fixed ? "disabled" : ""
+            } aria-label="${esc(label)}: level ${i + 2} starts at" aria-valuetext="${esc(formatNumber(v))} µg/m³">`,
         )
         .join("");
-      return `<div class="th-row"><div class="stype-label">${esc(label)}<div class="hint">µg/m³</div></div>
+      const now = nowOf[t] != null ? ` · now ${formatNumber(Math.round(nowOf[t]))}` : "";
+      return `<div class="th-row${fixed ? " fixed" : ""}"><div class="stype-label">${esc(label)}<div class="hint">µg/m³${esc(now)}</div></div>
         <div class="ms"><div class="trk" style="background: ${track}"></div>${handles}${ticks}</div></div>`;
     }).join("");
-    const legend = GROUP_LEVELS.map(
-      (l) => `<span class="lg"><i class="q${l}"></i>${l} · ${esc(AQI_WORDS[l])}</span>`,
-    ).join("");
-    const aqiMap = GROUP_LEVELS.map((l) => `<span class="lmap q${l}">${l} → level ${l}</span>`).join("");
+    const legend = ROOM_LEVELS.map((l) => `<span class="lg"><i class="q${l}"></i>${l} · ${esc(AQI_WORDS[l])}</span>`).join("");
+    const aqiMap = ROOM_LEVELS.map((l) => `<span class="lmap q${l}">${l} → level ${l}</span>`).join("");
+    const profiles = ["quiet", "normal", "fast"]
+      .map(
+        (p) =>
+          `<div class="pf-row${p === mode ? " cur" : ""}"><span class="pf-name">${AQ_WORDS[p]}</span>${ROOM_LEVELS.map(
+            (l) => `<span class="lmap q${profileLevel(l, p)}">${l} → ${profileLevel(l, p)}</span>`,
+          ).join("")}</div>`,
+      )
+      .join("");
     const stepIn = `<div class="card section">
       <div class="sec-head"><div><h2>When to step in${autoOnly}</h2><div class="hint">Level 1 is the baseline (very good air). A reading at or above a value starts that level; the worst sensor type wins.</div></div></div>
       <div class="lgs">${legend}</div>
+      ${this._setting(
+        "Levels from",
+        aqi
+          ? "The US AQI's categories: Good, Moderate, Unhealthy for sensitive groups, worse"
+          : "The room's own thresholds, below",
+        this._edSegs("levels_from", LEVELS_FROM, d.levels_from || "thresholds", "Levels from"),
+      )}
       ${thRows}
       <div class="th-row"><div class="stype-label">${esc(SENSOR_TYPE_INFO.aqi.label)}<div class="hint">${esc(
         SENSOR_TYPE_INFO.aqi.unit,
       )}</div></div><div class="lmaps">${aqiMap}</div></div>
+      <div class="th-row"><div class="stype-label">Quiet · Fast<div class="hint">sensors → room level</div></div><div class="pf-rows">${profiles}</div></div>
       ${thError ? `<div class="err-line">${esc(thError)}</div>` : ""}
       <div class="rise">
         ${this._edSwitch("rise.enabled", "Rising fast rule")}
-        <span>Rising fast: go straight to level 4 if PM2.5 climbs</span>
+        <span>Rising fast: go straight to level 4 (3 in Quiet) if PM2.5 climbs</span>
         ${this._edNumber("rise.pm25", "PM2.5 rise in µg/m³", { min: 1, step: "any" })}
         <span class="hint">µg/m³ within</span>
         ${this._edNumber("rise.window_min", "Rise window in minutes", { min: 1 })}
@@ -2077,7 +2625,6 @@ class RoomClimatePanel extends HTMLElement {
       </div>
     </div>`;
 
-    // When the air is clean again
     const clean = `<div class="card section">
       <div class="sec-head"><h2>When the air is clean again${autoOnly}</h2></div>
       ${this._setting(
@@ -2098,94 +2645,273 @@ class RoomClimatePanel extends HTMLElement {
         })}<span class="hint">min</span>${this._edSwitch("respect_manual", "Respect manual changes")}</span>`,
       )}
     </div>`;
-
-    return `<div class="ged">
-      <div class="ged-main">${general}${purifiers}${sensors}${speed}${stepIn}${clean}</div>
-      <aside class="ged-aside" aria-label="Live preview">${this._rightNow()}
-        <div class="hint now-note">The preview uses the current readings and updates as you change settings. Nothing is sent to the purifiers until you save. ▶ runs the saved settings now: the sensors' level without waiting for the hold time, also for purifiers changed by hand.</div>
-      </aside>
-    </div>`;
+    return `${head}${speeds}${stepIn}${clean}`;
   }
 
-  // the editor's live preview: what the group would do with these settings now
+  // the editor's Humidifiers: mode and target, mist levels, when to step in
+  _edHumidity() {
+    const e = this._edit;
+    const d = e.draft;
+    const units = this._draftHumidifiers();
+    if (!units.length) return "";
+    const mode = d.hum_enabled ? d.hum_mode : "off";
+    const handsOff = mode !== "auto";
+    const autoOnly = handsOff ? `<span class="tag">Used in Auto only</span>` : "";
+    const hint =
+      mode === "off"
+        ? "Off: the humidifiers are turned off"
+        : mode === "manual"
+          ? "Manual: each humidifier runs as you set it"
+          : "Auto: the room's humidity picks the level";
+    const head = `<div class="grp h">
+      <h2><span class="gi">${icon("water")}</span>Humidifiers</h2>
+      <div class="grp-ctl"><span class="hint">${esc(hint)}</span>${this._edSegs(
+        "hum_mode",
+        HUM_MODES,
+        mode,
+        "Humidity mode",
+        "ed-hum",
+      )}${mode === "auto" ? this._targetStepper(d.hum_target, "ed-set", 'data-field="hum_target"') : ""}</div>
+    </div>`;
+
+    // Mist levels: each Levoit humidifier's lowest and highest mist, warm mist per level
+    const ph = e.preview?.humidity;
+    const now = !handsOff && ph ? ph.level || 0 : 0;
+    const rows = units
+      .map((h) => {
+        const p = this._humidifierInfo(h);
+        if (!p)
+          return `<div class="gl"><span class="mem-name">${esc(this._friendly(h))}</span><span class="hint">On/off</span></div>
+            <div class="hint">—</div><div class="hint">—</div>${ROOM_LEVELS.map(
+              (l) => `<div class="${l === now ? "cur" : ""}">On</div>`,
+            ).join("")}`;
+        const rng = d.mist_ranges?.[h] || {};
+        const { ladder, low, high } = memberRange(p, rng);
+        const li = ladder.indexOf(low);
+        const hi = ladder.indexOf(high);
+        const option = (step, current) =>
+          `<option value="${step}"${step === current ? " selected" : ""}>${esc(this._mistLabel(step))}</option>`;
+        const lows = ladder.filter((_, i) => i < hi || i === li).map((s) => option(s, low));
+        const highs = ladder.filter((s, i) => typeof s === "number" && (i > li || i === hi)).map((s) => option(s, high));
+        const main = `<div class="gl"><span class="mem-name">${esc(p.title)}</span><span class="hint">${p.speeds} mist levels${
+          p.sleep ? " + Sleep" : ""
+        }</span></div>
+          <div><select class="inp sm" data-mist-lo="${esc(h)}" aria-label="Lowest mist of ${esc(p.title)}">${lows.join("")}</select></div>
+          <div><select class="inp sm" data-mist-hi="${esc(h)}" aria-label="Highest mist of ${esc(p.title)}">${highs.join("")}</select></div>
+          ${ROOM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng)))}</div>`).join("")}`;
+        if (!p.warm) return main;
+        const warm = d.warm_levels?.[h] || DEFAULT_WARM;
+        return `${main}<div class="gl wrow hint">Warm mist</div><div class="wrow"></div><div class="wrow"></div>${ROOM_LEVELS.map(
+          (l, i) =>
+            `<div class="wrow${l === now ? " cur" : ""}"><select class="inp sm" data-warm="${esc(h)}" data-warm-level="${i}" aria-label="Warm mist of ${esc(
+              p.title,
+            )} at level ${l}">${[0, 1, 2, 3]
+              .map((w) => `<option value="${w}"${w === warm[i] ? " selected" : ""}>${w ? `Warm ${w}` : "Off"}</option>`)
+              .join("")}</select></div>`,
+        ).join("")}`;
+      })
+      .join("");
+    const mist = `<div class="card section">
+      <div class="sec-head"><div><h2>Mist levels</h2><div class="hint">The room works in 4 levels; each humidifier spreads them over its own mist levels, in its manual mode</div></div>
+        ${now ? `<span class="tag sug">Now: level ${now}</span>` : ""}</div>
+      <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:6"><div class="gh gl">Humidifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
+        (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}<span>${esc(HUM_WORDS[l])}</span></div>`,
+      ).join("")}${rows}</div></div>
+      <div class="hint pad">Pick each humidifier's lowest and highest mist; the levels in between are spread across that range. A humidifier with warm mist picks warm mist per level. An on/off humidifier is just on at any level.</div>
+    </div>`;
+
+    // When to step in: how far below the target each level starts
+    const steps = d.hum_steps || HUM_STEPS;
+    const hpos = (v) => `calc(10px + (100% - 20px) * ${(v / HUM_STEPS_MAX).toFixed(4)})`;
+    const hpct = (v) => `${((v / HUM_STEPS_MAX) * 100).toFixed(2)}%`;
+    const track = `linear-gradient(90deg, var(--lv-h1) 0 ${hpct(steps[0])}, var(--lv-h2) ${hpct(steps[0])} ${hpct(
+      steps[1],
+    )}, var(--lv-h3) ${hpct(steps[1])} ${hpct(steps[2])}, var(--lv-h4) ${hpct(steps[2])} 100%)`;
+    const handles = steps
+      .map(
+        (v, i) =>
+          `<span class="mv" data-hs-label="${i}" style="left: ${hpos(v)}">${esc(formatNumber(v))}</span>
+          <input type="range" min="0" max="${HUM_STEPS_MAX}" step="1" value="${esc(v)}" data-hs="${i}" aria-label="Level ${
+            i + 2
+          } starts this far below the target" aria-valuetext="${esc(formatNumber(v))} % below">`,
+      )
+      .join("");
+    const hticks = [0, 5, 10, 15, 20, 25, 30].map((v) => `<span class="mt" style="left: ${hpos(v)}">${v}</span>`).join("");
+    const humidity = ph?.humidity;
+    const roomText = humidity == null ? "no value right now" : `now ${formatNumber(Math.round(humidity * 10) / 10)} %`;
+    const deficit = ph?.deficit;
+    const deficitText = deficit == null ? "—" : `${formatNumber(Math.round(deficit * 10) / 10)}`;
+    const maps = [
+      `1 · ${formatNumber(HUM_START)}–${formatNumber(steps[0])} % below`,
+      `2 · ${formatNumber(steps[0])}–${formatNumber(steps[1])} %`,
+      `3 · ${formatNumber(steps[1])}–${formatNumber(steps[2])} %`,
+      `4 · ${formatNumber(steps[2])} % or more`,
+    ]
+      .map((t, i) => `<span class="lmap h${i + 1}">${esc(t)}</span>`)
+      .join("");
+    const stepIn = `<div class="card section">
+      <div class="sec-head"><div><h2>When to step in${autoOnly}</h2><div class="hint">From the room's humidity (${esc(
+        roomText,
+      )}): the further below the target, the higher the level. The humidifiers start ${esc(
+        formatNumber(HUM_START),
+      )} % below the target and turn off at it.</div></div></div>
+      <div class="th-row"><div class="stype-label">Below target<div class="hint">% · now ${esc(deficitText)}</div></div>
+        <div class="ms"><div class="trk" style="background: ${track}"></div>${handles}${hticks}</div></div>
+      <div class="th-row"><div class="stype-label">Levels<div class="hint">% below the target</div></div><div class="lmaps">${maps}</div></div>
+    </div>`;
+
+    const reached = `<div class="card section">
+      <div class="sec-head"><h2>When the target is reached${autoOnly}</h2></div>
+      ${this._setting(
+        "Stay at a level for at least",
+        "Then step down one level at a time; off at the target",
+        `<span class="num-unit">${this._edNumber("hum_hold_min", "Minimum minutes per humidity level")}<span class="hint">min</span></span>`,
+      )}
+      ${this._setting(
+        "Turn humidifiers on when needed",
+        "Otherwise humidifiers that are off stay off",
+        this._edSwitch("hum_turn_on", "Turn humidifiers on when needed"),
+      )}
+      ${this._setting(
+        "Respect manual changes",
+        "If someone changes a humidifier by hand, leave it alone for",
+        `<span class="num-unit">${this._edNumber("hum_manual_pause_min", "Pause minutes after a manual humidifier change", {
+          min: 1,
+        })}<span class="hint">min</span>${this._edSwitch("hum_respect_manual", "Respect manual humidifier changes")}</span>`,
+      )}
+      ${this._setting("Pause while the tank is empty", "A humidifier without water is skipped until it is refilled", `<span class="tag">Always</span>`)}
+    </div>`;
+    return `${head}${mist}${stepIn}${reached}`;
+  }
+
+  // the editor's live preview: what the room would do with these settings now
   _rightNow() {
     const e = this._edit;
     const d = e.draft;
     const p = e.preview;
-    const manual = d.mode === "manual";
     if (e.previewError)
-      return `<div class="card now"><div class="now-k">Right now</div><div class="now-reason bad">${esc(
-        e.previewError,
-      )}</div></div>`;
+      return `<div class="card now"><div class="now-k">Right now</div><div class="now-reason bad">${esc(e.previewError)}</div></div>`;
     if (!p)
       return `<div class="card now"><div class="now-k">Right now</div><div class="now-reason"><span class="spinner"></span> Working it out…</div></div>`;
-    const level = p.level || 0;
-    const usable = p.sensors.some((s) => s.value != null);
-    const title = !d.enabled
-      ? "Paused"
-      : manual
-        ? `Manual · level ${level} of 4`
-        : level
-          ? `Level ${level} · ${AQI_WORDS[level]}`
-          : "Not controlling";
-    const reason = !d.enabled
-      ? "Group control is off."
-      : manual
-        ? "Every purifier runs at the group speed, whatever the sensors say."
-        : level
-          ? p.reason || ""
-          : !p.sensors.length
-            ? "No air sensors: the group never steps in."
-            : usable
-              ? ""
-              : "No sensor has a value right now: the purifiers run on their own.";
-    const members = p.members
-      .map((m) => {
-        const pur = this._purifier(m.entity_id);
-        const target = this._offline(m.entity_id)
-          ? "Offline · skipped"
-          : !d.enabled
-            ? "Off"
-            : level === 0 || m.speed == null
-              ? "Left as it is"
-              : typeof m.speed === "number"
-                ? `Manual · ${this._speedLabel(pur, m.speed)}`
-                : this._stepLabel(pur, m.speed);
-        return `<div class="now-row"><span>${esc(pur?.title || m.entity_id)}</span><b>${esc(target)}</b></div>`;
-      })
-      .join("");
+    const purifiers = this._draftPurifiers();
+    const units = this._draftHumidifiers();
+    const aqMode = d.enabled ? d.aq_mode : "off";
+    const level = aqMode === "off" ? 0 : p.level || 0;
+    const usable = p.sensors.some((s) => s.value != null && AIR_TYPES.includes(s.type));
+    let air = "";
+    if (purifiers.length) {
+      const title =
+        aqMode === "off"
+          ? "Off"
+          : aqMode === "manual"
+            ? "Manual · hands off"
+            : level
+              ? `${AQ_WORDS[aqMode]} · level ${level} · ${AQI_WORDS[level]}`
+              : "Not controlling";
+      const reason =
+        aqMode === "off"
+          ? "Air control is off: the purifiers are turned off."
+          : aqMode === "manual"
+            ? "Each purifier runs as you set it."
+            : level
+              ? p.reason || ""
+              : !p.sensors.some((s) => AIR_TYPES.includes(s.type))
+                ? "No air sensors: the room never steps in."
+                : usable
+                  ? ""
+                  : "No sensor has a value right now: the purifiers run on their own.";
+      const members = p.members
+        .map((m) => {
+          const pur = this._purifier(m.entity_id);
+          const target = this._offline(m.entity_id)
+            ? "Offline · skipped"
+            : aqMode === "off"
+              ? "Off"
+              : level === 0 || m.speed == null
+                ? "Left as it is"
+                : typeof m.speed === "number"
+                  ? `Manual · ${this._speedLabel(pur, m.speed)}`
+                  : this._stepLabel(pur, m.speed);
+          return `<div class="now-row"><span>${esc(pur?.title || m.entity_id)}</span><b>${esc(target)}</b></div>`;
+        })
+        .join("");
+      air = `<div class="now-title"><span>${esc(title)}</span>${this._levelBars(level, 4)}</div>
+        <div class="now-reason">${esc(reason)}</div>
+        ${p.aqi ? `<div class="now-row"><span>Room AQI</span><b>${esc(p.aqi.value)} · ${esc((AQI_CATEGORIES[p.aqi.category] || AQI_CATEGORIES.good).label)}</b></div>` : ""}
+        ${members ? `<div class="now-h">Purifiers</div>${members}` : ""}`;
+    }
+    let hum = "";
+    const ph = p.humidity;
+    if (units.length && ph) {
+      const humMode = d.hum_enabled ? d.hum_mode : "off";
+      const hl = humMode === "auto" ? ph.level || 0 : 0;
+      const title =
+        humMode === "off" ? "Humidity off" : humMode === "manual" ? "Humidity · hands off" : hl ? `Humidifying · level ${hl}` : "Not humidifying";
+      const room = ph.humidity == null ? null : formatNumber(Math.round(ph.humidity * 10) / 10);
+      const reason =
+        humMode === "off"
+          ? "Humidity control is off: the humidifiers are turned off."
+          : humMode === "manual"
+            ? "Each humidifier runs as you set it."
+            : room == null
+              ? "No humidity value right now."
+              : ph.deficit <= 0
+                ? `Room ${room} %: target ${d.hum_target} % reached`
+                : hl
+                  ? `Room ${room} %, ${formatNumber(Math.round(ph.deficit * 10) / 10)} % below the target ${d.hum_target} %`
+                  : `Room ${room} %: starts below ${formatNumber(d.hum_target - HUM_START)} %`;
+      const rows = (ph.units || [])
+        .map((u) => {
+          const info = this._humidifierInfo(u.entity_id);
+          const target = this._offline(info?.fan || u.entity_id)
+            ? "Offline · skipped"
+            : humMode === "off"
+              ? "Off"
+              : humMode === "manual"
+                ? "Left as it is"
+                : !info
+                  ? u.step
+                    ? "On"
+                    : "Off"
+                  : !hl || u.step == null
+                    ? "Off"
+                    : `${this._mistLabel(u.step)}${u.warm ? ` · warm ${u.warm}` : ""}`;
+          return `<div class="now-row"><span>${esc(info?.title || this._friendly(u.entity_id))}</span><b>${esc(target)}</b></div>`;
+        })
+        .join("");
+      hum = `<div class="now-title${air ? " now-sep" : ""}"><span>${esc(title)}</span>${this._levelBars(hl, 4, "h")}</div>
+        <div class="now-reason">${esc(reason)}</div>
+        ${rows ? `<div class="now-h">Humidifiers</div>${rows}` : ""}`;
+    }
     const sensors = p.sensors
       .map((s) => {
-        const owner = (this._groups.purifiers || []).find((x) => x.sensors.some((y) => y.entity_id === s.entity_id));
-        const name = owner ? owner.title : this._hass?.states?.[s.entity_id]?.attributes?.friendly_name || s.entity_id;
-        const lvl = s.value == null ? "skipped" : `level ${s.level}`;
-        return `<div class="now-row"><span>${esc(name)} ${esc(SENSOR_TYPE_INFO[s.type].label)}</span><span><b>${esc(
+        const name = this._sensorOwner(s.entity_id);
+        const lvl = s.value == null ? "skipped" : s.level ? `level ${s.level}` : "";
+        return `<div class="now-row"><span>${esc(name)} ${esc(SENSOR_TYPE_INFO[s.type]?.label || s.type)}</span><span><b>${esc(
           s.value == null ? "—" : this._sensorValue(s.entity_id, s.type),
-        )}</b> <span class="hint">→ ${esc(lvl)}</span></span></div>`;
+        )}</b>${lvl ? ` <span class="hint">→ ${esc(lvl)}</span>` : ""}</span></div>`;
       })
       .join("");
     // a type with several sensors: the one value they make
     const combined = (p.types || [])
       .filter((t) => t.sensors.length > 1)
       .map((t) => {
-        const how = COMBINE_WORDS[d.combine?.[t.type] || "max"];
+        const how = COMBINE_WORDS[d.combine?.[t.type] || (AIR_TYPES.includes(t.type) ? "max" : "avg")];
         const value =
-          t.type === "aqi" ? AQI_WORDS[Math.round(t.value)] || formatNumber(t.value) : `${formatNumber(Math.round(t.value))} µg/m³`;
-        return `<div class="now-row"><span>${esc(SENSOR_TYPE_INFO[t.type].label)} · ${esc(how)} of ${
+          t.type === "aqi" ? AQI_WORDS[Math.round(t.value)] || formatNumber(t.value) : formatNumber(Math.round(t.value * 10) / 10);
+        return `<div class="now-row"><span>${esc(SENSOR_TYPE_INFO[t.type]?.label || t.type)} · ${esc(how)} of ${
           t.sensors.length
-        }</span><span><b>${esc(value)}</b> <span class="hint">→ level ${t.level}</span></span></div>`;
+        }</span><span><b>${esc(value)}</b>${t.level ? ` <span class="hint">→ level ${t.level}</span>` : ""}</span></div>`;
       })
       .join("");
-    const saved = (this._groups?.groups || []).find((g) => g.id === d.id);
-    const canApply = Boolean(saved?.enabled);
+    const saved = (this._rooms?.rooms || []).find((r) => r.id === d.id);
     return `<div class="card now">
       <div class="now-head"><div class="now-k">Right now</div>
-        <button class="play" data-action="ed-apply" ${canApply ? "" : "disabled"} aria-label="Apply the saved settings to the purifiers now" title="${
-          saved ? (canApply ? "Apply the saved settings to the purifiers now" : "Group control is off") : "Save the group first"
+        <button class="play" data-action="ed-apply" ${saved ? "" : "disabled"} aria-label="Apply the saved settings now" title="${
+          saved ? "Apply the saved settings now" : "Save the room first"
         }">${icon("play")}</button></div>
-      <div class="now-title"><span>${esc(title)}</span>${this._levelBars(d.enabled ? level : 0, 4)}</div>
-      <div class="now-reason">${esc(reason)}</div>
-      ${members ? `<div class="now-h">Purifiers</div>${members}` : ""}
+      ${air}${hum}
+      ${!air && !hum ? `<div class="now-reason">Pick a purifier or humidifier: the room then runs it.</div>` : ""}
       ${sensors ? `<div class="now-h">Sensors</div>${sensors}${combined}` : ""}
     </div>`;
   }
@@ -2361,7 +3087,7 @@ class RoomClimatePanel extends HTMLElement {
   _devicePage() {
     if (this._pageError)
       return `<div class="card empty"><p class="bad">${esc(this._pageError)}</p>
-        <button class="btn" data-action="navigate" data-path="${esc(this._base)}">All devices</button></div>`;
+        <button class="btn" data-action="navigate" data-path="${esc(this._devicesPath)}">All devices</button></div>`;
     const page = this._page;
     if (!page) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
     const haDevice = `/config/devices/device/${page.id}`;
@@ -2386,7 +3112,7 @@ class RoomClimatePanel extends HTMLElement {
       </div>`;
     return `${this._alerts()}
       ${this._hero()}
-      ${this._groupBanner()}
+      ${this._roomBanner()}
       ${this._historyCard()}
       <div class="sections">
         ${
@@ -2932,20 +3658,21 @@ class RoomClimatePanel extends HTMLElement {
 
   // --- device page: history chart ----------------------------------------------
 
-  // whose history is shown: the device page's or the group page's
+  // whose history is shown: the device page's or the room page's
   _historyKey() {
-    if (this._view === "groupdetail") return this._detailId ? `group:${this._detailId}` : null;
+    if (this._view === "roomdetail") return this._detailId ? `room:${this._detailId}` : null;
     return this._pageName ? `device:${this._pageName}` : null;
   }
 
   // the air quality sensors this device has, one chart each (and the level band)
   _historySeries() {
-    if (this._view === "groupdetail") {
-      const entities = this._detailGroup()?.entities || {};
-      const series = GROUP_HISTORY_SERIES.filter((s) => entities[s.key]).map((s) => ({
-        ...s,
-        entity: entities[s.key],
-      }));
+    if (this._view === "roomdetail") {
+      const entities = this._detailRoom()?.entities || {};
+      // one right axis: the humidity, or without it the CADR
+      const right = entities.humidity ? "humidity" : "cadr";
+      const series = ROOM_HISTORY_SERIES.filter((s) => entities[s.key] && (s.axis === "left" || s.key === right)).map(
+        (s) => ({ ...s, entity: entities[s.key] }),
+      );
       if (entities.level) series.push({ key: "band", title: "Level", band: true, entity: entities.level });
       return series;
     }
@@ -3112,7 +3839,7 @@ class RoomClimatePanel extends HTMLElement {
     const axes = { left: "", right: "" };
     const paths = [];
     let any = false;
-    // series on one axis share its scale (a group's PM1, PM2.5 and PM10)
+    // series on one axis share its scale (a room's PM1, PM2.5 and PM10)
     const peak = { left: 0, right: 0 };
     for (const s of series)
       for (const [, v] of h.data[s.entity] || []) peak[s.axis] = Math.max(peak[s.axis], v);
@@ -3327,6 +4054,8 @@ const STYLE = `
   --lv-pm1: #4fb3e8;
   --lv-pm10: #1a4f8b;
   --lv-cadr: #e65100;
+  --lv-hum: #0288d1;
+  --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
   /* air quality level 1-4: lighter to darker as well as green to red */
   --lv-q1: #43a047; --lv-q2: #c0ca33; --lv-q3: #ffa000; --lv-q4: #c62828;
@@ -3728,6 +4457,69 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lvl { display: inline-flex; gap: 3px; }
 .lvl i { width: 22px; height: 8px; border-radius: 2px; background: var(--divider-color); }
 .lvl i.f { background: var(--primary-color); }
+.lvl i.h { background: var(--lv-hum); }
+/* rooms */
+.rc-icon { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;
+  justify-content: center; background: var(--lv-track); color: var(--secondary-text-color); }
+.rc-icon svg { width: 22px; height: 22px; fill: currentColor; }
+.aqi-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px;
+  font-size: 12px; white-space: nowrap; background: var(--lv-track); }
+.aqi-pill i { width: 9px; height: 9px; border-radius: 50%; }
+.rc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rc-tile { background: var(--lv-track); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+.rc-tile .gd-tv b { font-size: 20px; }
+.gcard > .tag { align-self: flex-start; }
+.groups.rooms { align-items: start; }
+.rc-tl { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-sec { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.rc-sec.rc-line { padding-top: 12px; border-top: 1px solid var(--divider-color); }
+.rc-sh { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch;
+  font-size: 13px; font-weight: 500; }
+.rc-sh h2 { margin: 0; }
+.rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.rc-row .stepper .val { min-width: 96px; }
+.rc-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--secondary-text-color); }
+.rd-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 16px; }
+.rd-mode { margin: 0; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.rd-title { font-size: 18px; font-weight: 500; }
+.gd > .rd-tiles, .gd > .gd-wide { flex: none; }
+.aq-card { margin: 0; padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px 32px; }
+.aq-big { display: flex; align-items: center; gap: 14px; }
+.aq-num { font-size: 40px; font-weight: 500; line-height: 1; }
+.aq-cat { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 500; }
+.aq-cat i { width: 10px; height: 10px; border-radius: 50%; }
+.aq-scale-wrap { position: relative; flex: 1 1 280px; padding-top: 14px; }
+.aq-mark { position: absolute; top: 0; transform: translateX(-50%); font-size: 10px; line-height: 1; }
+.aq-scale { display: flex; height: 8px; border-radius: 4px; overflow: hidden; }
+.aq-ticks { position: relative; height: 14px; font-size: 10px; color: var(--secondary-text-color); margin-top: 4px; }
+.aq-ticks span { position: absolute; transform: translateX(-50%); }
+.aq-ticks span:first-child { transform: none; } .aq-ticks span:last-child { transform: translateX(-100%); }
+.aq-subs { display: flex; flex-direction: column; gap: 4px; min-width: 160px; font-size: 13px; }
+.aq-sub { display: flex; justify-content: space-between; gap: 12px; }
+.rd-type { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 20px; border-top: 1px solid var(--divider-color); }
+.rd-tl { width: 200px; flex: none; font-weight: 500; }
+.rd-sensors { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.rd-sensor { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.rd-sensor > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rd-sensor.off { color: var(--secondary-text-color); }
+.grp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 24px 0 12px; }
+.grp h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 500; }
+.grp .gi { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--primary-color) 14%, transparent); color: var(--lv-accent-text); }
+.grp.h .gi { background: color-mix(in srgb, var(--lv-hum) 16%, transparent); color: var(--lv-hum); }
+.grp .gi svg { width: 18px; height: 18px; fill: currentColor; }
+.grp-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pf-rows { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 8px; }
+.pf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pf-row .pf-name { width: 56px; font-size: 13px; }
+.pf-row.cur .pf-name { font-weight: 500; color: var(--lv-accent-text); }
+.th-row.fixed .ms { opacity: 0.6; }
+.lmap.h1 { background: color-mix(in srgb, var(--lv-h1) 35%, transparent); }
+.lmap.h2 { background: color-mix(in srgb, var(--lv-h2) 30%, transparent); }
+.lmap.h3 { background: color-mix(in srgb, var(--lv-h3) 25%, transparent); }
+.lmap.h4 { background: color-mix(in srgb, var(--lv-h4) 25%, transparent); }
+.grid-tbl .wrow { padding-top: 0; }
+.now-title.now-sep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--divider-color); }
 .gc-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .gc-mode .hint { margin: 0; }
 .gc-member { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0;
@@ -3915,6 +4707,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .gd-xrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px;
   border-top: 1px solid var(--divider-color); }
 .sw.c-pm1 { background: var(--lv-pm1); } .sw.c-pm10 { background: var(--lv-pm10); }
+.sw.c-hum { height: 0; border-radius: 0; width: 14px; background: none; border-top: 2px dashed var(--lv-hum); }
+.hist-plot .line.c-hum { stroke: var(--lv-hum); }
+.ytick.c-hum { color: var(--lv-hum); }
 .sw.c-pm1, .sw.c-pm10 { height: 0; border-radius: 0; width: 14px; border-top: 2px solid; background: none; }
 .sw.c-pm1 { border-color: var(--lv-pm1); } .sw.c-pm10 { border-color: var(--lv-pm10); }
 .hist-plot .line.c-pm1 { stroke: var(--lv-pm1); } .hist-plot .line.c-pm10 { stroke: var(--lv-pm10); }
