@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 # the role that says whether the device is online, by preference
-_MAIN_ROLES = ("fan.fan", "humidifier.humidifier", "fan.humidifier")
+_MAIN_ROLES = ("fan.fan", "humidifier.humidifier", "fan.humidifier", "climate.climate")
 
 
 @dataclass(frozen=True)
@@ -190,6 +190,9 @@ class RuleProfile(Profile):
                     update=controls.get("update.firmware"),
                     options=options,
                     superseded_by=superseded_by,
+                    platform=self.integration,
+                    maker=device.manufacturer,
+                    device_model=device.model,
                 )
         return devices
 

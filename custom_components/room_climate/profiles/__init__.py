@@ -8,6 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from ..const import SOURCE_CLIMATE
 from .base import ClimateDevice, Profile
+from .bosch_shc import BOSCH_SHC
 from .climate import ClimateProfile
 from .levoit_esphome import LevoitEsphome
 from .mapped import Mapped
@@ -16,7 +17,7 @@ from .vesync import LEVOIT_VESYNC
 from .xiaomi import XIAOMI
 
 # the profiles we write and ship, one per integration, in the order they apply
-RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC, XIAOMI)
+RULE_PROFILES: tuple[ProfileSpec, ...] = (LEVOIT_VESYNC, XIAOMI, BOSCH_SHC)
 
 if TYPE_CHECKING:
     from ..device_store import DeviceStore

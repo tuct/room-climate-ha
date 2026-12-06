@@ -88,6 +88,16 @@ Newer Xiaomi models that are only in the custom
 [Xiaomi MIoT](https://github.com/al-one/hass-xiaomi-miot) integration are
 mapped by hand.
 
+### Bosch Smart Home
+
+For the rooms of a Bosch Smart Home Controller in Home Assistant's
+[Bosch SHC](https://www.home-assistant.io/integrations/bosch_shc/)
+integration. Profile `bosch_shc`. Each Bosch room with heating (its *room
+climate control*) is a thermostat that controls the whole room, so a Room
+Climate room in the same area takes it as its main thermostat. Heating
+comes from what the room reports, boost from its preset. The radiator and
+room thermostats are left out: nothing says which room they are in.
+
 ### Thermostats and A/C units
 
 Every `climate` entity on a device is a thermostat, out of the box: radiator

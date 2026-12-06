@@ -231,10 +231,10 @@ async def test_the_options_turn_a_profile_off_and_on(hass: HomeAssistant) -> Non
     assert result["step_id"] == "init"
     schema = result["data_schema"].schema
     field = next(iter(schema))
-    assert field.default() == ["levoit_vesync", "xiaomi", "climate"]
+    assert field.default() == ["levoit_vesync", "xiaomi", "bosch_shc", "climate"]
 
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"profiles": ["xiaomi", "climate"]}
+        result["flow_id"], {"profiles": ["xiaomi", "bosch_shc", "climate"]}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -243,9 +243,9 @@ async def test_the_options_turn_a_profile_off_and_on(hass: HomeAssistant) -> Non
     assert device_id not in entry.runtime_data.index.devices
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    assert next(iter(result["data_schema"].schema)).default() == ["xiaomi", "climate"]
+    assert next(iter(result["data_schema"].schema)).default() == ["xiaomi", "bosch_shc", "climate"]
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {"profiles": ["levoit_vesync", "xiaomi", "climate"]}
+        result["flow_id"], {"profiles": ["levoit_vesync", "xiaomi", "bosch_shc", "climate"]}
     )
     await hass.async_block_till_done(wait_background_tasks=True)
     assert entry.options == {"disabled_profiles": []}

@@ -20,6 +20,7 @@ async def test_levoit_esphome_comes_first(hass: HomeAssistant) -> None:
         "levoit_esphome",
         "levoit_vesync",
         "xiaomi",
+        "bosch_shc",
         "mapped",
         "climate",
     ]
@@ -27,7 +28,7 @@ async def test_levoit_esphome_comes_first(hass: HomeAssistant) -> None:
     assert found[1].integration == "vesync"
     # a profile turned off is left out
     off = profiles(hass, DeviceStore(hass), frozenset({"levoit_vesync", "climate"}))
-    assert [p.source for p in off] == ["levoit_esphome", "xiaomi", "mapped"]
+    assert [p.source for p in off] == ["levoit_esphome", "xiaomi", "bosch_shc", "mapped"]
 
 
 def test_kind_by_model() -> None:
