@@ -10,7 +10,7 @@ function timerPanel(model, fanState, timerState, remaining, unit = "min") {
   const panel = Object.create(Panel.prototype);
   // the options come with the device, from its model (levoit_esphome profile)
   const options = { timer_needs_power: ["OASISMIST450S", "CLASSIC300S"].includes(model) };
-  panel._page = { model, options, controls: {
+  panel._page = { model, kind: "humidifier", options, controls: {
     "fan.humidifier": "fan.humidifier",
     "number.timer": "number.timer",
     "text_sensor.timer_duration_remaining": "sensor.remaining",

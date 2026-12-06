@@ -65,13 +65,12 @@ const deviceShape = (model) => {
   if (m.startsWith("AC0")) return "philips";
   return "core";
 };
-const isHumidifier = (model) => deviceShape(model) === "humidifier";
 // Purifiers and humidifiers apart, purifiers first: [heading, items] per kind
-// that has any. `modelOf` gives an item's model.
-const byKind = (items, modelOf) =>
+// that has any, by the devices' `kind`
+const byKind = (items) =>
   [
-    ["Air purifiers", items.filter((x) => !isHumidifier(modelOf(x)))],
-    ["Humidifiers", items.filter((x) => isHumidifier(modelOf(x)))],
+    ["Air purifiers", items.filter((x) => x.kind !== "humidifier")],
+    ["Humidifiers", items.filter((x) => x.kind === "humidifier")],
   ].filter(([, list]) => list.length);
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
@@ -1145,7 +1144,7 @@ class RoomClimatePanel extends HTMLElement {
     const status = this._devicesStatus();
     if (status) return status;
     // air purifiers and humidifiers each under a heading of their own
-    const kinds = byKind(devices, (d) => d.model);
+    const kinds = byKind(devices);
     const cards = kinds
       .map(
         ([heading, list]) =>
@@ -1316,10 +1315,13 @@ class RoomClimatePanel extends HTMLElement {
       water ? `<span class="chip warning">${water}</span>` : "",
       timerLeft > 0 && on && !offline ? `<span class="chip info">Off in ${esc(formatMinutes(timerLeft))}</span>` : "",
       // Levoit ESPHome builds and installs it: its page
-      this._updateDue(d) && !offline
+      this._updateDue(d) && !offline && d.source === "levoit_esphome"
         ? `<button class="chip warning chip-btn" data-action="navigate" data-path="/levoit-esphome/config" title="Open Levoit ESPHome's Updates &amp; config">Update</button>`
         : "",
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
+      d.source === "mapped"
+        ? `<span class="chip info" title="Mapped by hand: its entities are picked in Room Climate">Mapped</span>`
+        : "",
     ].join("");
     const groupChip = this._roomChip(d);
     const path = this._devicePath(d.name);
@@ -2999,7 +3001,7 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   _humidifier() {
-    return isHumidifier(this._page?.model);
+    return this._page?.kind === "humidifier";
   }
 
   _usable(st) {

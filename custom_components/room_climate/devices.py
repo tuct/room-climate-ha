@@ -11,9 +11,10 @@ is deleted from Home Assistant.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import (
@@ -31,6 +32,9 @@ from homeassistant.helpers.storage import Store
 from .const import DOMAIN, RESCAN_DELAY, RESCAN_INTERVAL
 from .profiles import ClimateDevice, profiles
 
+if TYPE_CHECKING:
+    from .device_store import DeviceStore
+
 __all__ = ["ClimateDevice", "DeviceIndex"]
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,13 +48,13 @@ OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 class DeviceIndex:
     """Every device a profile maps, kept current with the registries."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, store: DeviceStore) -> None:
         """Initialize."""
         self.hass = hass
         self.devices: dict[str, ClimateDevice] = {}
         # device id -> what is remembered of it: {"source", "model"}
         self._known: dict[str, dict[str, Any]] = {}
-        self._profiles = profiles(hass)
+        self._profiles = profiles(hass, store)
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -121,6 +125,11 @@ class DeviceIndex:
         return entry is not None and entry.device_id in self.devices
 
     @callback
+    def async_schedule_refresh(self) -> None:
+        """Look again shortly (the device store changed)."""
+        self._debouncer.async_schedule_call()
+
+    @callback
     def async_add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
         """Call `listener` whenever the devices change."""
         self._listeners.append(listener)
@@ -135,6 +144,14 @@ class DeviceIndex:
             await profile.async_prepare()
             for device_id, device in profile.scan(self._known).items():
                 devices.setdefault(device_id, device)
+        # the page's address is the name: one per device
+        names: set[str] = set()
+        for device_id, device in list(devices.items()):
+            name = device.name
+            if name in names:
+                name = f"{name}-{device_id[:6]}"
+                devices[device_id] = replace(device, name=name)
+            names.add(name)
         known = {
             d.id: {"source": d.source, "model": d.model or self._known.get(d.id, {}).get("model")}
             for d in devices.values()

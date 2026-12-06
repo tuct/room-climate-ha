@@ -79,7 +79,7 @@ async def test_save_get_list_delete(
     client = await hass_ws_client(hass)
 
     empty = await _call(client, type="room_climate/device_store/get", device_id=device_id)
-    assert empty["result"] == {"sections": []}
+    assert empty["result"] == {"kind": None, "roles": {}, "options": {}, "sections": []}
 
     record = {
         "sections": [{"title": "Ionizer", "rows": [{"entity_id": ids["switch.bedroom_ion"]}]}]

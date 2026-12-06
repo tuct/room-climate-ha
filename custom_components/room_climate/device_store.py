@@ -1,11 +1,13 @@
 """What the user adds to a device, stored per Home Assistant device id.
 
-Today that is custom sections: sections of the device page for what no role
-and no feature covers (an ionizer switch, another brand's auto clean, a
-sensor added to someone's own ESPHome config). A section has a title and
-rows; a row is one of the device's own entities, with an optional label
-(default: the entity's name) and hint. Later the same record holds a mapped
-device's roles, kind and options (docs/design/devices.md).
+* **Custom sections:** sections of the device page for what no role and no
+  feature covers (an ionizer switch, another brand's auto clean, a sensor
+  added to someone's own ESPHome config). A section has a title and rows; a
+  row is one of the device's own entities, with an optional label (default:
+  the entity's name) and hint.
+* **A mapping:** a kind, its roles (role key -> entity id, see contract.py)
+  and options. A device no profile maps becomes a mapped device with it
+  (profiles/mapped.py). Its required roles must be filled.
 
 Records belong to Levoit devices and mapped devices alike. A record goes
 when its device is deleted from Home Assistant.
@@ -14,7 +16,7 @@ when its device is deleted from Home Assistant.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from typing import Any
 from uuid import uuid4
@@ -24,6 +26,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+from .contract import KINDS, OPTIONS, ROLES, missing_required
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +41,8 @@ MAX_HINT = 200
 ERR_INVALID = "invalid"
 ERR_DEVICE = "device"
 ERR_ENTITY = "entity"
+ERR_REQUIRED = "required"
+ERR_MAPPED = "mapped"  # a profile maps the device already
 
 
 class StoreError(ValueError):
@@ -80,15 +85,29 @@ class DeviceRecord:
     """What is stored for one device."""
 
     sections: tuple[Section, ...] = ()
+    kind: str | None = None  # set: the device is mapped by hand
+    roles: Mapping[str, str] = field(default_factory=dict)  # role key -> entity id
+    options: Mapping[str, bool] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """For storage and the panel."""
-        return {"sections": [s.as_dict() for s in self.sections]}
+        return {
+            "kind": self.kind,
+            "roles": dict(self.roles),
+            "options": dict(self.options),
+            "sections": [s.as_dict() for s in self.sections],
+        }
 
     @property
     def entities(self) -> set[str]:
-        """Every entity its rows use."""
-        return {row.entity_id for section in self.sections for row in section.rows}
+        """Every entity its rows and roles use."""
+        rows = {row.entity_id for section in self.sections for row in section.rows}
+        return rows | set(self.roles.values())
+
+    @property
+    def empty(self) -> bool:
+        """Nothing stored: no sections, no mapping."""
+        return not (self.sections or self.kind or self.roles or self.options)
 
 
 def _text(item: Mapping[str, Any], key: str, limit: int, *, required: bool = False) -> str | None:
@@ -130,10 +149,42 @@ def _section(item: Any) -> Section:
     return Section(section_id.strip(), title, tuple(_row(r) for r in rows))
 
 
+def _mapping(data: Mapping[str, Any]) -> tuple[str | None, dict[str, str], dict[str, bool]]:
+    """The kind, roles and options of a record, checked against the contract."""
+    kind = data.get("kind")
+    if kind is not None and kind not in KINDS:
+        raise StoreError(ERR_INVALID, f"kind must be one of {', '.join(KINDS)}")
+    roles = data.get("roles") or {}
+    options = data.get("options") or {}
+    if not isinstance(roles, Mapping) or not isinstance(options, Mapping):
+        raise StoreError(ERR_INVALID, "roles and options must be objects")
+    if roles and kind is None:
+        raise StoreError(ERR_INVALID, "roles need a kind")
+    for key, entity_id in roles.items():
+        role = ROLES.get(key)
+        if role is None or kind not in role.kinds:
+            raise StoreError(ERR_INVALID, f"{key} is no role of a {kind}")
+        if not role.mappable:
+            raise StoreError(ERR_INVALID, f"{key} is a Levoit firmware setting, not mappable")
+        if not isinstance(entity_id, str) or not valid_entity_id(entity_id):
+            raise StoreError(ERR_INVALID, f"not an entity id: {entity_id!r}")
+        if entity_id.split(".", 1)[0] != role.domain:
+            raise StoreError(ERR_INVALID, f"{key} takes a {role.domain} entity, not {entity_id}")
+    if len(set(roles.values())) != len(roles):
+        raise StoreError(ERR_INVALID, "an entity fills one role only")
+    for key, value in options.items():
+        if key not in OPTIONS or not isinstance(value, bool):
+            raise StoreError(ERR_INVALID, f"unknown option {key}, or not true or false")
+    if kind is not None and (missing := missing_required(kind, roles)):
+        raise StoreError(ERR_REQUIRED, f"a {kind} needs {', '.join(missing)}")
+    return kind, dict(roles), dict(options)
+
+
 def parse_record(data: Any) -> DeviceRecord:
     """A record from the panel or storage; raises StoreError if it is not one.
 
-    Sections without an id get one. An entity is used once in a record.
+    Sections without an id get one. An entity is in one row and fills one
+    role at most. A kind needs its required roles.
     """
     if not isinstance(data, Mapping):
         raise StoreError(ERR_INVALID, "a record must be an object")
@@ -149,7 +200,8 @@ def parse_record(data: Any) -> DeviceRecord:
     entities = [row.entity_id for s in parsed for row in s.rows]
     if len(set(entities)) != len(entities):
         raise StoreError(ERR_INVALID, "an entity can be in one row only")
-    return DeviceRecord(parsed)
+    kind, roles, options = _mapping(data)
+    return DeviceRecord(parsed, kind, roles, options)
 
 
 class DeviceStore:
@@ -202,7 +254,7 @@ class DeviceStore:
             entry = ent_reg.async_get(entity_id)
             if entry is None or entry.device_id != device_id:
                 raise StoreError(ERR_ENTITY, f"{entity_id} is not an entity of this device")
-        if record.sections:
+        if not record.empty:
             self.records[device_id] = record
         else:
             self.records.pop(device_id, None)

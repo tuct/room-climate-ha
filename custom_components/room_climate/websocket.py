@@ -18,8 +18,8 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_INDEX
-from .device_store import StoreError
+from .const import DOMAIN, SIGNAL_INDEX, SOURCE_MAPPED
+from .device_store import ERR_MAPPED, StoreError
 
 if TYPE_CHECKING:
     from . import RoomClimateData
@@ -154,14 +154,25 @@ def ws_store_get(
 async def ws_store_save(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    """Store a device's record; answers with it as stored (sections with their ids)."""
+    """Store a device's record; answers with it as stored (sections with their ids).
+
+    A mapping (a kind) only for a device no profile maps; the device list
+    follows at once.
+    """
     if (data := _data_or_error(hass, connection, msg)) is None:
+        return
+    device = data.index.devices.get(msg["device_id"])
+    if msg["record"].get("kind") and device is not None and device.source != SOURCE_MAPPED:
+        connection.send_error(
+            msg["id"], ERR_MAPPED, f"{device.title} is mapped by the {device.source} profile"
+        )
         return
     try:
         record = await data.store.async_save(msg["device_id"], msg["record"])
     except StoreError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
+    await data.index.async_refresh()
     connection.send_result(msg["id"], record.as_dict())
 
 
