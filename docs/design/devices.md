@@ -557,7 +557,7 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     entity's key) and device class, as its unique ids put the key first.
     Left out as they mean the opposite: `buzzer` (not mute) and
     `water_tank_detached` (on while the tank is in).
-15. User docs (`docs/entities.md` and a new page).
+15. User docs (`docs/entities.md` and a new page: `docs/mapping.md`).
 
 Each PR comes with pytest tests, plus a `tests/*.mjs` test where it touches
 the panel.

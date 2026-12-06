@@ -4,7 +4,9 @@ Room Climate adds entities only where Home Assistant lacks one: a
 **humidifier** entity per Levoit humidifier, and per
 [room](rooms.md#entities) a fan, a humidifier and its sensors. Everything else
 the page and the cards show comes from the device's own ESPHome entities,
-which Room Climate only calls.
+which Room Climate only calls. Devices of other integrations, found by a
+profile or mapped by hand, get no entity either: they have their own fan or
+humidifier entity (see [Other devices](mapping.md)).
 
 ## Humidifier
 

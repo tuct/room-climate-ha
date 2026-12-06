@@ -16,10 +16,16 @@ PM2.5, AQI (the level 1–4 and its word, *1 Very good* to *4 Poor*) and the
 current CADR, the filter left, and the time left when a timer runs. Chips under
 the model show an update that is out (for our firmware it opens Levoit
 ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
-the profile that found the device (*VeSync*) and the purifier's group (tinted while
+where a device comes from when it is not ours (*VeSync*, *Xiaomi*, or
+*Mapped* by hand, see [Other devices](mapping.md)) and the purifier's group (tinted while
 the group runs it). Offline cards keep their controls, greyed out. Click a
 card for the device's page. With purifiers and humidifiers, each kind has a
 section of its own: *Air purifiers* first, then *Humidifiers*.
+
+Under the cards, *Add a device* maps a purifier or humidifier of any other
+integration by hand: see [Other devices](mapping.md#mapping-by-hand). A device
+mapped by hand or found by a profile has a notice on its page: *Edit the
+mapping*, or *Correct the mapping* and *Don't map this device*.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.1.0" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
 
