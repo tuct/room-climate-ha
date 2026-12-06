@@ -1,0 +1,222 @@
+// Mapping by hand in the panel: the device list's way in, the devices to map, the editor and what it saves.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+let Panel;
+globalThis.HTMLElement = class {};
+globalThis.customElements = { get: () => null, define: (_name, value) => { Panel = value; } };
+globalThis.confirm = () => true;
+globalThis.history = { replaceState() {} };
+await import("../custom_components/room_climate/frontend/room-climate-panel.js");
+
+const CONTRACT = {
+  roles: [
+    { key: "fan.fan", label: "Fan", domain: "fan", kinds: ["purifier", "humidifier"], section: "hero", meaning: "The fan." },
+    { key: "humidifier.humidifier", label: "Humidifier", domain: "humidifier", kinds: ["humidifier"], section: "hero", meaning: "A humidifier." },
+    { key: "sensor.pm25", label: "PM 2.5", domain: "sensor", kinds: ["purifier"], section: "hero", meaning: "PM2.5." },
+    { key: "sensor.temperature", label: "Temperature", domain: "sensor", kinds: ["purifier", "humidifier"], section: "hero", meaning: "Temperature." },
+    { key: "switch.child_lock", label: "Child Lock", domain: "switch", kinds: ["purifier", "humidifier"], section: "display", meaning: "Child lock." },
+  ],
+  required: { purifier: [["fan.fan"]], humidifier: [["humidifier.humidifier"]] },
+  features: [],
+  options: { top_speed_turbo: "Turbo.", timer_needs_power: "Timer." },
+  sections: { hero: "Top", display: "Display and panel" },
+};
+const SUGGEST = {
+  device_id: "x1",
+  title: "Den Xiaomi",
+  kind: "purifier",
+  roles: { "fan.fan": "fan.den", "sensor.pm25": "sensor.den_pm25" },
+  candidates: {
+    "fan.fan": ["fan.den"],
+    "sensor.pm25": ["sensor.den_pm25", "sensor.den_temp"],
+    "sensor.temperature": ["sensor.den_temp", "sensor.den_pm25"],
+    "switch.child_lock": ["switch.den_lock"],
+  },
+  entities: [
+    { entity_id: "fan.den", domain: "fan", name: "Den" },
+    { entity_id: "sensor.den_pm25", domain: "sensor", name: "PM2.5" },
+    { entity_id: "sensor.den_temp", domain: "sensor", name: "Temperature" },
+    { entity_id: "switch.den_lock", domain: "switch", name: "Child lock" },
+  ],
+};
+
+function panel(devices = [], record = {}) {
+  const p = Object.create(Panel.prototype);
+  p._data = { devices };
+  p._route = { prefix: "/room-climate", path: "" };
+  p._render = () => {};
+  p.calls = [];
+  p.went = null;
+  p._navigate = (path) => (p.went = path);
+  p._toast = (text) => (p.toast = text);
+  p._hass = {
+    states: {},
+    callWS: async (msg) => {
+      p.calls.push(msg);
+      if (msg.type === "room_climate/mapping/contract") return CONTRACT;
+      if (msg.type === "room_climate/device_store/get") return { sections: [{ id: "s1", title: "X", rows: [] }], kind: null, roles: {}, options: {}, ignored: false, ...record };
+      if (msg.type === "room_climate/mapping/suggest") return { ...SUGGEST, kind: msg.kind || SUGGEST.kind };
+      if (msg.type === "room_climate/mapping/devices")
+        return { devices: [{ device_id: "x1", title: "Den Xiaomi", integration: "xiaomi_miio", kind: "purifier", mapped: false }] };
+      return {};
+    },
+  };
+  return p;
+}
+
+const route = (p, path) => {
+  p._route = { prefix: "/room-climate", path };
+  // the route setter, as Home Assistant calls it
+  Object.getOwnPropertyDescriptor(Panel.prototype, "route").set.call(p, { prefix: "/room-climate", path });
+};
+
+test("the device list offers Add a device", () => {
+  const p = panel();
+  assert.match(p._addDeviceCard(), /data-path="\/room-climate\/devices\/add"/);
+});
+
+test("the devices to map, each to its editor", async () => {
+  const p = panel();
+  route(p, "/devices/add");
+  assert.equal(p._view, "mapadd");
+  await new Promise((r) => setTimeout(r, 0));
+  const html = p._mapAddView();
+  assert.match(html, /Devices to map/);
+  assert.match(html, /data-path="\/room-climate\/devices\/map\/x1"/);
+  assert.match(html, /xiaomi_miio/);
+});
+
+test("the editor starts from the suggestion; required roles first", async () => {
+  const p = panel();
+  route(p, "/devices/map/x1");
+  assert.equal(p._view, "mapedit");
+  await p._loadMap();
+  assert.equal(p._map.title, "Den Xiaomi");
+  assert.deepEqual(p._map.draft.roles, { "fan.fan": "fan.den", "sensor.pm25": "sensor.den_pm25" });
+  const html = p._mapEditor();
+  assert.match(html, /<option value="fan\.den" selected>Den \(suggested\)<\/option>/);
+  assert.match(html, /<h2>Display and panel<\/h2>/);
+  assert.doesNotMatch(html, /Humidifier<\/div>/); // a humidifier's role: not for a purifier
+  assert.deepEqual(p._mapMissing(), []);
+  assert.doesNotMatch(p._mapToolbar(), /data-action="map-save" disabled/);
+  assert.doesNotMatch(p._mapToolbar(), /map-copy/); // not mapped yet: nothing to copy
+});
+
+test("an entity fills one role; a missing required role blocks Save", async () => {
+  const p = panel();
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  p._view = "mapedit";
+  const select = (key, value) => ({
+    value,
+    dataset: { mapRole: key },
+    blur() {},
+    matches: (q) => q === "select[data-map-role]",
+  });
+  // the PM2.5 sensor as the temperature: it leaves PM2.5
+  await p._onChange({ target: select("sensor.temperature", "sensor.den_pm25") });
+  assert.deepEqual(p._map.draft.roles, { "fan.fan": "fan.den", "sensor.temperature": "sensor.den_pm25" });
+  await p._onChange({ target: select("fan.fan", "") });
+  assert.deepEqual(p._mapMissing(), ["fan.fan"]);
+  assert.match(p._mapToolbar(), /data-action="map-save" disabled/);
+  assert.match(p._mapEditor(), /Needed: Fan/);
+});
+
+test("the kind changes: suggestions for that kind", async () => {
+  const p = panel();
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  p._mapSetKind("humidifier");
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(p.calls.filter((c) => c.type === "room_climate/mapping/suggest").pop().kind, "humidifier");
+  assert.equal(p._map.draft.kind, "humidifier");
+  assert.deepEqual(p._mapMissing(), ["humidifier.humidifier"]);
+});
+
+test("Save keeps the sections and maps the device", async () => {
+  const p = panel([{ id: "x1", name: "den-xiaomi", title: "Den Xiaomi", source: "mapped", kind: "purifier", controls: {} }]);
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  p._map.draft.options = { top_speed_turbo: true };
+  await p._mapSave();
+  const save = p.calls.find((c) => c.type === "room_climate/device_store/save");
+  assert.deepEqual(save.record, {
+    sections: [{ id: "s1", title: "X", rows: [] }],
+    kind: "purifier",
+    roles: { "fan.fan": "fan.den", "sensor.pm25": "sensor.den_pm25" },
+    options: { top_speed_turbo: true },
+    ignored: false,
+  });
+  assert.equal(p.went, "/room-climate/device/den-xiaomi");
+});
+
+test("a profile's device: corrections only, its kind fixed", async () => {
+  const device = {
+    id: "x1",
+    name: "den",
+    title: "Den",
+    source: "levoit_vesync",
+    kind: "purifier",
+    controls: { "fan.fan": "fan.den", "sensor.pm25": "sensor.den_pm25" },
+    options: { top_speed_turbo: false, timer_needs_power: false },
+  };
+  const p = panel([device]);
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  assert.equal(p._map.profile, "levoit_vesync");
+  let html = p._mapEditor();
+  assert.match(html, /Found by the <b>VeSync<\/b> profile/);
+  assert.doesNotMatch(html, /data-action="map-kind"/);
+  // its own pick cannot be cleared, an unfilled role can
+  assert.doesNotMatch(html, /data-map-role="sensor\.pm25"[^>]*><option value="">/);
+  assert.match(html, /data-map-role="switch\.child_lock"[^>]*><option value="" selected>/);
+  p._map.draft.roles = { ...p._map.draft.roles, "sensor.pm25": "sensor.den_temp", "switch.child_lock": "switch.den_lock" };
+  await p._mapSave();
+  const save = p.calls.find((c) => c.type === "room_climate/device_store/save");
+  assert.deepEqual(save.record.roles, { "sensor.pm25": "sensor.den_temp", "switch.child_lock": "switch.den_lock" });
+  assert.deepEqual(save.record.options, {});
+  assert.equal(save.record.kind, null);
+  assert.doesNotMatch(p._mapToolbar(), /map-remove/);
+});
+
+test("Remove the mapping: kind and roles go, the sections stay", async () => {
+  const p = panel([], { kind: "purifier", roles: { "fan.fan": "fan.den" } });
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  assert.match(p._mapToolbar(), /data-action="map-remove"/);
+  await p._mapRemove();
+  const save = p.calls.find((c) => c.type === "room_climate/device_store/save");
+  assert.deepEqual(save.record, {
+    sections: [{ id: "s1", title: "X", rows: [] }],
+    kind: null,
+    roles: {},
+    options: {},
+    ignored: false,
+  });
+  assert.equal(p.went, "/room-climate/devices/add");
+});
+
+test("Copy for a profile puts the snippet on the clipboard", async () => {
+  const p = panel([{ id: "x1", name: "den", title: "Den", source: "mapped", kind: "purifier", controls: {} }]);
+  route(p, "/devices/map/x1");
+  await p._loadMap();
+  assert.match(p._mapToolbar(), /data-action="map-copy"/);
+  let copied = null;
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (t) => (copied = t) } }, configurable: true });
+  const callWS = p._hass.callWS;
+  p._hass.callWS = async (msg) => (msg.type === "room_climate/mapping/profile" ? { profile: "ProfileSpec(...)" } : callWS(msg));
+  await p._mapCopy();
+  assert.equal(copied, "ProfileSpec(...)");
+});
+
+test("a mapped device's page links to its editor", () => {
+  const p = panel();
+  p._page = { id: "x1", source: "mapped", controls: {} };
+  assert.match(p._profileNotice(), /Mapped by hand[\s\S]*data-path="\/room-climate\/devices\/map\/x1">Edit the mapping/);
+  p._page = { id: "x1", source: "levoit_vesync", controls: {} };
+  assert.match(p._profileNotice(), /Correct the mapping/);
+  p._page = { id: "x1", source: "levoit_esphome", controls: {} };
+  assert.equal(p._profileNotice(), "");
+});

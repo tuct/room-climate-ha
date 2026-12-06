@@ -543,7 +543,14 @@ its 0.1.0 and the rooms of 0.2.0 ([rooms.md](rooms.md)):
     each entity once), and the websocket commands `room_climate/mapping/
     contract | devices | suggest`. A buzzer switch is never suggested as
     mute: it is the opposite.
-13. Mapping by hand: the panel flow.
+13. Mapping by hand: the panel flow. *Add a device* on the device list
+    (`/devices/add`), the editor (`/devices/map/<device id>`): kind, the
+    required roles, then the roles by page section with each one's
+    candidates, the options; *Edit the mapping* and, for a profile's device,
+    *Correct the mapping* (only what differs is stored). With it *Copy for a
+    profile* (`room_climate/mapping/profile`): a mapped device as a
+    `ProfileSpec`, matched by translation key, else unique id suffix, else
+    device class.
 14. The `xiaomi` profile.
 15. User docs (`docs/entities.md` and a new page).
 

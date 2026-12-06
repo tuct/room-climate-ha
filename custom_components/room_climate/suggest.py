@@ -25,6 +25,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, SOURCE_MAPPED
 from .contract import FEATURES, OPTIONS, REQUIRED, ROLES, SECTIONS, roles_of
+from .controls import DEFAULT_NAMES
 
 if TYPE_CHECKING:
     from .device_store import DeviceStore
@@ -195,8 +196,10 @@ def suggest(hass: HomeAssistant, device_id: str, kind: str | None = None) -> dic
             used.add(entity_id)
     order = {role.key: i for i, role in enumerate(roles)}
     picked = dict(sorted(picked.items(), key=lambda kv: order[kv[0]]))
+    device = dr.async_get(hass).async_get(device_id)
     return {
         "device_id": device_id,
+        "title": (device.name_by_user or device.name) if device is not None else None,
         "kind": kind,
         "roles": picked,
         "candidates": candidates,
@@ -262,6 +265,7 @@ def contract() -> dict[str, Any]:
         "roles": [
             {
                 "key": role.key,
+                "label": label(role.key),
                 "domain": role.domain,
                 "kinds": list(role.kinds),
                 "section": role.section,
@@ -287,3 +291,79 @@ def contract() -> dict[str, Any]:
         "options": dict(OPTIONS),
         "sections": dict(SECTIONS),
     }
+
+
+def label(key: str) -> str:
+    """A role's short name: the entity name our configs give it, else its key in words."""
+    names = DEFAULT_NAMES.get(key)
+    if names:
+        return names[0]
+    return key.split(".", 1)[1].replace("_", " ").capitalize()
+
+
+def _common_prefix(values: list[str]) -> str:
+    if not values:
+        return ""
+    first, last = min(values), max(values)
+    size = next((i for i, (a, b) in enumerate(zip(first, last, strict=False)) if a != b), None)
+    return first[: size if size is not None else min(len(first), len(last))]
+
+
+@callback
+def profile_snippet(
+    hass: HomeAssistant,
+    device_id: str,
+    kind: str,
+    controls: dict[str, str],
+    options: dict[str, bool],
+) -> str:
+    """A mapped device as a ProfileSpec, to start a profile for its integration from.
+
+    Each role is matched the way a profile matches, by what survives a rename:
+    the entity's translation key, else its unique id's own suffix (after what
+    the device's unique ids share), else its device class.
+    """
+    dev_reg, ent_reg = dr.async_get(hass), er.async_get(hass)
+    device = dev_reg.async_get(device_id)
+    config_entry = (
+        hass.config_entries.async_get_entry(device.config_entry_id)
+        if device is not None and device.config_entry_id
+        else None
+    )
+    integration = config_entry.domain if config_entry is not None else "integration"
+    entries = er.async_entries_for_device(ent_reg, device_id, include_disabled_entities=True)
+    prefix = _common_prefix([e.unique_id for e in entries]) if len(entries) > 1 else ""
+    lines = []
+    for key, entity_id in controls.items():
+        entry = ent_reg.async_get(entity_id)
+        if entry is None or key not in ROLES:
+            continue
+        args = [f'"{entry.domain}"']
+        device_class = entry.device_class or entry.original_device_class
+        if entry.translation_key:
+            args.append(f'translation_key="{entry.translation_key}"')
+        elif entry.device_id == device_id and len(entry.unique_id) > len(prefix):
+            args.append(f'suffix="{entry.unique_id[len(prefix) :]}"')
+        elif device_class:
+            args.append(f'device_class="{device_class}"')
+        lines.append(f'        "{key}": (Match({", ".join(args)}),),')
+    model = (device.model_id or device.model) if device is not None else None
+    on = sorted(k for k, v in options.items() if v)
+    model_spec = f'ModelSpec("{kind}"' + (
+        f", options=frozenset({{{', '.join(repr(o) for o in on)}}})" if on else ""
+    )
+    manufacturer = device.manufacturer if device is not None else None
+    return "\n".join(
+        [
+            "ProfileSpec(",
+            f'    source="{integration}",',
+            "    version=1,",
+            f'    integration="{integration}",',
+            *([f'    manufacturer="{manufacturer}",'] if manufacturer else []),
+            f'    models={{"{model or "MODEL"}": {model_spec})}},',
+            "    roles={",
+            *lines,
+            "    },",
+            ")",
+        ]
+    )
