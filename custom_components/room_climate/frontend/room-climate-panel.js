@@ -541,6 +541,11 @@ class RoomClimatePanel extends HTMLElement {
       if (sec && t?.matches?.("input[data-sec-title]")) sec.title = t.value;
       if (sec && t?.matches?.("input[data-sec-label]")) sec.rows[Number(t.dataset.secLabel)].label = t.value || null;
       if (sec && t?.matches?.("input[data-sec-hint]")) sec.rows[Number(t.dataset.secHint)].hint = t.value || null;
+      if (t?.matches?.("input[data-sp-search]") && this._edit) {
+        this._edit.sensorQuery = t.value;
+        const list = this.shadowRoot.querySelector(".sp-list");
+        if (list) list.innerHTML = this._sensorPickerList();
+      }
       const field = ev.target?.closest?.('input[data-ed-field="name"]');
       if (field && this._edit?.draft) this._edit.draft.name = field.value;
       // a threshold slider: its number follows while dragging, saved on release
@@ -568,6 +573,17 @@ class RoomClimatePanel extends HTMLElement {
     });
     // an overview card is a link: Enter or Space opens the device
     this.shadowRoot.addEventListener("keydown", (ev) => {
+      if (ev.target?.matches?.("input[data-sp-search]") && (ev.key === "Escape" || ev.key === "Enter")) {
+        ev.preventDefault();
+        const first = this.shadowRoot.querySelector(".sp-list .sp-row");
+        ev.target.blur();
+        if (ev.key === "Enter" && first) first.click();
+        else if (ev.key === "Escape" && this._edit) {
+          this._edit.addOpen = null;
+          this._render();
+        }
+        return;
+      }
       const card = ev.target?.closest?.(".dcard");
       if (card && ev.target === card && (ev.key === "Enter" || ev.key === " ")) {
         ev.preventDefault();
@@ -937,9 +953,14 @@ class RoomClimatePanel extends HTMLElement {
       case "ed-add-toggle": {
         const menu = target.dataset.menu;
         this._edit.addOpen = this._edit.addOpen === menu ? null : menu;
+        this._edit.focusSearch = this._edit.addOpen === "sensor";
         this._render();
         break;
       }
+      case "sp-type":
+        this._edit.sensorType = target.dataset.type || "";
+        this._render();
+        break;
       case "ed-add-onoff": {
         const d = this._edit.draft;
         this._edit.addOpen = null;
@@ -1567,6 +1588,10 @@ class RoomClimatePanel extends HTMLElement {
       for (const entityId of this._watched()) this._seen[entityId] = this._hass.states[entityId];
     }
     this._bindHistory();
+    if (this._edit?.focusSearch) {
+      this._edit.focusSearch = false;
+      this.shadowRoot.querySelector?.(".sp-search")?.focus();
+    }
   }
 
   _overview() {
@@ -3281,7 +3306,6 @@ class RoomClimatePanel extends HTMLElement {
     const e = this._edit;
     const d = e.draft;
     const shown = this._draftSensors();
-    const shownIds = new Set(shown.map((s) => s.entity_id));
     const fromArea = new Set((e.suggested || []).map((s) => s.entity_id));
     const used = ROOM_SENSOR_TYPES.filter((t) => shown.some((s) => s.type === t));
     const typeRows = used
@@ -3317,18 +3341,8 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const unused = ROOM_SENSOR_TYPES.filter((t) => !used.includes(t)).map((t) => SENSOR_TYPE_INFO[t].label);
-    // the Add sensor menu: removed ones of the devices, the area's, any other
-    const removedIds = new Set(d.removed_sensors);
-    const removed = [];
-    for (const p of [
-      ...this._draftPurifiers().map((m) => this._purifier(m)),
-      ...this._draftHumidifiers().map((h) => this._humidifierInfo(h)),
-    ].filter(Boolean))
-      for (const s of p.sensors) if (removedIds.has(s.entity_id)) removed.push({ ...s, label: p.title });
-    const area = (e.suggested || []).filter((s) => !shownIds.has(s.entity_id) && !removedIds.has(s.entity_id));
-    const areaIds = new Set(area.map((s) => s.entity_id));
     // the area's windows, doors and presence sensors: a room made before them gets them in one click
-    const areaBinary = area.filter((s) => BINARY_TYPES.includes(s.type));
+    const areaBinary = this._sensorPool().area.filter((s) => BINARY_TYPES.includes(s.type));
     const binaryHint = areaBinary.length
       ? `<div class="hint pad">In ${esc(this._areaName(d.area_id) || "the area")}: ${esc(
           areaBinary.map((s) => this._friendly(s.entity_id)).join(", "),
@@ -3336,49 +3350,7 @@ class RoomClimatePanel extends HTMLElement {
           areaBinary.length > 1 ? "them" : "it"
         }</button></div>`
       : "";
-    const extras =
-      e.addOpen === "sensor"
-        ? Object.values(this._hass?.states || {})
-            .map((st) => ({ st, type: sensorTypeOf(st) }))
-            .filter(
-              ({ st, type }) =>
-                type &&
-                !shownIds.has(st.entity_id) &&
-                !removedIds.has(st.entity_id) &&
-                !areaIds.has(st.entity_id),
-            )
-            .map(({ st, type }) => ({ entity_id: st.entity_id, type, label: st.attributes.friendly_name || st.entity_id }))
-            .sort((a, b) => a.label.localeCompare(b.label))
-            .slice(0, 60)
-        : [];
-    const item = (action, s, label, side) =>
-      `<button role="menuitem" data-action="${action}" data-entity="${esc(s.entity_id)}" data-type="${esc(s.type)}"><span>${esc(
-        label,
-      )} · ${esc(SENSOR_TYPE_INFO[s.type]?.label || s.type)}</span>${side}</button>`;
-    const menu =
-      e.addOpen === "sensor"
-        ? `<div class="menu" role="menu">${
-            removed.length
-              ? `<div class="mh">From this room's devices</div>${removed
-                  .map((s) =>
-                    item("ed-restore-sensor", s, s.label, `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</span>`),
-                  )
-                  .join("")}`
-              : ""
-          }${
-            area.length
-              ? `<div class="mh">In ${esc(this._areaName(d.area_id) || "the area")}</div>${area
-                  .map((s) =>
-                    item("ed-add-sensor", s, this._friendly(s.entity_id), `<span class="hint">${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</span>`),
-                  )
-                  .join("")}`
-              : ""
-          }<div class="mh">Other Home Assistant sensors</div>${
-            extras.length
-              ? extras.map((x) => item("ed-add-sensor", x, x.label, `<span class="mono-id">${esc(x.entity_id)}</span>`)).join("")
-              : `<div class="hint menu-empty">No other sensor of a type a room knows</div>`
-          }</div>`
-        : "";
+    const menu = e.addOpen === "sensor" ? this._sensorPicker() : "";
     return `<div class="card section">
       <div class="sec-head"><div><h2>Sensors</h2><div class="hint">Picked from the devices above and the area. With several sensors of one type, pick how they are combined; the worst air type decides the room's level, and the room's humidity drives humidity Auto. Windows, doors and presence are shown only for now.</div></div></div>
       ${typeRows || `<div class="hint pad">No sensors yet: pick a device or add one.</div>`}
@@ -3388,6 +3360,135 @@ class RoomClimatePanel extends HTMLElement {
         e.addOpen === "sensor"
       }">${icon("plus")}Add sensor</button>${menu}</div>
     </div>`;
+  }
+
+  // what Add sensor offers: the devices' sensors removed from the room, the
+  // area's, and every other sensor of a type a room knows
+  _sensorPool() {
+    const e = this._edit;
+    const d = e.draft;
+    const shownIds = new Set(this._draftSensors().map((s) => s.entity_id));
+    const removedIds = new Set(d.removed_sensors);
+    const removed = [];
+    for (const p of [
+      ...this._draftPurifiers().map((m) => this._purifier(m)),
+      ...this._draftHumidifiers().map((h) => this._humidifierInfo(h)),
+    ].filter(Boolean))
+      for (const s of p.sensors) if (removedIds.has(s.entity_id)) removed.push({ ...s, label: p.title });
+    const area = (e.suggested || [])
+      .filter((s) => !shownIds.has(s.entity_id) && !removedIds.has(s.entity_id))
+      .map((s) => ({ ...s, label: this._friendly(s.entity_id) }));
+    const taken = new Set([...shownIds, ...removedIds, ...area.map((s) => s.entity_id)]);
+    const others = Object.values(this._hass?.states || {})
+      .map((st) => ({ st, type: sensorTypeOf(st) }))
+      .filter(({ st, type }) => type && !taken.has(st.entity_id))
+      .map(({ st, type }) => ({ entity_id: st.entity_id, type, label: st.attributes.friendly_name || st.entity_id }));
+    return { removed, area, others };
+  }
+
+  // an entity's area: its own, else its device's
+  _entityArea(entityId) {
+    const ent = this._hass?.entities?.[entityId];
+    return this._areaName(ent?.area_id || this._hass?.devices?.[ent?.device_id]?.area_id);
+  }
+
+  // the Add sensor picker: a search, the types, and the list
+  _sensorPicker() {
+    const e = this._edit;
+    const pool = this._sensorPool();
+    const all = [...pool.removed, ...pool.area, ...pool.others];
+    const types = ROOM_SENSOR_TYPES.filter((t) => all.some((s) => s.type === t));
+    const current = e.sensorType || "";
+    const chip = (type, label) =>
+      `<button class="sp-type${type === current ? " on" : ""}" aria-pressed="${type === current}" data-action="sp-type" data-type="${type}">${esc(
+        label,
+      )}</button>`;
+    return `<div class="menu picker" role="dialog" aria-label="Add a sensor">
+      <div class="sp-top">
+        <input class="inp sp-search" type="search" data-sp-search value="${esc(e.sensorQuery || "")}" placeholder="Search by name, entity, area or device" aria-label="Search the sensors" autocomplete="off">
+        <div class="sp-types" role="group" aria-label="Type">${chip("", "All")}${types
+          .map((t) => chip(t, SENSOR_TYPE_INFO[t].label))
+          .join("")}</div>
+      </div>
+      <div class="sp-list" role="listbox" aria-label="Sensors">${this._sensorPickerList(pool)}</div>
+    </div>`;
+  }
+
+  // the picker's sensors that match the search and the type: the ones with a
+  // value first; each with its value, area and the room it is in
+  _sensorPickerList(pool = this._sensorPool()) {
+    const e = this._edit;
+    const d = e.draft;
+    const words = (e.sensorQuery || "").toLowerCase().split(/\s+/).filter(Boolean);
+    const type = e.sensorType || "";
+    const inRoom = {};
+    for (const r of this._rooms?.rooms || [])
+      if (r.id !== d.id) for (const x of r.sensors || []) inRoom[x.entity_id] ||= r.name;
+    const device = (id) => {
+      const dev = this._hass?.devices?.[this._hass?.entities?.[id]?.device_id];
+      return dev?.name_by_user || dev?.name || "";
+    };
+    const matches = (s) => {
+      if (type && s.type !== type) return false;
+      if (!words.length) return true;
+      const text = [s.label, s.entity_id, this._entityArea(s.entity_id), device(s.entity_id), SENSOR_TYPE_INFO[s.type]?.label]
+        .join(" ")
+        .toLowerCase();
+      return words.every((w) => text.includes(w));
+    };
+    const ok = (s) => this._usable(this._hass?.states?.[s.entity_id]);
+    const areaName = this._areaName(d.area_id) || "the area";
+    // by type; in each the room's devices and its area first, then the ones with a value
+    const rank = { device: 0, area: 1, other: 2 };
+    const all = [
+      ...pool.removed.map((s) => ({ ...s, from: "device" })),
+      ...pool.area.map((s) => ({ ...s, from: "area" })),
+      ...pool.others.map((s) => ({ ...s, from: "other" })),
+    ]
+      .filter(matches)
+      .sort((a, b) => rank[a.from] - rank[b.from] || Number(ok(b)) - Number(ok(a)) || a.label.localeCompare(b.label));
+    const row = (s) => {
+      const usable = ok(s);
+      const area = this._entityArea(s.entity_id);
+      const from =
+        s.from === "device"
+          ? `<span class="tag sug">From ${esc(s.label)}</span>`
+          : s.from === "area"
+            ? `<span class="tag sug">In ${esc(areaName)}</span>`
+            : area
+              ? `<span class="hint">${esc(area)}</span>`
+              : "";
+      const name = s.from === "device" ? this._friendly(s.entity_id) : s.label;
+      return `<button role="option" class="sp-row${usable ? "" : " off"}" data-action="${
+        s.from === "device" ? "ed-restore-sensor" : "ed-add-sensor"
+      }" data-entity="${esc(s.entity_id)}" data-type="${esc(s.type)}"><i class="sp-dot${usable ? " on" : ""}" title="${
+        usable ? "Has a value" : "Offline"
+      }"></i>
+        <span class="sp-main"><span class="sp-name">${esc(name)}</span><span class="mono-id">${esc(s.entity_id)}</span></span>
+        <span class="sp-meta">${from}${inRoom[s.entity_id] ? `<span class="tag">In ${esc(inRoom[s.entity_id])}</span>` : ""}</span>
+        <b class="sp-val">${esc(usable ? this._sensorValue(s.entity_id, s.type, s.attribute) : "Offline")}</b></button>`;
+    };
+    // each type shows its first ones; a search narrows it down
+    const LIMIT = type || words.length ? 100 : 12;
+    const groups = ROOM_SENSOR_TYPES.map((t) => [t, all.filter((s) => s.type === t)]).filter(([, list]) => list.length);
+    if (!groups.length)
+      return `<div class="hint menu-empty">${
+        words.length || type ? "No sensor matches" : "No other sensor of a type a room knows"
+      }</div>`;
+    return groups
+      .map(
+        ([t, list]) => `<div class="mh">${esc(SENSOR_TYPE_INFO[t].label)} <span class="mh-n">${list.length}</span></div>${list
+          .slice(0, LIMIT)
+          .map(row)
+          .join("")}${
+          list.length > LIMIT
+            ? `<button class="sp-more" data-action="sp-type" data-type="${t}">${list.length - LIMIT} more ${esc(
+                SENSOR_TYPE_INFO[t].label,
+              )} sensors</button>`
+            : ""
+        }`,
+      )
+      .join("");
   }
 
   // the editor's Air purifiers: mode, speeds, when to step in and step down
@@ -6673,6 +6774,29 @@ details.section[open] > summary { padding-bottom: 8px; }
 .mono-id { font-family: ui-monospace, monospace; font-size: 11px; color: var(--secondary-text-color);
   overflow: hidden; text-overflow: ellipsis; }
 .menu-empty { padding: 6px 12px 10px; }
+/* Add sensor: a search, the types, the sensors with their value */
+.menu.picker { width: min(680px, calc(100% - 40px)); max-height: min(520px, 70vh); padding: 0; display: flex;
+  flex-direction: column; overflow: hidden; }
+.sp-top { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-bottom: 1px solid var(--divider-color); }
+.sp-search { width: 100%; }
+.sp-types { display: flex; flex-wrap: wrap; gap: 4px; }
+.menu .sp-type { width: auto; min-height: 28px; padding: 0 10px; border-radius: 14px; font-size: 12px; font-weight: 500;
+  color: var(--secondary-text-color); background: var(--lv-track); }
+.menu .sp-type.on { color: var(--lv-accent-text); background: none; box-shadow: inset 0 0 0 1.5px var(--primary-color); }
+.sp-list { overflow: auto; padding: 6px; }
+.menu .mh { position: sticky; top: -6px; z-index: 1; background: var(--card-background-color, #fff); }
+.mh-n { margin-left: 4px; font-weight: 400; }
+.menu .sp-more { min-height: 32px; justify-content: flex-start; color: var(--lv-accent-text); font-size: 13px; font-weight: 500; }
+.menu .sp-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto minmax(64px, auto); gap: 4px 12px;
+  justify-content: stretch; min-height: 48px; padding: 6px 12px; }
+.sp-row.off { opacity: 0.6; }
+.sp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--secondary-text-color); }
+.sp-dot.on { background: var(--success-color, #43a047); }
+.sp-main { display: flex; flex-direction: column; min-width: 0; }
+.sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; }
+.sp-val { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px) { .menu .sp-row { grid-template-columns: 8px minmax(0, 1fr) auto; } .sp-meta { display: none; } }
 .tbl-scroll { overflow-x: auto; padding-right: 14px; }
 .grid-tbl { display: grid; grid-template-columns: minmax(170px, 1fr) repeat(var(--cols), minmax(64px, auto));
   align-items: stretch; font-size: 14px; min-width: max-content; }

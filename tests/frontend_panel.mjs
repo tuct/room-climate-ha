@@ -438,6 +438,48 @@ test("windows and presence in the editor: their rows, the hold, the area's in on
   p._edit.addOpen = "sensor";
   p._render();
   html = root.innerHTML;
-  assert.match(html, /data-entity="binary_sensor\.hall_motion" data-type="presence"><span>Hall presence · Presence/);
+  assert.match(html, /data-entity="binary_sensor\.hall_motion" data-type="presence">[\s\S]*?<span class="sp-name">Hall presence</);
   assert.doesNotMatch(html, /binary_sensor\.smoke/);
+});
+
+test("Add sensor: by type, searched by name, area or device, with its value", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  const st = (id, state, attributes) => (p._hass.states[id] = { entity_id: id, state, attributes });
+  st("sensor.kitchen_pm25", "12", { device_class: "pm25", unit_of_measurement: "µg/m³", friendly_name: "Kitchen PM2.5" });
+  st("sensor.attic_temp", "unavailable", { device_class: "temperature", friendly_name: "Attic temperature" });
+  st("sensor.bath_temp", "22.5", { device_class: "temperature", unit_of_measurement: "°C", friendly_name: "Bath temperature" });
+  st("sensor.bath_power", "5", { device_class: "power", friendly_name: "Bath power" });
+  p._hass.entities = { "sensor.kitchen_pm25": { device_id: "k1" }, "sensor.bath_temp": { area_id: "kitchen" } };
+  p._hass.devices = { k1: { area_id: "kitchen", name: "Air sensor" } };
+  p._rooms.rooms.push({ id: "r2", name: "Bath", sensors: [{ entity_id: "sensor.bath_temp", type: "temperature" }] });
+  p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-toggle", menu: "sensor" } } : null) } });
+  let html = root.innerHTML;
+  assert.match(html, /data-sp-search value=""/);
+  // a heading per type; the ones with a value first
+  assert.match(html, /<div class="mh">PM2\.5 <span class="mh-n">1<\/span><\/div><button role="option" class="sp-row" data-action="ed-add-sensor" data-entity="sensor\.kitchen_pm25"/);
+  assert.match(html, /<div class="mh">Temperature <span class="mh-n">2<\/span><\/div>[\s\S]*?sensor\.bath_temp[\s\S]*?class="sp-row off"[^>]*data-entity="sensor\.attic_temp"/);
+  assert.match(html, /<b class="sp-val">12 µg\/m³<\/b>/);
+  assert.match(html, /<b class="sp-val">Offline<\/b>/);
+  // its area (its own or its device's), and the room it is in already
+  assert.match(html, /sensor\.kitchen_pm25<\/span><\/span>\s*<span class="sp-meta"><span class="hint">Kitchen<\/span>/);
+  assert.match(html, /<span class="tag">In Bath<\/span>/);
+  assert.doesNotMatch(html, /sensor\.bath_power/);
+  // the search: by its device's name, by area
+  p._edit.sensorQuery = "air sensor";
+  html = p._sensorPickerList();
+  assert.match(html, /sensor\.kitchen_pm25/);
+  assert.doesNotMatch(html, /sensor\.bath_temp/);
+  p._edit.sensorQuery = "kitchen temp";
+  html = p._sensorPickerList();
+  assert.match(html, /sensor\.bath_temp/);
+  assert.doesNotMatch(html, /sensor\.kitchen_pm25|sensor\.attic_temp/);
+  p._edit.sensorQuery = "nothing like it";
+  assert.match(p._sensorPickerList(), /No sensor matches/);
+  // a type only
+  p._edit.sensorQuery = "";
+  // inside the picker: it stays open
+  p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "sp-type", type: "temperature" } } : {}) } });
+  html = root.innerHTML;
+  assert.match(html, /class="sp-type on" aria-pressed="true" data-action="sp-type" data-type="temperature"/);
+  assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.kitchen_pm25/);
 });
