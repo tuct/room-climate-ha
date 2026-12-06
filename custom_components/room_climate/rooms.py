@@ -1228,7 +1228,8 @@ class RoomManager:
                     "entity_id": s.entity_id,
                     "type": s.type,
                     "source": s.source,
-                    "attribute": s.attribute,
+                    # a thermostat's reading: the climate entity's attribute
+                    **({"attribute": s.attribute} if s.attribute else {}),
                     "value": values.get(s.entity_id),
                     "level": result.levels.get(s.entity_id),
                 }

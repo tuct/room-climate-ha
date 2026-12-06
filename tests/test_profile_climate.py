@@ -112,19 +112,22 @@ async def test_thermostats(hass: HomeAssistant) -> None:
 
 
 async def test_corrections_and_ignored(hass: HomeAssistant) -> None:
-    valve_id, valve = climate_device(hass, "Hall valve", "zha", HEATING)
+    valve_id, valve = climate_device(
+        hass, "Hall valve", "zha", HEATING, extra=(("sensor", "position", None, "40", {}),)
+    )
     ac_id, _ = climate_device(hass, "Hall AC", "daikin", AC, state="cool")
     entry = await setup_room_climate(hass)
     store = entry.runtime_data.store
     await store.async_save(
-        valve_id, {"roles": {"sensor.valve_position": "sensor.x"}, "options": {"room_level": True}}
+        valve_id,
+        {"roles": {"sensor.valve_position": valve["position"]}, "options": {"room_level": True}},
     )
     await store.async_save(ac_id, {"ignored": True})
     await entry.runtime_data.index.async_refresh()
     devices = entry.runtime_data.index.devices
     assert ac_id not in devices
     trv = devices[valve_id]
-    assert trv.controls["sensor.valve_position"] == "sensor.x"
+    assert trv.controls["sensor.valve_position"] == valve["position"]
     assert trv.controls["climate.climate"] == valve["climate"]
     assert trv.options["room_level"] is True
 
