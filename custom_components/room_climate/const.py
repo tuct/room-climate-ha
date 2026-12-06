@@ -15,6 +15,7 @@ KIND_THERMOSTAT: Final = "thermostat"  # radiator valves, room thermostats, A/C 
 SOURCE_LEVOIT_ESPHOME: Final = "levoit_esphome"
 SOURCE_LEVOIT_VESYNC: Final = "levoit_vesync"  # Levoit units on HA's VeSync
 SOURCE_XIAOMI: Final = "xiaomi"  # Xiaomi units on HA's Xiaomi Home (miio)
+SOURCE_BOSCH_SHC: Final = "bosch_shc"  # Bosch Smart Home rooms on HA's Bosch SHC
 SOURCE_MAPPED: Final = "mapped"  # mapped by hand, from the device store
 SOURCE_CLIMATE: Final = "climate"  # any climate entity, as a thermostat
 

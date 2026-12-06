@@ -123,6 +123,7 @@
       "options": {
         "levoit_vesync": "Levoit on VeSync (VeSync integration)",
         "xiaomi": "Xiaomi (Xiaomi Home integration, miio)",
+        "bosch_shc": "Bosch Smart Home rooms (Bosch SHC integration)",
         "climate": "Thermostats and A/C units (any climate entity)"
       }
     }

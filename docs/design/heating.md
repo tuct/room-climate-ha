@@ -129,21 +129,22 @@ Per device, from the profile, and changeable on the device page:
 - **Wrappers:** an entity of `versatile_thermostat` or `better_thermostat`
   counts as a wrapper, so a room suggests it before a valve.
 
-**`bosch_shc`,** as the core integration documents it, to be confirmed
-against a fixture from a real system:
-- **Match:** the room climate control and the heating circuit. A room
-  climate control is one Bosch room, which matches a Home Assistant area.
-- **Roles:**
-  - `climate.climate`;
-  - *Call for heat* as `binary_sensor.heating`;
-  - *Schedule override active* as `binary_sensor.override`;
-  - the valve position of each of its radiator thermostats;
-  - Boost and Eco from its presets.
-- **Options:**
-  - `type` heating, even in a room that supports Cool (floor cooling is not
-    an A/C);
-  - `room_level` yes for the room climate control, no for the heating
-    circuit.
+**`bosch_shc`,** as a real system shows it (a controller with five rooms,
+radiator thermostats II, room thermostats II and window contacts):
+- **Match:** the room climate controls (model `ROOM_CLIMATE_CONTROL`), one
+  device per Bosch room with heating, named as the room, with one `climate`
+  entity: modes auto, heat and off, presets none and boost, its
+  `hvac_action`, reading and target.
+- **Roles:** `climate.climate`. Heating comes from its `hvac_action`, boost
+  from its preset. The integration has no *call for heat* or *schedule
+  override* entities on that system.
+- **Options:** `type` heating (Bosch cooling is floor cooling, not an A/C);
+  `room_level` yes.
+- **Not mapped:** the radiator and room thermostats. They are devices of
+  their own (temperature, valve position `valvetappet`, battery, humidity,
+  child lock) without a climate entity or a target, and nothing in Home
+  Assistant says which room they belong to, so their valve positions can't
+  be the room's roles. No heating circuit on that system.
 
 ## Mapping by hand
 

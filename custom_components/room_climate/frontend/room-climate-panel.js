@@ -62,10 +62,10 @@ const DEVICE_SHAPES = {
   ac: `<rect x="5" y="13" width="38" height="17" rx="4"/><path d="M10 25h28M14 35l-2 5M24 35v5M34 35l2 5"/>`,
 };
 // our shipped profiles (profiles/), by source: the name the page shows
-const PROFILE_NAMES = { levoit_vesync: "VeSync", xiaomi: "Xiaomi", climate: "Climate" };
+const PROFILE_NAMES = { levoit_vesync: "VeSync", xiaomi: "Xiaomi", bosch_shc: "Bosch", climate: "Climate" };
 const profileName = (source) => PROFILE_NAMES[source] || source;
 // where a profile's devices install firmware an integration cannot install
-const PROFILE_APPS = { levoit_vesync: "the VeSync app", xiaomi: "the Mi Home app" };
+const PROFILE_APPS = { levoit_vesync: "the VeSync app", xiaomi: "the Mi Home app", bosch_shc: "the Bosch Smart Home app" };
 // the device options (contract.OPTIONS) as the mapping editor names them
 const OPTION_LABELS = { top_speed_turbo: "Top speed is Turbo", timer_needs_power: "Timer needs power" };
 // UpdateEntityFeature.INSTALL
