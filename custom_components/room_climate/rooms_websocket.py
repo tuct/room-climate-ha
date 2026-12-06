@@ -62,6 +62,7 @@ def _manager_or_error(
 # a room's entities: unique id key -> domain
 ROOM_ENTITIES = {
     "fan": "fan",
+    "humidifier": "humidifier",
     "control": "switch",
     "active": "binary_sensor",
     "level": "sensor",
@@ -424,6 +425,7 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
             "name": manager.room_name(config),
             "area_id": config.area_id,
             "purifiers": list(config.purifiers),
+            "humidifiers": list(config.humidifiers),
             "entities": room_entities(manager.hass, room_id),
         }
         for room_id, config in sorted(

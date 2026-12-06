@@ -314,3 +314,9 @@ async def test_panel_humidifiers_and_preview(
     await _settle(hass)
     msg = await _call(client, {"type": "room_climate/rooms/list"})
     assert msg["result"]["humidifiers"][0]["room_id"] == msg["result"]["rooms"][0]["id"]
+
+    # the dashboard cards: the room with its humidifiers and its humidifier entity
+    msg = await _call(client, {"type": "room_climate/cards"})
+    (card_room,) = msg["result"]["rooms"]
+    assert card_room["humidifiers"] == [unit, PLUG]
+    assert card_room["entities"]["humidifier"] == ROOM
