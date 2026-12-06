@@ -48,13 +48,18 @@ OFFLINE = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 class DeviceIndex:
     """Every device a profile maps, kept current with the registries."""
 
-    def __init__(self, hass: HomeAssistant, store: DeviceStore) -> None:
-        """Initialize."""
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        store: DeviceStore,
+        disabled_profiles: frozenset[str] = frozenset(),
+    ) -> None:
+        """Initialize; `disabled_profiles`: the shipped profiles the user turned off."""
         self.hass = hass
         self.devices: dict[str, ClimateDevice] = {}
         # device id -> what is remembered of it: {"source", "model"}
         self._known: dict[str, dict[str, Any]] = {}
-        self._profiles = profiles(hass, store)
+        self._profiles = profiles(hass, store, disabled_profiles)
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -142,7 +147,7 @@ class DeviceIndex:
         devices: dict[str, ClimateDevice] = {}
         for profile in self._profiles:
             await profile.async_prepare()
-            for device_id, device in profile.scan(self._known).items():
+            for device_id, device in profile.scan(self._known, devices).items():
                 devices.setdefault(device_id, device)
         # the page's address is the name: one per device
         names: set[str] = set()

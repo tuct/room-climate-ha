@@ -18,7 +18,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN, SIGNAL_INDEX, SOURCE_MAPPED
+from .const import DOMAIN, SIGNAL_INDEX, SOURCE_LEVOIT_ESPHOME, SOURCE_MAPPED
 from .device_store import ERR_MAPPED, StoreError
 
 if TYPE_CHECKING:
@@ -156,13 +156,22 @@ async def ws_store_save(
 ) -> None:
     """Store a device's record; answers with it as stored (sections with their ids).
 
-    A mapping (a kind) only for a device no profile maps; the device list
-    follows at once.
+    What a record may hold depends on who maps the device:
+    * our ESPHome profile: sections only (its roles come from its config);
+    * another profile: corrections (roles and options) and `ignored`, no kind;
+    * no profile: anything, a kind making it a mapped device.
+    The device list follows at once.
     """
     if (data := _data_or_error(hass, connection, msg)) is None:
         return
     device = data.index.devices.get(msg["device_id"])
-    if msg["record"].get("kind") and device is not None and device.source != SOURCE_MAPPED:
+    record = msg["record"]
+    source = device.source if device is not None else SOURCE_MAPPED
+    refused = (
+        source == SOURCE_LEVOIT_ESPHOME
+        and any(record.get(k) for k in ("kind", "roles", "options", "ignored"))
+    ) or (source not in (SOURCE_LEVOIT_ESPHOME, SOURCE_MAPPED) and record.get("kind"))
+    if refused:
         connection.send_error(
             msg["id"], ERR_MAPPED, f"{device.title} is mapped by the {device.source} profile"
         )

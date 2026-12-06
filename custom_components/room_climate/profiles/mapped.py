@@ -37,12 +37,19 @@ class Mapped(Profile):
         super().__init__(hass)
         self._store = store
 
-    def scan(self, known: Mapping[str, Mapping[str, Any]]) -> dict[str, ClimateDevice]:
-        """Every stored record with a kind, whose device is still there."""
+    def scan(
+        self,
+        known: Mapping[str, Mapping[str, Any]],
+        found: Mapping[str, ClimateDevice] | None = None,
+    ) -> dict[str, ClimateDevice]:
+        """Every stored record with a kind, whose device is still there and no profile maps."""
+        found = found or {}
         dev_reg = dr.async_get(self.hass)
         devices: dict[str, ClimateDevice] = {}
         for device_id, record in self._store.records.items():
-            if record.kind is None or (device := dev_reg.async_get(device_id)) is None:
+            if record.kind is None or device_id in found:
+                continue
+            if (device := dev_reg.async_get(device_id)) is None:
                 continue
             title = device.name_by_user or device.name or device_id
             roles = record.roles

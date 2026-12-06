@@ -260,8 +260,14 @@ contract like any other role.
 - **Corrections:** the user can still change a role, add a feature's role or
   custom sections. They are stored as overrides on top of the profile, so a
   newer profile version updates the roles nobody changed.
-- **Turning off:** per device ("don't map this one") and per profile, in
-  Updates & config. Profiles are on by default.
+- **Turning off:** per device ("don't map this one", on its page) and per
+  profile, in Room Climate's integration options (the entry option
+  `disabled_profiles`). Profiles are on by default.
+- **In code:** a profile is data, a `ProfileSpec` in `profiles/rules.py`:
+  match, models (our model id, kind, options) and role rules (`Match`:
+  domain, translation key, unique id suffix, device class). The shipped ones
+  are `RULE_PROFILES`. Conversions are not there yet: a role that needs one
+  waits for it.
 - **A flashed unit's old record.** After flashing, the device's VeSync
   record stays in Home Assistant, unavailable for good. A profile does not
   map a device whose entities are all unavailable while one of our ESPHome
