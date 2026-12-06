@@ -65,8 +65,9 @@ integration uses GitHub only for the device photos.
 
 **Levoit first, every brand next.** Today Room Climate finds Levoit units
 running the [tuct/levoit](https://github.com/tuct/levoit) ESPHome firmware by
-itself, and Levoit units on Home Assistant's VeSync integration too. Xiaomi
-and mapping any other device by hand come next: see [What's next](#whats-next).
+itself, Levoit units on Home Assistant's VeSync integration and Xiaomi
+purifiers and humidifiers on its Xiaomi Home (miio) integration too. Any other
+purifier or humidifier can be mapped by hand.
 
 ## Features
 
@@ -293,15 +294,27 @@ Dual 200S, OasisMist 600S and 1000S and the Sprout Humidifier. Their page
 shows what VeSync offers: power, speeds and modes, PM, filter, display,
 child lock, night light, and for humidifiers the target, the mist level,
 warm mist, the water alerts and drying. They join cards and rooms like the
-others. A profile can be turned off in Room Climate's integration options
-(*Configure*), and a single device on its page (*Don't map this device*).
+others.
+
+**Xiaomi.** Xiaomi (Mi, Smartmi) purifiers, Air Fresh units and humidifiers
+in Home Assistant's [Xiaomi Home](https://www.home-assistant.io/integrations/xiaomi_miio/)
+(miio) integration are found by the `xiaomi` profile: power, speeds and
+modes, PM2.5 and PM10, temperature, filter life, display, child lock and the
+timer, and for humidifiers the target, humidity and the water alert. Newer
+models that are only in the custom Xiaomi MIoT integration can be mapped by
+hand.
+
+**Any other device** with a fan or humidifier entity: *Add a device* on the
+device list maps it by hand, from suggestions you confirm.
+
+A profile can be turned off in Room Climate's integration options
+(*Configure*), and a single device on its page (*Don't map this device*); a
+role a profile got wrong can be corrected there too (*Correct the mapping*).
 
 ## What's next
 
-- **Profiles,** which map known devices without a step by the user: Xiaomi,
-  after Levoit on VeSync.
-- **Mapping by hand** for any other purifier or humidifier.
-- **Custom sections** on the device page, for entities no role covers.
+- **More profiles,** one integration at a time: your mapping's *Copy for a
+  profile* is a good start for one.
 - **Rooms:** schedules (a setting per time of day) and presence rules, then
   rules across devices: windows, heating, A/C.
 

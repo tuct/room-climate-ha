@@ -115,7 +115,8 @@
   "selector": {
     "profiles": {
       "options": {
-        "levoit_vesync": "Levoit on VeSync (VeSync integration)"
+        "levoit_vesync": "Levoit on VeSync (VeSync integration)",
+        "xiaomi": "Xiaomi (Xiaomi Home integration, miio)"
       }
     }
   }
