@@ -135,7 +135,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 ## From groups
 
-Room Climate 0.2.0 turns each purifier group into a room, keeping its
+Room Climate 0.1.1 turns each purifier group into a room, keeping its
 entity ids and history: Auto becomes *Normal*, Manual becomes hands off. A
 group without an area, or a second group in the same area, asks for an area
 in the editor. Groups that came from Levoit ESPHome came over the same way in

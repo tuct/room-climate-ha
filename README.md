@@ -10,7 +10,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.4.0, thermostats and A/C.** Levoit units running the
+**Status: 0.2.0, any device, thermostats and A/C.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -30,19 +30,21 @@ only it does: putting Levoit units on ESPHome and updating them.
 - **0.1.0** is the move itself: the same pages, cards and groups, for the
   same Levoit devices. Existing groups, entities and dashboard cards come
   along with their entity ids and history.
-- **0.2.0: rooms.** One per Home Assistant area: its air quality (Manual,
+- **0.1.1: rooms.** One per Home Assistant area: its air quality (Manual,
   or Auto in Quiet, Normal or Fast), its humidity (Manual, or Auto with a
   target) and its temperature in one place. Rooms replace the purifier
   groups, keeping their entity ids. See [Rooms](docs/rooms.md).
-- **0.3.0: any purifier or humidifier.** Profiles map known devices
-  without a step by you (Levoit on VeSync, Xiaomi); any other purifier or
-  humidifier is mapped by hand, from suggestions. Every device gets
-  firmware updates on its page, and custom sections. See
-  [Other devices](docs/mapping.md).
-- **0.4.0: thermostats, A/C, windows and presence.** Every thermostat and
-  A/C unit gets a page; a room shows what its heating does and controls its
-  A/C units (power, mode, target). Windows and presence show on the room.
-  See [Rooms](docs/rooms.md#heating).
+- **0.2.0: any purifier or humidifier, thermostats and A/C.**
+  - Profiles map known devices without a step by you (Levoit on VeSync,
+    Xiaomi); any other purifier or humidifier is mapped by hand, from
+    suggestions. Every device gets firmware updates on its page, and custom
+    sections. See [Other devices](docs/mapping.md).
+  - Every thermostat and A/C unit gets a page (any `climate` entity, Bosch
+    Smart Home rooms); a room shows what its heating does and controls its
+    A/C units (power, mode, target). Windows and presence show on the room.
+    See [Rooms](docs/rooms.md#heating).
+  - Air quality from 0 (very good) to 4 (hazardous); Quiet, Normal and Fast
+    turn it into a level from 1 to 5.
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
