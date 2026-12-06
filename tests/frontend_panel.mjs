@@ -341,3 +341,74 @@ test("a new room in an area: its free devices, and the area's name", () => {
   assert.equal(p._draftName(), "Kitchen");
   assert.equal(p._draftPayload().id, undefined);
 });
+
+// Windows and presence: shown on the room's card and page, picked in the editor
+function withWindows(path) {
+  const [p, root] = renderer(path);
+  const room = p._rooms.rooms[0];
+  p._rooms.rooms = [{
+    ...room,
+    sensors: [
+      ...room.sensors,
+      { entity_id: "binary_sensor.terrace_door", type: "window", source: "manual" },
+      { entity_id: "binary_sensor.living_motion", type: "presence", source: "manual" },
+    ],
+    presence_hold_min: 10,
+    state: {
+      ...room.state,
+      window: { open: true, sensors: ["binary_sensor.terrace_door"], since: new Date(Date.now() - 12 * 60000).toISOString() },
+      presence: { occupied: true, sensors: [], last_seen: "2026-12-06T12:00:00+00:00", held_until: "2026-12-06T12:10:00+00:00" },
+    },
+  }];
+  p._hass.states["binary_sensor.terrace_door"] = { entity_id: "binary_sensor.terrace_door", state: "on", attributes: { device_class: "door", friendly_name: "Terrace door" } };
+  p._hass.states["binary_sensor.living_motion"] = { entity_id: "binary_sensor.living_motion", state: "off", attributes: { device_class: "motion", friendly_name: "Living motion" } };
+  p._edit = null;
+  p._render();
+  return [p, root];
+}
+
+test("windows and presence: chips on the room's card", () => {
+  const html = withWindows("")[1].innerHTML;
+  assert.match(html, /class="chip warning" title="Terrace door · 12 min">Window open · 12 min</);
+  assert.match(html, /class="chip info"[^>]*>Occupied</);
+});
+
+test("windows and presence: tiles and sensors on the room's page", () => {
+  const html = withWindows("/rooms/r1")[1].innerHTML;
+  assert.match(html, /Windows &amp; doors<\/div>\s*<div class="gd-tv"><b>Open</);
+  assert.match(html, /Presence<\/div>\s*<div class="gd-tv"><b>Occupied</);
+  assert.match(html, /Held until/);
+  assert.match(html, /binary_sensor\.terrace_door[\s\S]*?<b>Open<\/b>/);
+  assert.match(html, /binary_sensor\.living_motion[\s\S]*?<b>Clear<\/b>/);
+});
+
+test("windows and presence in the editor: their rows, the hold, the area's in one click", async () => {
+  const [p, root] = withWindows("/rooms/r1/edit");
+  p._edit.suggested = [
+    { entity_id: "binary_sensor.living_window", type: "window", picked: true },
+    { entity_id: "binary_sensor.terrace_door", type: "window", picked: true },
+  ];
+  p._hass.states["binary_sensor.living_window"] = { entity_id: "binary_sensor.living_window", state: "off", attributes: { device_class: "window", friendly_name: "Living window" } };
+  p._render();
+  let html = root.innerHTML;
+  assert.match(html, /Windows &amp; doors<div class="hint">open or closed/);
+  assert.match(html, /data-ed-field="presence_hold_min"/);
+  assert.doesNotMatch(html, /data-combine="window"/);
+  assert.match(html, /In Living room: Living window <button class="btn text" data-action="ed-add-area-binary">Add it</);
+  p._schedulePreview = () => {};
+  await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-area-binary" } } : null) } });
+  assert.deepEqual(
+    p._edit.draft.sensors.filter((s) => s.type === "window").map((s) => s.entity_id),
+    ["binary_sensor.terrace_door", "binary_sensor.living_window"],
+  );
+  html = root.innerHTML;
+  assert.doesNotMatch(html, /ed-add-area-binary/);
+  // the Add sensor menu offers binary sensors of a room's classes, not others
+  p._hass.states["binary_sensor.hall_motion"] = { entity_id: "binary_sensor.hall_motion", state: "off", attributes: { device_class: "occupancy", friendly_name: "Hall presence" } };
+  p._hass.states["binary_sensor.smoke"] = { entity_id: "binary_sensor.smoke", state: "off", attributes: { device_class: "smoke", friendly_name: "Smoke" } };
+  p._edit.addOpen = "sensor";
+  p._render();
+  html = root.innerHTML;
+  assert.match(html, /data-entity="binary_sensor\.hall_motion" data-type="presence"><span>Hall presence · Presence/);
+  assert.doesNotMatch(html, /binary_sensor\.smoke/);
+});

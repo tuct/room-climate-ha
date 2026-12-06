@@ -15,6 +15,9 @@ restart. They replace the purifier groups of 0.1.0.
   PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. Only sensors with a
   value count. Several sensors of one type are combined into one value: the
   highest, average, median or lowest.
+* **Windows and presence:** the area's window, door and presence sensors are
+  picked for a new room; a room made before gets them in one click in the
+  editor. See [Windows and presence](#windows-and-presence).
 * **Suggestions:** areas with a purifier or humidifier that aren't a room yet
   are suggested on the Rooms tab.
 
@@ -47,6 +50,21 @@ on the room's humidity, in their manual mode:
   levels over its mist range, and the warm mist too where it has one.
 * It goes down one level per hold time (2 minutes).
 
+## Windows and presence
+
+A room shows whether a window is open and whether someone is in. Nothing in
+the room acts on them yet, but automations can use the room's two binary
+sensors.
+
+* **Windows & doors:** binary sensors with the device class `window`, `door`,
+  `opening` or `garage_door`. The room's window is open while any of them is.
+* **Presence:** binary sensors with the device class `occupancy`, `presence`
+  or `motion`. The room is occupied while any of them is on, and for 10
+  minutes after the last one goes off (set in the editor, 0 to 240), since
+  motion sensors go off between movements.
+* **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
+  *Empty*), a tile each on the room's page, and each sensor in its list.
+
 ## By hand
 
 A device you change yourself is left alone for 30 minutes (set in the
@@ -72,6 +90,8 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **Level** (sensor) | 1–4, the level the room runs at, with the reason; 0 while it lets go |
 | **Air quality** (sensor) | 1–4, the worst sensor type; also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
+| **Window** (binary sensor) | On while any of its window and door sensors is open, with `open` (which ones) and `since`. Only with such a sensor |
+| **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
 | **AQI** (sensor) | The room's US AQI over 10 minutes |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
 | **CADR** (sensor) | The total CADR of its purifiers, m³/h |
