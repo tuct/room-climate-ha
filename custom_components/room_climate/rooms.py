@@ -16,6 +16,9 @@ humidifier through its fan (Off, or Manual at a mist level) and its warm
 mist, any other unit (a switch, a humidifier entity) on or off. A unit whose
 tank is empty is skipped; a change by hand pauses the room for that unit.
 
+Window and presence sensors are followed and shown (the room's state, its
+binary sensors); nothing acts on them yet.
+
 The purifiers and humidifiers come from the device index (devices.py). Rooms replaced the
 purifier groups: the first start reads the stored groups
 (`room_climate.groups`, or before them Levoit ESPHome's
@@ -99,18 +102,23 @@ from .rooms_logic import (
     PM1,
     PM10,
     PM25,
+    PRESENCE,
     PRESSURE,
     SENSOR_TYPES,
     STEP_OFF,
     STEP_SLEEP,
     TEMPERATURE,
     VOC,
+    WINDOW,
+    Contact,
     Evaluation,
     History,
     HumidityEvaluation,
     HumidityKeeper,
     LevelKeeper,
     MemberSpeeds,
+    PresenceKeeper,
+    PresenceState,
     Reading,
     RoomAqi,
     RoomConfig,
@@ -118,6 +126,7 @@ from .rooms_logic import (
     RoomSensor,
     Smoother,
     Step,
+    WindowState,
     air_quality,
     evaluate,
     hum_level,
@@ -127,6 +136,7 @@ from .rooms_logic import (
     room_aqi,
     speed_count,
     type_values,
+    window_state,
 )
 
 if TYPE_CHECKING:
@@ -184,6 +194,8 @@ TYPE_LABELS = {
     PRESSURE: "Pressure",
     CO2: "CO2",
     VOC: "VOC",
+    WINDOW: "Windows & doors",
+    PRESENCE: "Presence",
 }
 # the device classes of an area's sensors the room suggests
 DEVICE_CLASS_TYPES = {
@@ -197,6 +209,16 @@ DEVICE_CLASS_TYPES = {
     "carbon_dioxide": CO2,
     "volatile_organic_compounds": VOC,
     "volatile_organic_compounds_parts": VOC,
+}
+# the device classes of an area's binary sensors: windows and presence
+BINARY_CLASS_TYPES = {
+    "window": WINDOW,
+    "door": WINDOW,
+    "opening": WINDOW,
+    "garage_door": WINDOW,
+    "occupancy": PRESENCE,
+    "presence": PRESENCE,
+    "motion": PRESENCE,
 }
 PROFILE_WORDS = {AQ_QUIET: "Quiet", AQ_FAST: "Fast"}
 
@@ -732,7 +754,8 @@ class RoomManager:
         The area's purifiers that are in no room yet; and the area's sensors
         (their own area, or their device's) of a type a room knows, that
         measure (state class measurement). The area's assigned temperature
-        and humidity sensors are picked already.
+        and humidity sensors are picked already, and so are its window, door
+        and presence binary sensors.
         """
         fans = self.purifiers()
         in_rooms = {p for config in self.rooms.values() for p in config.purifiers}
@@ -775,22 +798,28 @@ class RoomManager:
         ]
         for entity in candidates:
             if (
-                entity.domain != "sensor"
+                entity.domain not in ("sensor", "binary_sensor")
                 or entity.disabled_by is not None
                 or entity.platform == DOMAIN
                 or entity.entity_id in own
                 or entity.entity_id in sensors
             ):
                 continue
-            state = self.hass.states.get(entity.entity_id)
-            if state is None or state.attributes.get("state_class") != "measurement":
+            if (state := self.hass.states.get(entity.entity_id)) is None:
                 continue
-            if (kind := DEVICE_CLASS_TYPES.get(state.attributes.get("device_class"))) is None:
+            device_class = state.attributes.get("device_class")
+            if entity.domain == "binary_sensor":
+                kind, picked = BINARY_CLASS_TYPES.get(device_class), True
+            elif state.attributes.get("state_class") != "measurement":
+                continue
+            else:
+                kind, picked = DEVICE_CLASS_TYPES.get(device_class), entity.entity_id in assigned
+            if kind is None:
                 continue
             sensors[entity.entity_id] = {
                 "entity_id": entity.entity_id,
                 "type": kind,
-                "picked": entity.entity_id in assigned,
+                "picked": picked,
             }
         for entity_id, kind in assigned.items():
             if entity_id not in own and entity_id not in sensors:
@@ -938,7 +967,21 @@ class RoomManager:
             if runner is not None
             else idle_humidity(config, humidity)
         )
+        # windows and presence, shown only
+        state["window"] = window_dict(window_state(contacts_of(self.hass, config, WINDOW)))
+        presence = (
+            runner.presence.state
+            if runner is not None
+            else PresenceKeeper().step(contacts_of(self.hass, config, PRESENCE), _now(), 0)
+        )
+        state["presence"] = presence_dict(presence)
         return state
+
+    @callback
+    def has_type(self, room_id: str, kind: str) -> bool:
+        """Whether a room has a sensor of this type."""
+        config = self.rooms.get(room_id)
+        return config is not None and any(s.type == kind for s in config.sensors)
 
     @staticmethod
     def _idle_state(config: RoomConfig) -> dict[str, Any]:
@@ -1110,10 +1153,43 @@ def speeds_of(hass: HomeAssistant, entity_id: str) -> int:
 
 
 def readings_of(hass: HomeAssistant, config: RoomConfig) -> list[Reading]:
-    """The room's sensors now."""
+    """The room's sensors with a number now (not its window and presence sensors)."""
     return [
-        Reading(s.entity_id, s.type, _number(hass.states.get(s.entity_id))) for s in config.sensors
+        Reading(s.entity_id, s.type, _number(hass.states.get(s.entity_id)))
+        for s in config.sensors
+        if s.type in SENSOR_TYPES
     ]
+
+
+def contacts_of(hass: HomeAssistant, config: RoomConfig, kind: str) -> list[Contact]:
+    """The room's window or presence sensors now: on, off, or no state."""
+    contacts = []
+    for sensor in config.sensors:
+        if sensor.type != kind:
+            continue
+        state = hass.states.get(sensor.entity_id)
+        if state is None or state.state not in (STATE_ON, STATE_OFF):
+            contacts.append(Contact(sensor.entity_id, None))
+        else:
+            contacts.append(
+                Contact(sensor.entity_id, state.state == STATE_ON, state.last_changed.timestamp())
+            )
+    return contacts
+
+
+def window_dict(window: WindowState) -> dict[str, Any]:
+    """The room's windows for entities and the panel."""
+    return {"open": window.open, "sensors": list(window.sensors), "since": _iso(window.since)}
+
+
+def presence_dict(presence: PresenceState) -> dict[str, Any]:
+    """The room's presence for entities and the panel."""
+    return {
+        "occupied": presence.occupied,
+        "sensors": list(presence.sensors),
+        "last_seen": _iso(presence.last_seen),
+        "held_until": _iso(presence.held_until),
+    }
 
 
 def _value_text(hass: HomeAssistant, kind: str, value: float, entity_id: str) -> str:
@@ -1179,6 +1255,7 @@ class RoomRunner:
         self.hum_paused_until: dict[str, float] = {}
         self._hum_targets: dict[str, Step | bool] = {}
         self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
+        self.presence = PresenceKeeper()  # occupied, with its hold time
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
         self._own: deque[str] = deque(maxlen=64)  # context ids of our calls
         self._lock = asyncio.Lock()
@@ -1464,6 +1541,9 @@ class RoomRunner:
             readings = readings_of(self.hass, config)
             values = {t.type: t.value for t in type_values(config, readings)}
             self._smooth_values(values, now)
+            self.presence.step(
+                contacts_of(self.hass, config, PRESENCE), now, config.presence_hold_min * 60
+            )
             if not config.enabled or config.aq_mode == AQ_MANUAL:
                 self.keeper.release()
                 self.evaluation = None

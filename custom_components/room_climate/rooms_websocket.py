@@ -35,7 +35,15 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, KIND_HUMIDIFIER, SIGNAL_INDEX
 from .rooms import CADR, ROOM_AQI, has_sleep, mist_values, room_unique_id, speeds_of
-from .rooms_logic import AQ_MANUAL, AQ_NORMAL, LEGACY_AUTO, SENSOR_TYPES, RoomError
+from .rooms_logic import (
+    AQ_MANUAL,
+    AQ_NORMAL,
+    LEGACY_AUTO,
+    PRESENCE,
+    SENSOR_TYPES,
+    WINDOW,
+    RoomError,
+)
 from .websocket import entry_data
 
 if TYPE_CHECKING:
@@ -65,6 +73,8 @@ ROOM_ENTITIES = {
     "humidifier": "humidifier",
     "control": "switch",
     "active": "binary_sensor",
+    WINDOW: "binary_sensor",
+    PRESENCE: "binary_sensor",
     "level": "sensor",
     "air_quality": "sensor",
     **dict.fromkeys(SENSOR_TYPES, "sensor"),

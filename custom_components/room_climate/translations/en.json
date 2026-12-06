@@ -23,6 +23,12 @@
     "binary_sensor": {
       "group_active": {
         "name": "Active"
+      },
+      "room_window": {
+        "name": "Window"
+      },
+      "room_presence": {
+        "name": "Presence"
       }
     },
     "sensor": {

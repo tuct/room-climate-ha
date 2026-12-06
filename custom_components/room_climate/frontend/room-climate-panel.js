@@ -178,6 +178,9 @@ const aqiIndexLevel = (value) => {
 // Rooms: a new room's settings (as the backend's defaults)
 const AIR_TYPES = ["pm1", "pm25", "pm10", "aqi"];
 const SENSOR_TYPES = [...AIR_TYPES, "temperature", "humidity", "pressure", "co2", "voc"];
+// on/off sensors: shown only (nothing acts on them yet), never combined
+const BINARY_TYPES = ["window", "presence"];
+const ROOM_SENSOR_TYPES = [...SENSOR_TYPES, ...BINARY_TYPES];
 // the PM types have thresholds (where levels 2-4 start); the AQI level is the level
 const THRESHOLD_TYPES = ["pm1", "pm25", "pm10"];
 const ROOM_DEFAULTS = {
@@ -208,6 +211,7 @@ const ROOM_DEFAULTS = {
   hum_turn_on: true,
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
+  presence_hold_min: 10,
 };
 const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
 const ROOM_LEVELS = [1, 2, 3, 4];
@@ -221,6 +225,8 @@ const SENSOR_TYPE_INFO = {
   pressure: { label: "Pressure", unit: "hPa" },
   co2: { label: "CO₂", unit: "ppm" },
   voc: { label: "VOC", unit: "index" },
+  window: { label: "Windows & doors", unit: "open or closed" },
+  presence: { label: "Presence", unit: "occupied or empty" },
 };
 // the device classes of sensors a room can use (as rooms.DEVICE_CLASS_TYPES)
 const DEVICE_CLASS_TYPES = {
@@ -235,6 +241,23 @@ const DEVICE_CLASS_TYPES = {
   volatile_organic_compounds: "voc",
   volatile_organic_compounds_parts: "voc",
 };
+// the device classes of binary sensors a room can use (as rooms.BINARY_CLASS_TYPES)
+const BINARY_CLASS_TYPES = {
+  window: "window",
+  door: "window",
+  opening: "window",
+  garage_door: "window",
+  occupancy: "presence",
+  presence: "presence",
+  motion: "presence",
+};
+// a sensor's room type by its domain and device class
+const sensorTypeOf = (st) =>
+  st.entity_id.startsWith("binary_sensor.")
+    ? BINARY_CLASS_TYPES[st.attributes.device_class]
+    : st.entity_id.startsWith("sensor.")
+      ? DEVICE_CLASS_TYPES[st.attributes.device_class]
+      : undefined;
 const COMBINE_OPTIONS = [
   ["max", "Highest"],
   ["avg", "Average"],
@@ -785,6 +808,14 @@ class RoomClimatePanel extends HTMLElement {
         d.sensors = [...d.sensors, { entity_id: entity, type: target.dataset.type, source: "manual" }];
         this._edit.addOpen = null;
         this._setDraft("removed_sensors", d.removed_sensors.filter((e) => e !== entity));
+        break;
+      }
+      case "ed-add-area-binary": {
+        // the area's window and presence sensors the room doesn't have yet
+        const d = this._edit.draft;
+        const have = new Set(this._draftSensors().map((s) => s.entity_id));
+        const add = (this._edit.suggested || []).filter((s) => BINARY_TYPES.includes(s.type) && !have.has(s.entity_id));
+        this._setDraft("sensors", [...d.sensors, ...add.map((s) => ({ entity_id: s.entity_id, type: s.type, source: "manual" }))]);
         break;
       }
       case "ed-restore-sensor":
@@ -1816,6 +1847,48 @@ class RoomClimatePanel extends HTMLElement {
     return { value: type === "aqi" ? AQI_WORDS[v.level] || round(v.value) : round(v.value), unit, range, v };
   }
 
+  // how long ago: 12 min, 1 h 5 min
+  _ago(iso) {
+    const ms = Date.now() - Date.parse(iso);
+    return Number.isFinite(ms) ? formatMinutes(Math.max(0, ms / 60000)) : "";
+  }
+
+  // a room's windows or presence in words, or null while it has no such sensor
+  _binaryState(r, type) {
+    if (!r.sensors.some((s) => s.type === type)) return null;
+    const names = (list) => list.map((e) => this._friendly(e)).join(", ");
+    if (type === "window") {
+      const w = r.state?.window || {};
+      if (w.open == null) return { value: "—", note: "No sensor reports right now", on: false };
+      return w.open
+        ? { value: "Open", note: `${names(w.sensors)}${w.since ? ` · ${this._ago(w.since)}` : ""}`, on: true, since: w.since }
+        : { value: "Closed", note: "All closed", on: false };
+    }
+    const p = r.state?.presence || {};
+    if (p.occupied == null) return { value: "—", note: "No sensor reports right now", on: false };
+    if (!p.occupied) return { value: "Empty", note: p.last_seen ? `Last seen ${this._time(p.last_seen)}` : "No one seen", on: false };
+    return {
+      value: "Occupied",
+      note: p.sensors?.length ? names(p.sensors) : `Held until ${this._time(p.held_until)}`,
+      on: true,
+    };
+  }
+
+  // the room card's chips: an open window, and presence
+  _roomFlags(r) {
+    const w = this._binaryState(r, "window");
+    const p = this._binaryState(r, "presence");
+    const chips = [
+      w?.on
+        ? `<span class="chip warning" title="${esc(w.note)}">Window open${w.since ? ` · ${esc(this._ago(w.since))}` : ""}</span>`
+        : "",
+      p && p.value !== "—"
+        ? `<span class="chip${p.on ? " info" : ""}" title="${esc(p.note)}">${esc(p.value)}</span>`
+        : "",
+    ].filter(Boolean);
+    return chips.length ? `<div class="rc-flags">${chips.join("")}</div>` : "";
+  }
+
   // the room's AQI as a badge: AQI 42 · Good
   _aqiBadge(aqi) {
     if (!aqi) return "";
@@ -1892,6 +1965,7 @@ class RoomClimatePanel extends HTMLElement {
         ${this._aqiBadge(st.aqi)}
       </div>
       ${noArea}
+      ${this._roomFlags(r)}
       ${tiles ? `<div class="rc-tiles">${tiles}</div>` : ""}
       ${air}${humidity}
       ${devices ? `<div class="gc-members">${devices}</div>` : ""}
@@ -2067,6 +2141,10 @@ class RoomClimatePanel extends HTMLElement {
         range: "",
         dot: "cadr",
       });
+    for (const t of BINARY_TYPES) {
+      const b = this._binaryState(r, t);
+      if (b) tiles.push({ label: SENSOR_TYPE_INFO[t].label, value: b.value, unit: "", note: b.note, range: "", dot: "" });
+    }
     const tileHtml = tiles.length
       ? `<div class="gd-tiles rd-tiles">${tiles
           .map(
@@ -2157,21 +2235,25 @@ class RoomClimatePanel extends HTMLElement {
         (e) => (this._purifier(e) || this._humidifierInfo(e))?.sensors.map((s) => s.entity_id) || [],
       ),
     );
-    const types = SENSOR_TYPES.filter((t) => r.sensors.some((s) => s.type === t))
+    const types = ROOM_SENSOR_TYPES.filter((t) => r.sensors.some((s) => s.type === t))
       .map((t) => {
         const v = values[t];
         const x = this._roomValue(r, t);
         const list = r.sensors.filter((s) => s.type === t);
-        const summary = x
-          ? `${cap(COMBINE_WORDS[v.how] || "average")} ${x.value}${x.unit ? ` ${x.unit}` : ""} of ${v.sensors.length}${
-              x.range ? ` · ${x.range}` : ""
-            }`
-          : "No value right now";
+        const binary = BINARY_TYPES.includes(t);
+        const b = binary ? this._binaryState(r, t) : null;
+        const summary = b
+          ? `${b.value}${b.note ? ` · ${b.note}` : ""}`
+          : x
+            ? `${cap(COMBINE_WORDS[v.how] || "average")} ${x.value}${x.unit ? ` ${x.unit}` : ""} of ${v.sensors.length}${
+                x.range ? ` · ${x.range}` : ""
+              }`
+            : "No value right now";
         return `<div class="rd-type">
           <div class="rd-tl">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(summary)}</div></div>
           <div class="rd-sensors">${list
             .map((s) => {
-              const counts = v?.sensors.includes(s.entity_id);
+              const counts = binary ? this._usable(this._hass?.states?.[s.entity_id]) : v?.sensors.includes(s.entity_id);
               const source = own.has(s.entity_id) ? "Device" : "Added";
               return `<div class="rd-sensor${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
                 s.entity_id,
@@ -2313,6 +2395,8 @@ class RoomClimatePanel extends HTMLElement {
   _sensorValue(entityId, type) {
     const st = this._hass?.states?.[entityId];
     if (!this._usable(st)) return "offline";
+    if (type === "window") return st.state === "on" ? "Open" : st.state === "off" ? "Closed" : st.state;
+    if (type === "presence") return st.state === "on" ? "Detected" : st.state === "off" ? "Clear" : st.state;
     const v = parseFloat(st.state);
     if (!Number.isFinite(v)) return st.state;
     if (type === "aqi") return AQI_WORDS[aqiLevel(v)] || formatNumber(Math.round(v));
@@ -2608,7 +2692,7 @@ class RoomClimatePanel extends HTMLElement {
     const shown = this._draftSensors();
     const shownIds = new Set(shown.map((s) => s.entity_id));
     const fromArea = new Set((e.suggested || []).map((s) => s.entity_id));
-    const used = SENSOR_TYPES.filter((t) => shown.some((s) => s.type === t));
+    const used = ROOM_SENSOR_TYPES.filter((t) => shown.some((s) => s.type === t));
     const typeRows = used
       .map((t) => {
         const list = shown.filter((s) => s.type === t);
@@ -2624,19 +2708,24 @@ class RoomClimatePanel extends HTMLElement {
           .join("");
         const how = d.combine?.[t] || (AIR_TYPES.includes(t) ? "max" : "avg");
         const combine =
-          list.length > 1
-            ? `<label class="combine"><span class="hint">Combine</span><select class="inp sm" data-combine="${t}" aria-label="Combine the ${esc(
-                SENSOR_TYPE_INFO[t].label,
-              )} sensors">${COMBINE_OPTIONS.map(
-                ([value, label]) => `<option value="${value}"${value === how ? " selected" : ""}>${label}</option>`,
-              ).join("")}</select></label>`
-            : "";
+          t === "presence"
+            ? `<label class="combine"><span class="hint">Occupied for</span><span class="num-unit">${this._edNumber(
+                "presence_hold_min",
+                "Minutes the room stays occupied after the last sensor goes off",
+              )}<span class="hint">min after</span></span></label>`
+            : list.length > 1 && !BINARY_TYPES.includes(t)
+              ? `<label class="combine"><span class="hint">Combine</span><select class="inp sm" data-combine="${t}" aria-label="Combine the ${esc(
+                  SENSOR_TYPE_INFO[t].label,
+                )} sensors">${COMBINE_OPTIONS.map(
+                  ([value, label]) => `<option value="${value}"${value === how ? " selected" : ""}>${label}</option>`,
+                ).join("")}</select></label>`
+              : "";
         return `<div class="stype"><div class="stype-label">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(
           SENSOR_TYPE_INFO[t].unit,
         )}</div></div><div class="stype-chips">${chips}</div>${combine}</div>`;
       })
       .join("");
-    const unused = SENSOR_TYPES.filter((t) => !used.includes(t)).map((t) => SENSOR_TYPE_INFO[t].label);
+    const unused = ROOM_SENSOR_TYPES.filter((t) => !used.includes(t)).map((t) => SENSOR_TYPE_INFO[t].label);
     // the Add sensor menu: removed ones of the devices, the area's, any other
     const removedIds = new Set(d.removed_sensors);
     const removed = [];
@@ -2647,14 +2736,22 @@ class RoomClimatePanel extends HTMLElement {
       for (const s of p.sensors) if (removedIds.has(s.entity_id)) removed.push({ ...s, label: p.title });
     const area = (e.suggested || []).filter((s) => !shownIds.has(s.entity_id) && !removedIds.has(s.entity_id));
     const areaIds = new Set(area.map((s) => s.entity_id));
+    // the area's windows, doors and presence sensors: a room made before them gets them in one click
+    const areaBinary = area.filter((s) => BINARY_TYPES.includes(s.type));
+    const binaryHint = areaBinary.length
+      ? `<div class="hint pad">In ${esc(this._areaName(d.area_id) || "the area")}: ${esc(
+          areaBinary.map((s) => this._friendly(s.entity_id)).join(", "),
+        )} <button class="btn text" data-action="ed-add-area-binary">Add ${
+          areaBinary.length > 1 ? "them" : "it"
+        }</button></div>`
+      : "";
     const extras =
       e.addOpen === "sensor"
         ? Object.values(this._hass?.states || {})
-            .map((st) => ({ st, type: DEVICE_CLASS_TYPES[st.attributes.device_class] }))
+            .map((st) => ({ st, type: sensorTypeOf(st) }))
             .filter(
               ({ st, type }) =>
                 type &&
-                st.entity_id.startsWith("sensor.") &&
                 !shownIds.has(st.entity_id) &&
                 !removedIds.has(st.entity_id) &&
                 !areaIds.has(st.entity_id),
@@ -2692,8 +2789,9 @@ class RoomClimatePanel extends HTMLElement {
           }</div>`
         : "";
     return `<div class="card section">
-      <div class="sec-head"><div><h2>Sensors</h2><div class="hint">Picked from the devices above and the area. With several sensors of one type, pick how they are combined; the worst air type decides the room's level, and the room's humidity drives humidity Auto.</div></div></div>
+      <div class="sec-head"><div><h2>Sensors</h2><div class="hint">Picked from the devices above and the area. With several sensors of one type, pick how they are combined; the worst air type decides the room's level, and the room's humidity drives humidity Auto. Windows, doors and presence are shown only for now.</div></div></div>
       ${typeRows || `<div class="hint pad">No sensors yet: pick a device or add one.</div>`}
+      ${binaryHint}
       ${unused.length ? `<div class="hint pad">Not used: ${esc(unused.join(", "))}</div>` : ""}
       <div class="add-wrap"><button class="btn" data-action="ed-add-toggle" data-menu="sensor" aria-haspopup="menu" aria-expanded="${
         e.addOpen === "sensor"
@@ -5410,6 +5508,8 @@ details.section[open] > summary { padding-bottom: 8px; }
   font-size: 12px; white-space: nowrap; background: var(--lv-track); }
 .aqi-pill i { width: 9px; height: 9px; border-radius: 50%; }
 .rc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rc-flags { display: flex; flex-wrap: wrap; gap: 6px; }
+.rc-flags .chip { padding: 2px 10px; }
 .rc-tile { background: var(--lv-track); border-radius: 10px; padding: 9px 12px; min-width: 0; }
 .rc-tile .gd-tv b { font-size: 20px; }
 .gcard > .tag { align-self: flex-start; }

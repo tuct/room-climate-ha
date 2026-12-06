@@ -24,16 +24,21 @@ from custom_components.room_climate.rooms_logic import (
     PM1,
     PM10,
     PM25,
+    PRESENCE,
     SOURCE_AUTO,
     SOURCE_MANUAL,
     STEP_OFF,
     STEP_SLEEP,
     TEMPERATURE,
     VOC,
+    WINDOW,
+    Contact,
     History,
     HumidityKeeper,
     LevelKeeper,
     MemberSpeeds,
+    PresenceKeeper,
+    PresenceState,
     Reading,
     RoomError,
     RoomSensor,
@@ -52,6 +57,7 @@ from custom_components.room_climate.rooms_logic import (
     speed_count,
     type_level,
     type_values,
+    window_state,
 )
 
 MEMBERS = ["fan.bedroom", "fan.living_room"]
@@ -635,3 +641,76 @@ def test_parse_humidity_rejects(changes: dict, code: str) -> None:
     with pytest.raises(RoomError) as err:
         _config(**changes)
     assert err.value.code == code
+
+
+# ---- windows and presence ----
+
+
+def test_window_and_presence_sensors_are_saved() -> None:
+    """Window and presence sensors are room sensors; they are not combined."""
+    config = _config(
+        sensors=[
+            {"entity_id": "binary_sensor.window", "type": WINDOW},
+            {"entity_id": "binary_sensor.motion", "type": PRESENCE},
+        ],
+        presence_hold_min=5,
+    )
+    assert [s.type for s in config.sensors] == [WINDOW, PRESENCE]
+    assert config.presence_hold_min == 5
+    assert WINDOW not in config.combine
+    assert parse_config(config.as_dict()) == config
+    assert _config().presence_hold_min == 10
+    # not a number: no value of its own among the combined types
+    assert type_values(config, [Reading("binary_sensor.window", WINDOW, None)]) == []
+
+
+@pytest.mark.parametrize("hold", [-1, 241, 1.5, True])
+def test_presence_hold_rejects(hold: object) -> None:
+    """The hold time is 0 to 240 whole minutes."""
+    with pytest.raises(RoomError) as err:
+        _config(presence_hold_min=hold)
+    assert err.value.code == ERR_INVALID
+
+
+def test_window_state() -> None:
+    """Open while any is open, since the first of the open ones opened."""
+    assert window_state([]).open is None
+    assert window_state([Contact("binary_sensor.a", None)]).open is None
+    closed = window_state(
+        [Contact("binary_sensor.a", False, 100), Contact("binary_sensor.b", None)]
+    )
+    assert (closed.open, closed.sensors, closed.since) == (False, (), None)
+    opened = window_state(
+        [
+            Contact("binary_sensor.a", True, 300),
+            Contact("binary_sensor.b", False, 50),
+            Contact("binary_sensor.c", True, 200),
+        ]
+    )
+    assert opened.open is True
+    assert opened.sensors == ("binary_sensor.a", "binary_sensor.c")
+    assert opened.since == 200
+
+
+def test_presence_holds_after_the_last_sensor_goes_off() -> None:
+    """Occupied while one is on, and for the hold time after the last one went off."""
+    keeper = PresenceKeeper()
+    hold = 10 * MIN
+    motion, door = "binary_sensor.motion", "binary_sensor.radar"
+    # off all along (after a restart too): empty, no hold
+    assert keeper.step([Contact(motion, False, 0)], 1000, hold) == PresenceState(False)
+    state = keeper.step([Contact(motion, True, 1010), Contact(door, False, 0)], 1010, hold)
+    assert (state.occupied, state.sensors, state.last_seen) == (True, (motion,), None)
+    # the last one goes off at 1100: held for 10 minutes from then
+    state = keeper.step([Contact(motion, False, 1100), Contact(door, False, 0)], 1105, hold)
+    assert (state.occupied, state.sensors) == (True, ())
+    assert (state.last_seen, state.held_until) == (1100, 1100 + hold)
+    state = keeper.step([Contact(motion, False, 1100)], 1100 + hold - 1, hold)
+    assert state.occupied is True
+    state = keeper.step([Contact(motion, False, 1100)], 1100 + hold, hold)
+    assert (state.occupied, state.last_seen, state.held_until) == (False, 1100, None)
+    # no hold: empty as soon as it goes off
+    keeper.step([Contact(motion, True, 5000)], 5000, 0)
+    assert keeper.step([Contact(motion, False, 5010)], 5010, 0).occupied is False
+    # no sensor reports: unknown
+    assert keeper.step([Contact(motion, None)], 6000, hold).occupied is None

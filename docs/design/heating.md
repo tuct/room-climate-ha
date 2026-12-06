@@ -227,18 +227,25 @@ Two new sensor types in a room, next to temperature, humidity and the rest:
 | `window` | `window`, `door`, `opening`, `garage_door` | open while any of them is open |
 | `presence` | `occupancy`, `presence`, `motion` | occupied while any is on, and for `presence_hold_min` (10 min) after motion stops |
 
-- **Suggested:** the area's sensors of these classes, picked already
-  (`auto`), and removable like the others. A Magic Areas presence sensor is
-  an `occupancy` sensor like any other.
+- **Suggested:** the area's sensors of these classes, picked already for a
+  new room, and removable like the others. A room made before gets them in
+  one click in the editor (*In Living room: … Add them*). A Magic Areas
+  presence sensor is an `occupancy` sensor like any other.
+- **The hold** starts when the room sees the last presence sensor go off,
+  not at a sensor's own last change, so a restart doesn't make every room
+  occupied for 10 minutes. 0 turns it off; at most 240.
 - **Shown:**
-  - on the room's card and page: *Window open · 12 min* (which window, and
-    since when), *Occupied* or *Empty*;
-  - in the room list: a chip each.
+  - on the room's card: a chip for an open window (*Window open · 12 min*)
+    and for presence (*Occupied* or *Empty*);
+  - on the room's page: a tile each (which window and since when; which
+    sensor, or *Held until 12:10*, or *Last seen 12:00*), and each sensor in
+    the sensor list.
 - **Entities:**
   - `binary_sensor.<room>_window` (device class `window`), with attributes
     `open` (the open sensors) and `since`;
   - `binary_sensor.<room>_presence` (device class `occupancy`), with
-    attributes `sensors` and `last_seen`.
+    attributes `sensors` (the ones on now), `last_seen` (when the last one
+    went off) and `held_until`.
   - These are ready for Home Assistant automations now, and for the room's
     own rules later.
 - **Not used yet:** no purifier, humidifier, thermostat or A/C changes
