@@ -16,6 +16,7 @@ SOURCE_LEVOIT_ESPHOME: Final = "levoit_esphome"
 SOURCE_LEVOIT_VESYNC: Final = "levoit_vesync"  # Levoit units on HA's VeSync
 SOURCE_XIAOMI: Final = "xiaomi"  # Xiaomi units on HA's Xiaomi Home (miio)
 SOURCE_MAPPED: Final = "mapped"  # mapped by hand, from the device store
+SOURCE_CLIMATE: Final = "climate"  # any climate entity, as a thermostat
 
 # The ESPHome integration, and Levoit ESPHome, which gets Levoit units onto
 # ESPHome. Room Climate imports neither; it reads the registries and, when

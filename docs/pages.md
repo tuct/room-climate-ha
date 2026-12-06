@@ -20,7 +20,14 @@ where a device comes from when it is not ours (*VeSync*, *Xiaomi*, or
 *Mapped* by hand, see [Other devices](mapping.md)) and the purifier's group (tinted while
 the group runs it). Offline cards keep their controls, greyed out. Click a
 card for the device's page. With purifiers and humidifiers, each kind has a
-section of its own: *Air purifiers* first, then *Humidifiers*.
+section of its own: *Air purifiers* first, then *Humidifiers*, then
+*Thermostats*.
+
+A thermostat's card (any `climate` entity, see [Thermostats](mapping.md#thermostats-and-ac-units))
+shows what it is doing (*Heating*, *Cooling*, *Idle*, *Off* or *Offline*), its
+reading, its target (or its range in heat and cool), its humidity and valve
+position where it has them, and chips for its mode and an open window. It is
+shown only: set it on its Home Assistant page for now.
 
 Under the cards, *Add a device* maps a purifier or humidifier of any other
 integration by hand: see [Other devices](mapping.md#mapping-by-hand). A device
@@ -82,6 +89,22 @@ Then:
 | *Filter* | life %, lifetime, reset | Superior 6000S |
 
 The night light stays a Home Assistant light entity; the page only calls it.
+
+### Thermostats
+
+A thermostat's page is shown only, for now. On top: what it is doing, its
+mode, target and preset, with its reading, target, humidity and valve
+position. Below, the history of its temperature and target sensors and its
+humidity, where it has them (a `climate` entity's own reading has no history
+here). Then:
+
+| Section | What |
+|---|---|
+| *Heating* / *Cooling and heating* (an A/C unit) | mode, what it is doing, target, preset, fan, its modes; a schedule mode, Eco, *Changed by hand* and until when, where it has them |
+| *Boost* | boost and the time left |
+| *Window* | window open, window detection |
+| *Valve* | valve position, battery, child lock |
+| *Info* | maker, model, integration, the climate entity, a link to its Home Assistant page |
 
 ### Firmware
 

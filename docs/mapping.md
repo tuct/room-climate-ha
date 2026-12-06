@@ -4,7 +4,7 @@ Room Climate is not only for Levoit units on the tuct/levoit firmware. Any
 purifier or humidifier in Home Assistant can join, in one of two ways:
 
 * **a profile** finds it by itself, for an integration Room Climate knows:
-  Levoit on VeSync and Xiaomi so far;
+  Levoit on VeSync and Xiaomi so far, and any thermostat or A/C unit;
 * **mapping by hand:** you tell Room Climate which of the device's entities
   is its fan, its PM2.5 sensor, its filter and so on.
 
@@ -87,6 +87,26 @@ For Xiaomi (Mi, Smartmi) units in Home Assistant's
 Newer Xiaomi models that are only in the custom
 [Xiaomi MIoT](https://github.com/al-one/hass-xiaomi-miot) integration are
 mapped by hand.
+
+### Thermostats and A/C units
+
+Every `climate` entity on a device is a thermostat, out of the box: radiator
+valves, room thermostats, heating circuits and A/C units of any integration.
+Profile `climate`. It runs last, so a device a profile or you mapped as a
+purifier or humidifier stays one.
+
+* one thermostat per device, its first `climate` entity; Room Climate's own
+  are left out;
+* from the same device, by device class: its battery, its humidity and its
+  own window detection (a `window` binary sensor);
+* **type:** *A/C* when its modes have cool, dry or fan only, or it has fan
+  modes; else *heating*;
+* a Versatile Thermostat or Better Thermostat entity is known as a wrapper
+  of a valve, for rooms to prefer it.
+
+They are listed under *Thermostats* with a page of their own, shown only for
+now. Thermostats are not mapped by hand yet; *Don't map this device* leaves
+one out.
 
 ### Turning a profile off, or one device
 

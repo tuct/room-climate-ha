@@ -6,7 +6,9 @@ from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
 
+from ..const import SOURCE_CLIMATE
 from .base import ClimateDevice, Profile
+from .climate import ClimateProfile
 from .levoit_esphome import LevoitEsphome
 from .mapped import Mapped
 from .rules import ProfileSpec, RuleProfile
@@ -28,7 +30,8 @@ def profiles(
     disabled: frozenset[str] = frozenset(),
     specs: tuple[ProfileSpec, ...] | None = None,
 ) -> list[Profile]:
-    """Every profile, in the order they are applied: ours first, mapping by hand last.
+    """Every profile, in the order they are applied: ours first, then mapping by
+    hand, then any climate entity as a thermostat.
 
     The shipped profiles the user turned off (`disabled`, by source) are left out.
     """
@@ -37,4 +40,5 @@ def profiles(
         for spec in (RULE_PROFILES if specs is None else specs)
         if spec.source not in disabled
     ]
-    return [LevoitEsphome(hass), *rules, Mapped(hass, store)]
+    climate = [] if SOURCE_CLIMATE in disabled else [ClimateProfile(hass, store)]
+    return [LevoitEsphome(hass), *rules, Mapped(hass, store), *climate]

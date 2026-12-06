@@ -24,6 +24,7 @@ const ICONS = {
   chevron: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
   download: "M5,20H19V18H5M19,9H15V3H9V9H5L12,16L19,9Z",
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  thermometer: "M15,13V5A3,3 0 0,0 9,5V13A5,5 0 1,0 15,13M12,4A1,1 0 0,1 13,5V8H11V5A1,1 0 0,1 12,4Z",
   water: "M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z",
   group:
     "M20,16V4H8V16H20M22,16A2,2 0 0,1 20,18H8C6.89,18 6,17.1 6,16V4C6,2.89 6.89,2 8,2H20A2,2 0 0,1 22,4V16M16,20V22H4A2,2 0 0,1 2,20V7H4V20H16Z",
@@ -55,9 +56,13 @@ const DEVICE_SHAPES = {
   humidifier: `<rect x="12" y="15" width="24" height="28" rx="7"/><path d="M24 4.5c3.2 4 4.4 6.4 4.4 8.2a4.4 4.4 0 0 1-8.8 0c0-1.8 1.2-4.2 4.4-8.2z"/><path d="M17 33h14"/>`,
   // Philips: a rounded block with a fan
   philips: `<rect x="11" y="9" width="26" height="34" rx="10"/><circle cx="24" cy="19" r="5"/><path d="M18 34h12"/>`,
+  // a thermostat (a radiator valve, a room thermostat): a round dial on a stem
+  thermostat: `<circle cx="24" cy="19" r="12"/><circle cx="24" cy="19" r="5"/><path d="M24 7v4M20 31v11h8V31"/>`,
+  // an A/C unit: a wall unit with a vent
+  ac: `<rect x="5" y="13" width="38" height="17" rx="4"/><path d="M10 25h28M14 35l-2 5M24 35v5M34 35l2 5"/>`,
 };
 // our shipped profiles (profiles/), by source: the name the page shows
-const PROFILE_NAMES = { levoit_vesync: "VeSync", xiaomi: "Xiaomi" };
+const PROFILE_NAMES = { levoit_vesync: "VeSync", xiaomi: "Xiaomi", climate: "Climate" };
 const profileName = (source) => PROFILE_NAMES[source] || source;
 // where a profile's devices install firmware an integration cannot install
 const PROFILE_APPS = { levoit_vesync: "the VeSync app", xiaomi: "the Mi Home app" };
@@ -76,15 +81,34 @@ const deviceShape = (model) => {
   if (m === "SUPERIOR6000S" || m === "LV600S" || m === "OASISMIST450S" || m === "CLASSIC300S" || m === "humidifier")
     return "humidifier";
   if (m.startsWith("AC0")) return "philips";
+  // a thermostat (no model of ours): by its type
+  if (m === "thermostat" || m === "ac") return m;
   return "core";
 };
-// Purifiers and humidifiers apart, purifiers first: [heading, items] per kind
-// that has any, by the devices' `kind`
+// Purifiers, humidifiers and thermostats apart, purifiers first: [heading,
+// items] per kind that has any, by the devices' `kind`
 const byKind = (items) =>
   [
-    ["Air purifiers", items.filter((x) => x.kind !== "humidifier")],
+    ["Air purifiers", items.filter((x) => x.kind !== "humidifier" && x.kind !== "thermostat")],
     ["Humidifiers", items.filter((x) => x.kind === "humidifier")],
+    ["Thermostats", items.filter((x) => x.kind === "thermostat")],
   ].filter(([, list]) => list.length);
+// a climate entity's modes and what it is doing, in words
+const HVAC_MODES = { off: "Off", heat: "Heat", cool: "Cool", heat_cool: "Heat and cool", auto: "Auto", dry: "Dry", fan_only: "Fan only" };
+const HVAC_ACTIONS = {
+  off: "Off",
+  heating: "Heating",
+  preheating: "Preheating",
+  cooling: "Cooling",
+  drying: "Drying",
+  fan: "Fan",
+  idle: "Idle",
+  defrosting: "Defrosting",
+};
+const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
+const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
+// a thermostat's drawing: an A/C unit or a valve
+const thermoShape = (d) => (d?.options?.type === "ac" ? "ac" : "thermostat");
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
 // The product photo of tuct/levoit over the drawing: the drawing shows while
@@ -149,6 +173,13 @@ const HISTORY_SERIES = [
   { key: "sensor.current_cadr", title: "CADR", color: "cadr", axis: "right" },
   // humidifiers
   { key: "sensor.humidity", title: "Humidity", color: "pm", axis: "left", area: true },
+];
+// a thermostat's page: its temperature and target sensors (a climate entity's
+// attributes have no history here), its humidity on the right
+const THERMO_HISTORY_SERIES = [
+  { key: "sensor.current_temperature", title: "Temperature", color: "pm", axis: "left", area: true },
+  { key: "sensor.target_temperature", title: "Target", color: "cadr", axis: "left" },
+  { key: "sensor.humidity", title: "Humidity", color: "hum", axis: "right" },
 ];
 // a room's page: its combined PM values on one left axis, its humidity (or,
 // without one, its total CADR) on the right, and its level as the band (keys
@@ -1281,7 +1312,7 @@ class RoomClimatePanel extends HTMLElement {
       .map(
         ([heading, list]) =>
           `${kinds.length > 1 ? `<h3 class="ov-kind">${esc(heading)}</h3>` : ""}<div class="overview">${list
-            .map((d) => this._deviceCard(d))
+            .map((d) => (d.kind === "thermostat" ? this._thermostatCard(d) : this._deviceCard(d)))
             .join("")}</div>`,
       )
       .join("");
@@ -1502,6 +1533,105 @@ class RoomClimatePanel extends HTMLElement {
       </div>
       ${statsHtml ? `<div class="dc-stats">${statsHtml}</div>` : ""}
       ${controls}
+    </div>`;
+  }
+
+  // A thermostat as its climate entity and sensor roles say: what it reads,
+  // what it is set to and what it is doing. `get`: controls key -> state.
+  _thermo(get) {
+    const climate = get("climate.climate");
+    const a = climate?.attributes || {};
+    const num = (v) => {
+      const n = typeof v === "number" ? v : parseFloat(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const sensor = (key) => {
+      const st = get(key);
+      return this._usable(st) ? num(st.state) : null;
+    };
+    const text = (key) => {
+      const st = get(key);
+      return this._usable(st) ? st.state : null;
+    };
+    const heating = get("binary_sensor.heating");
+    const usable = climate ? this._usable(climate) : true;
+    return {
+      climate,
+      usable,
+      mode: climate ? (usable ? climate.state : null) : text("sensor.mode"),
+      action:
+        (usable ? a.hvac_action : null) ??
+        text("sensor.hvac_action") ??
+        (heating?.state === "on" ? "heating" : heating?.state === "off" ? "idle" : null),
+      current: (usable ? num(a.current_temperature) : null) ?? sensor("sensor.current_temperature"),
+      target: (usable ? num(a.temperature) : null) ?? sensor("sensor.target_temperature") ?? sensor("number.target_temperature"),
+      low: usable ? num(a.target_temp_low) : null,
+      high: usable ? num(a.target_temp_high) : null,
+      humidity: sensor("sensor.humidity") ?? (usable ? num(a.current_humidity) : null),
+      preset: usable && a.preset_mode && a.preset_mode !== "none" ? a.preset_mode : null,
+      fan: usable ? a.fan_mode || null : null,
+      unit: this._hass?.config?.unit_system?.temperature || "°C",
+    };
+  }
+
+  // "21 °C", "20–24 °C" or "": the target, or the range in heat and cool
+  _thermoTarget(t) {
+    const deg = (v) => formatNumber(Math.round(v * 10) / 10);
+    if (t.low != null && t.high != null) return `${deg(t.low)}–${deg(t.high)} ${t.unit}`;
+    return t.target != null ? `${deg(t.target)} ${t.unit}` : "";
+  }
+
+  // what a thermostat is doing, in one word: Offline, Off, Heating, Idle, its mode
+  _thermoStatus(t, offline) {
+    if (offline) return "Offline";
+    if (t.mode === "off") return "Off";
+    return hvacAction(t.action) || hvacMode(t.mode) || "On";
+  }
+
+  _thermoOffline(d, t) {
+    return d.online === false || !t.usable;
+  }
+
+  // Devices card of a thermostat: shown only, its controls come later
+  _thermostatCard(d) {
+    const t = this._thermo((key) => this._dstate(d, key));
+    const offline = this._thermoOffline(d, t);
+    const status = this._thermoStatus(t, offline);
+    const active = !offline && ["heating", "preheating", "cooling", "drying"].includes(t.action);
+    const stat = (value, label) =>
+      value == null || value === ""
+        ? ""
+        : `<div class="dc-stat"><div class="dc-val">${esc(offline ? "—" : value)}</div><div class="dc-label">${esc(label)}</div></div>`;
+    const deg = (v) => (v == null ? null : formatNumber(Math.round(v * 10) / 10));
+    const valve = this._dstate(d, "sensor.valve_position");
+    const stats = [
+      stat(deg(t.current), `Now ${t.unit}`),
+      stat(this._thermoTarget(t).replace(` ${t.unit}`, ""), `Target ${t.unit}`),
+      stat(t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "Humidity %"),
+      this._usable(valve) ? stat(formatNumber(Math.round(parseFloat(valve.state))), "Valve %") : "",
+    ].join("");
+    const flags = [
+      offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
+      !offline && t.mode && t.mode !== "off" ? `<span class="chip info">${esc(hvacMode(t.mode))}</span>` : "",
+      this._dstate(d, "binary_sensor.window_open")?.state === "on" ? `<span class="chip warning">Window open</span>` : "",
+      byProfile(d.source)
+        ? `<span class="chip info" title="Found by the ${esc(profileName(d.source))} profile">${esc(profileName(d.source))}</span>`
+        : "",
+    ].join("");
+    const sub = [d.maker, d.device_model].filter(Boolean).join(" ") || (d.options?.type === "ac" ? "A/C unit" : "Thermostat");
+    const path = this._devicePath(d.name);
+    return `<div class="dcard thermo${active ? " on" : ""}${offline ? " offline" : ""}" role="link" tabindex="0" data-action="navigate" data-path="${esc(
+      path,
+    )}" aria-label="${esc(d.title)}: open its page">
+      <div class="dc-top">
+        ${deviceTile(thermoShape(d), null)}
+        <div class="dc-name">
+          <div class="name">${esc(d.title)}</div>
+          <div class="dc-sub"><span>${esc(sub)}</span><span aria-hidden="true">·</span><span>${esc(status)}</span></div>
+          ${flags ? `<div class="dc-flags">${flags}</div>` : ""}
+        </div>
+      </div>
+      ${stats ? `<div class="dc-stats">${stats}</div>` : ""}
     </div>`;
   }
 
@@ -3414,6 +3544,7 @@ class RoomClimatePanel extends HTMLElement {
         <p class="muted">Its settings are on the Home Assistant device page.</p>
         ${haLink}
       </div>`;
+    if (page.kind === "thermostat") return this._thermostatPage();
     const settings = Object.keys(page.controls).filter((key) => !key.startsWith("text_sensor."));
     if (!settings.length)
       return `<div class="card empty">
@@ -3451,6 +3582,125 @@ class RoomClimatePanel extends HTMLElement {
         ${this._customSections()}
         ${this._infoSection()}
       </div>`;
+  }
+
+  // --- thermostat page: shown only ---------------------------------------------
+  // What it reads, what it is set to and what it is doing; its controls (power,
+  // mode, target) come with the A/C controls. Set it on its Home Assistant page.
+
+  _thermostatPage() {
+    const page = this._page;
+    const t = this._thermo((key) => this._state(key));
+    const offline = this._thermoOffline(page, t);
+    return `${this._profileNotice()}
+      ${this._thermostatHero(t, offline)}
+      ${this._historyCard()}
+      <div class="sections">
+        ${this._thermostatSection(t, offline)}
+        ${this._section("Boost", [
+          this._onOff("switch.boost", "Boost"),
+          this._readout("sensor.boost_remaining", "Boost left"),
+        ])}
+        ${this._section("Window", [
+          this._readout("binary_sensor.window_open", "Window", { format: (v) => (v === "on" ? "Open" : "Closed") }),
+          this._onOff("switch.window_detection", "Window detection"),
+        ])}
+        ${this._section("Valve", [
+          this._readout("sensor.valve_position", "Valve open"),
+          this._readout("sensor.battery", "Battery"),
+          this._onOff("switch.child_lock", "Child lock"),
+        ])}
+        ${this._thermostatInfo()}
+      </div>`;
+  }
+
+  // a switch as On or Off, not to be changed here
+  _onOff(key, label) {
+    return this._readout(key, label, { format: (v) => (v === "on" ? "On" : "Off") });
+  }
+
+  _textRow(label, value) {
+    return value == null || value === "" ? "" : this._setting(label, "", `<span class="readout">${esc(value)}</span>`);
+  }
+
+  _thermostatHero(t, offline) {
+    const page = this._page;
+    const active = !offline && ["heating", "preheating", "cooling", "drying"].includes(t.action);
+    const status = this._thermoStatus(t, offline);
+    const target = this._thermoTarget(t);
+    const doing = offline
+      ? ["Not connected to Home Assistant"]
+      : [
+          t.mode && t.mode !== "off" && hvacAction(t.action) ? hvacMode(t.mode) : "",
+          t.mode !== "off" && target ? `to ${target}` : "",
+          t.preset || "",
+        ].filter(Boolean);
+    const deg = (v) => formatNumber(Math.round(v * 10) / 10);
+    const tile = (label, value, unit) =>
+      value == null
+        ? ""
+        : `<div class="tile"><div class="t-label">${esc(label)}</div><div class="t-val">${esc(
+            offline ? "—" : value,
+          )}${unit && !offline ? `<span class="unit">${esc(unit)}</span>` : ""}</div></div>`;
+    const tiles = [
+      tile("Temperature", t.current == null ? null : deg(t.current), t.unit),
+      tile("Target", target ? target.replace(` ${t.unit}`, "") : null, t.unit),
+      tile("Humidity", t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "%"),
+      this._tile("sensor.valve_position", "Valve"),
+    ].join("");
+    return `<div class="card hero">
+      <div class="hero-main">
+        <div class="hero-controls">
+          ${deviceTile(thermoShape(page), null, "hero-photo")}
+          <div class="hero-rows">
+            <div class="hero-status"><span class="hs-title${active ? " active" : ""}">${esc(status)}</span>${
+              doing.length ? `<span class="hs-sub">${esc(doing.join(" · "))}</span>` : ""
+            }</div>
+          </div>
+        </div>
+        ${tiles ? `<div class="tiles">${tiles}</div>` : ""}
+      </div>
+    </div>`;
+  }
+
+  _thermostatSection(t, offline) {
+    const ac = this._page.options?.type === "ac";
+    const until = this._state("sensor.override_until");
+    const override = this._state("binary_sensor.override");
+    const modes = (t.climate?.attributes?.hvac_modes || []).map(hvacMode).join(", ");
+    return this._section(
+      ac ? "Cooling and heating" : "Heating",
+      [
+        this._textRow("Mode", offline ? "—" : hvacMode(t.mode)),
+        this._textRow("Doing", offline ? "—" : hvacAction(t.action)),
+        this._textRow("Target", offline ? "—" : this._thermoTarget(t)),
+        this._textRow("Preset", offline ? "" : t.preset),
+        this._textRow("Fan", offline ? "" : t.fan),
+        this._textRow("Modes", modes),
+        this._readout("sensor.mode", "Schedule mode"),
+        this._onOff("switch.eco", "Eco"),
+        override ? this._readout("binary_sensor.override", "Changed by hand", { format: (v) => (v === "on" ? "Yes" : "No") }) : "",
+        this._usable(until) && override?.state !== "off" ? this._textRow("Until", this._time(until.state)) : "",
+      ],
+      "Shown here; set it on its Home Assistant page for now.",
+    );
+  }
+
+  _thermostatInfo() {
+    const page = this._page;
+    return this._section("Info", [
+      this._textRow("Made by", page.maker),
+      this._textRow("Model", page.device_model),
+      this._textRow("Integration", page.platform),
+      this._textRow("Climate entity", page.controls?.["climate.climate"]),
+      this._setting(
+        "Device",
+        "",
+        `<button class="btn" data-action="navigate" data-path="${esc(`/config/devices/device/${page.id}`)}">${icon(
+          "open",
+        )}<span>Home Assistant device page</span></button>`,
+      ),
+    ]);
   }
 
   // --- mapping by hand ---------------------------------------------------------
@@ -4008,7 +4258,9 @@ class RoomClimatePanel extends HTMLElement {
   // maybe the old record of a unit that runs ESPHome now
   _profileNotice() {
     const page = this._page;
-    const edit = page?.id
+    // thermostats are not mapped by hand yet: no editor for them
+    const edit =
+      page?.id && page.kind !== "thermostat"
       ? `<button class="btn text" data-action="navigate" data-path="${esc(
           `${this._devicesPath}/map/${encodeURIComponent(page.id)}`,
         )}">${page.source === "mapped" ? "Edit the mapping" : "Correct the mapping"}</button>`
@@ -4735,6 +4987,8 @@ class RoomClimatePanel extends HTMLElement {
       return series;
     }
     const controls = this._page?.controls || {};
+    if (this._page?.kind === "thermostat")
+      return THERMO_HISTORY_SERIES.filter((s) => controls[s.key]).map((s) => ({ ...s, entity: controls[s.key] }));
     const series = HISTORY_SERIES.filter((s) => controls[s.key]).map((s) => ({ ...s, entity: controls[s.key] }));
     const level = controls["sensor.aqi"];
     const index = controls["sensor.aqi_index"];
@@ -5315,6 +5569,7 @@ select:disabled { opacity: 0.6; }
 .chip-btn { font: inherit; font-size: 12px; font-weight: 500; border: none; cursor: pointer; }
 .chip-btn:hover { filter: brightness(0.95); }
 .power.small { width: 44px; height: 44px; }
+.hs-title.active { color: var(--lv-accent-text); }
 .power.small svg { width: 22px; height: 22px; }
 .dc-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
 .dc-controls .segs { flex-wrap: nowrap; }
