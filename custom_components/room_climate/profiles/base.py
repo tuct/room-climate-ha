@@ -19,10 +19,10 @@ from homeassistant.core import HomeAssistant, State
 
 @dataclass(frozen=True)
 class ClimateDevice:
-    """A purifier or humidifier, whichever integration runs it."""
+    """A purifier, humidifier or thermostat, whichever integration runs it."""
 
     id: str  # its Home Assistant device id
-    kind: str  # KIND_PURIFIER or KIND_HUMIDIFIER
+    kind: str  # KIND_PURIFIER, KIND_HUMIDIFIER or KIND_THERMOSTAT
     source: str  # the profile that found it
     name: str  # the ESPHome node name
     title: str
@@ -41,6 +41,12 @@ class ClimateDevice:
     options: Mapping[str, Any] = field(default_factory=dict)
     # maybe the old record of one of our ESPHome devices (that device's id), flashed
     superseded_by: str | None = None
+    # the integration of its main entity (a thermostat's: a wrapper is
+    # versatile_thermostat or better_thermostat)
+    platform: str | None = None
+    # the device registry's manufacturer and model, for a device of no model of ours
+    maker: str | None = None
+    device_model: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """For the panel."""
@@ -62,6 +68,9 @@ class ClimateDevice:
             "update": self.update,
             "options": dict(self.options),
             "superseded_by": self.superseded_by,
+            "platform": self.platform,
+            "maker": self.maker,
+            "device_model": self.device_model,
         }
 
 

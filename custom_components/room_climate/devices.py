@@ -1,7 +1,8 @@
-"""The purifiers and humidifiers Room Climate knows, found in the registries.
+"""The purifiers, humidifiers and thermostats Room Climate knows, found in the registries.
 
-The profiles (profiles/) find them, one integration each; today there is one,
-`levoit_esphome`. A device is mapped once, by the first profile that finds it.
+The profiles (profiles/) find them, one integration each, and the `climate`
+profile every climate entity. A device is mapped once, by the first profile
+that finds it.
 
 A device seen once is remembered, so it stays listed while it is offline
 (after a restart its sensors may have no value). A device is forgotten when it
@@ -114,7 +115,7 @@ class DeviceIndex:
     def _may_detect(self, data: EventStateChangedData) -> bool:
         """A sensor that could make a device ours, or one of ours came back."""
         entity_id = data["entity_id"]
-        if not entity_id.startswith("sensor."):
+        if not entity_id.startswith(("sensor.", "climate.")):
             return False
         new, old = data["new_state"], data["old_state"]
         if any(profile.may_detect(new, old) for profile in self._profiles):
