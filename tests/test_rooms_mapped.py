@@ -82,7 +82,10 @@ async def test_mapped_purifiers_are_suggested_and_run_by_a_room(
 
     msg = await _call(
         client,
-        {"type": "room_climate/rooms/save", "room": {"area_id": area_id, "purifiers": fans}},
+        {
+            "type": "room_climate/rooms/save",
+            "room": {"area_id": area_id, "purifiers": fans, "aq_mode": "fast"},
+        },
     )
     assert msg["success"], msg
     room = msg["result"]
@@ -101,7 +104,7 @@ async def test_mapped_purifiers_are_suggested_and_run_by_a_room(
     await _settle(hass)
     calls.clear()
 
-    # hazardous air, level 5: VeSync's top speed is its own "turbo", the other brand's 100 %
+    # hazardous air in Fast: VeSync's top speed is its own "turbo", the other brand's 100 %
     hass.states.async_set(hand["pm25"], "783", UNIT)
     await _settle(hass)
     assert sorted(calls) == sorted(
