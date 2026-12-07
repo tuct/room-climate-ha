@@ -336,9 +336,9 @@ const SENSOR_TYPE_INFO = {
 // a sensor type's tile on the room page: its colour and icon (a path, 24 x 24)
 const PM_ICON = "M7 8h.01M12 6h.01M17 9h.01M9.5 12.5h.01M14.5 13.5h.01M7 17h.01M12 18h.01M17 17h.01";
 const SENSOR_LOOK = {
-  pm1: { color: "var(--lv-pm1)", icon: PM_ICON },
-  pm25: { color: "var(--lv-accent-text)", icon: PM_ICON },
-  pm10: { color: "var(--lv-pm10)", icon: PM_ICON },
+  pm1: { color: "var(--lv-pm1)", icon: PM_ICON, width: 3.5 },
+  pm25: { color: "var(--lv-accent-text)", icon: PM_ICON, width: 3.5 },
+  pm10: { color: "var(--lv-pm10)", icon: PM_ICON, width: 3.5 },
   aqi: { color: "var(--lv-accent-text)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
   temperature: { color: "var(--lv-temp)", icon: "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z" },
   humidity: { color: "var(--lv-hum)", icon: "M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z" },
@@ -2937,9 +2937,11 @@ class RoomClimatePanel extends HTMLElement {
         const sel = this._selType === t;
         const look = SENSOR_LOOK[t] || SENSOR_LOOK.pm25;
         return `<button class="st-tile${sel ? " on" : ""}" aria-expanded="${sel}" data-action="sel-type" data-type="${t}">
-          <span class="st-ico" style="--c: ${look.color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${look.icon}"></path></svg></span>
+          <span class="st-ico" style="--c: ${look.color}"><svg viewBox="0 0 24 24" aria-hidden="true"${
+            look.width ? ` style="stroke-width: ${look.width}"` : ""
+          }><path d="${look.icon}"></path></svg></span>
           <span class="st-name"><span class="st-nl"><span class="st-lbl">${esc(SENSOR_TYPE_INFO[t].label)}</span>${dot}</span>
-            <span class="st-how">${esc(how)}</span><span class="st-range">${esc(range)}</span></span>
+            <span class="st-how">${esc(how)}</span><span class="st-range"${range ? ` title="${esc(range)}"` : ""}>${esc(range)}</span></span>
           <span class="st-val${t === "temperature" || t === "humidity" ? "" : " below"}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
         </button>`;
       })

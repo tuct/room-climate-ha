@@ -337,7 +337,7 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   assert.doesNotMatch(html, /data-path="\/room-climate\/device\/bedroom-purifier"/);
   // a tile per sensor type: the room's value, how it is combined, the spread
   assert.match(html, /<button class="st-tile" aria-expanded="false" data-action="sel-type" data-type="temperature">/);
-  assert.match(html, /<span class="st-how">Average of 2<\/span><span class="st-range">min 20\.8 · avg 21\.4 · max 22\.1<\/span>/);
+  assert.match(html, /<span class="st-how">Average of 2<\/span><span class="st-range" title="min 20\.8 · avg 21\.4 · max 22\.1">min 20\.8 · avg 21\.4 · max 22\.1<\/span>/);
   assert.match(html, /<span class="st-val"><b>21\.4<\/b><sup>°C<\/sup><\/span>/);
   assert.doesNotMatch(html, /class="st-detail"/);
   // one opened lists its sensors
