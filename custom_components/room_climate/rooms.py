@@ -142,6 +142,7 @@ from .rooms_logic import (
     room_heating,
     speed_count,
     type_values,
+    voc_by_name,
     window_state,
 )
 
@@ -189,6 +190,7 @@ SENSOR_KEYS = {
     "sensor.aqi": AQI,
     "sensor.temperature": TEMPERATURE,
     "sensor.humidity": HUMIDITY,
+    "sensor.tvoc": VOC,  # an index, 1-500 (not "sensor.tvoc_level", 1-4)
 }
 TYPE_LABELS = {
     PM1: "PM1",
@@ -567,6 +569,7 @@ class RoomManager:
         self._runners: dict[str, RoomRunner] = {}
         self._listeners: list[Callable[[], None]] = []
         self._started = False
+        self._device_sensor_ids: set[str] = set()  # the devices' sensors seen so far
 
     # ---- storage ----
 
@@ -631,6 +634,8 @@ class RoomManager:
         for config in self.rooms.values():
             self._sync_device(config)
             self._start_runner(config)
+        # stored rooms keep their sensors as saved; ones a device gains from now on join
+        self._device_sensor_ids = self._all_device_sensor_ids()
 
     @callback
     def async_follow_areas(self) -> CALLBACK_TYPE:
@@ -866,7 +871,60 @@ class RoomManager:
         """The index changed: runners follow new CADR sensors; panels the purifiers."""
         for runner in self._runners.values():
             runner.async_devices_changed()
+        self._pick_up_device_sensors()
         self.async_notify()
+
+    @callback
+    def _all_device_sensor_ids(self) -> set[str]:
+        """The sensors of every purifier, humidifier and thermostat."""
+        return {
+            *(s.entity_id for fan in self.purifiers().values() for s in fan.sensors),
+            *(s.entity_id for unit in self.humidifiers().values() for s in unit.sensors),
+            *(t.sensor.entity_id for t in self.thermostats().values() if t.sensor is not None),
+        }
+
+    @callback
+    def _pick_up_device_sensors(self) -> None:
+        """A sensor a device gained while running (a new mapping, a new entity) joins its room.
+
+        A room takes its devices' sensors when it is saved, and a stored room
+        keeps them as saved. This adds only sensors a device did not have
+        before, unless the user removed them. Nothing is dropped here.
+        """
+        if not self._started:
+            return
+        now = self._all_device_sensor_ids()
+        gained = now - self._device_sensor_ids
+        self._device_sensor_ids = now
+        if not gained:
+            return
+        fans = self.purifiers()
+        for config in list(self.rooms.values()):
+            known = {s.entity_id for s in config.sensors} | set(config.removed_sensors)
+            new: dict[str, RoomSensor] = {}
+            for sensor in self._device_sensors(config, fans):
+                if sensor.entity_id in gained and sensor.entity_id not in known:
+                    new.setdefault(
+                        sensor.entity_id,
+                        RoomSensor(sensor.entity_id, sensor.type, attribute=sensor.attribute),
+                    )
+            if not new:
+                continue
+            _LOGGER.info(
+                "%s: its devices' new sensors join it: %s",
+                self.room_name(config),
+                ", ".join(new),
+            )
+            changed = replace(config, sensors=(*config.sensors, *new.values()))
+            self.rooms[config.id] = changed
+            self.entry.async_create_background_task(
+                self.hass, self._async_add_sensors(changed), f"{DOMAIN} room {config.id} sensors"
+            )
+
+    async def _async_add_sensors(self, config: RoomConfig) -> None:
+        """Run and save the room with its new sensors; its entities follow at once."""
+        await self._async_apply(config)
+        self.async_notify(config.id)
 
     @callback
     def cadr_sensors(self, config: RoomConfig) -> tuple[str, ...]:
@@ -895,9 +953,15 @@ class RoomManager:
     @callback
     def _with_sensors(self, config: RoomConfig, fans: dict[str, Purifier]) -> RoomConfig:
         """The config with its devices' sensors picked (minus removed ones)."""
+        auto = self._device_sensors(config, fans)
+        return replace(config, sensors=merge_sensors(auto, config.sensors, config.removed_sensors))
+
+    @callback
+    def _device_sensors(self, config: RoomConfig, fans: dict[str, Purifier]) -> list[RoomSensor]:
+        """The sensors of the room's purifiers, humidifiers and thermostats."""
         units = self.humidifiers()
         therms = self.thermostats()
-        auto = [
+        return [
             *(s for member in config.purifiers if member in fans for s in fans[member].sensors),
             *(s for unit in config.humidifiers if unit in units for s in units[unit].sensors),
             *(
@@ -906,7 +970,6 @@ class RoomManager:
                 if d in therms and (sensor := therms[d].sensor) is not None
             ),
         ]
-        return replace(config, sensors=merge_sensors(auto, config.sensors, config.removed_sensors))
 
     @callback
     def room_of(self, entity_id: str) -> RoomConfig | None:
@@ -991,6 +1054,8 @@ class RoomManager:
                 continue
             else:
                 kind, picked = DEVICE_CLASS_TYPES.get(device_class), entity.entity_id in assigned
+                if kind is None and voc_by_name(device_class, entity.entity_id, state.name):
+                    kind = VOC
             if kind is None:
                 continue
             sensors[entity.entity_id] = {

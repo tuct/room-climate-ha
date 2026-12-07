@@ -59,6 +59,7 @@ from custom_components.room_climate.rooms_logic import (
     speed_count,
     type_level,
     type_values,
+    voc_by_name,
     window_state,
 )
 
@@ -849,3 +850,22 @@ def test_room_heating() -> None:
     assert room_heating(unit("off"), [unit("cool", "idle", name="a")]) == "idle"
     # no mode, only an action (a mapped thermostat's heating sensor)
     assert room_heating(unit(None, "off"), []) == "off"
+
+
+@pytest.mark.parametrize(
+    ("device_class", "names", "voc"),
+    [
+        ("aqi", ("sensor.environment_yellow_voc_index", "Environment Yellow VOC index"), True),
+        ("aqi", ("sensor.voc_prusa_enclosure", None), True),
+        (None, ("sensor.office_levoit_vital_pet_pro_tvoc", "Office Levoit TVOC"), True),
+        (None, ("sensor.office_levoit_vital_pet_pro_tvoc_level", "Office TVOC level"), False),
+        ("aqi", ("sensor.aq_mood_aqi_voc_air_quality", "AQI VOC air quality"), False),
+        (None, ("sensor.environment_air_quality_voc", None), False),
+        ("aqi", ("sensor.outdoor_aqi", "Outdoor AQI"), False),
+        ("temperature", ("sensor.voc_board_temperature", None), False),
+        (None, ("sensor.vocabulary_count", None), False),
+    ],
+)
+def test_voc_by_name(device_class, names, voc):
+    """A VOC index without a VOC device class, by its names; not a level made from it."""
+    assert voc_by_name(device_class, *names) is voc

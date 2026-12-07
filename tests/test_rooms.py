@@ -1111,3 +1111,34 @@ async def test_cadr_sensor_found_later(
     hass.states.async_set("sensor.bedroom_cadr", "150", {"unit_of_measurement": "m³/h"})
     await _settle(hass)
     assert hass.states.get("sensor.living_room_cadr").state == "150.0"
+
+
+async def test_device_sensor_found_later(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A purifier's sensor that came after the room was saved (its TVOC) joins it.
+
+    One the user removed stays removed.
+    """
+    _purifiers(hass)
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    room = await _save(client, members=MEMBERS, removed_sensors=["sensor.living_pm25"])
+    await _settle(hass)
+    assert hass.states.get("sensor.living_room_voc") is None
+
+    _add_entities(
+        hass, MAC, {"sensor.bedroom_tvoc": "TVOC", "sensor.bedroom_tvoc_level": "TVOC Level"}
+    )
+    hass.states.async_set("sensor.bedroom_tvoc", "120", {"state_class": "measurement"})
+    hass.states.async_set("sensor.bedroom_tvoc_level", "2", {"state_class": "measurement"})
+    async_fire_time_changed(hass, dt_util.utcnow() + RESCAN_DELAY)
+    await _settle(hass)
+    msg = await _call(client, {"type": "room_climate/groups/list"})
+    (listed,) = msg["result"]["groups"]
+    assert listed["id"] == room["id"]
+    assert [(s["entity_id"], s["type"]) for s in listed["sensors"]] == [
+        ("sensor.bedroom_pm25", "pm25"),
+        ("sensor.bedroom_tvoc", "voc"),
+    ]
+    assert hass.states.get("sensor.living_room_voc").state == "120.0"

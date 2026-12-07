@@ -14,8 +14,12 @@ restart. They replace the purifier groups of 0.1.0.
   example a smart plug: it is switched on and off.
 * **Sensors:** each device brings its own, the area's temperature and
   humidity sensors are suggested, and you can add any other: PM1, PM2.5,
-  PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. Only sensors with a
-  value count. Several sensors of one type are combined into one value: the
+  PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. *Add sensor* lists
+  them by type, with their value, area and the room they are in already; search
+  by name, entity, area or device, or pick a type. A VOC index usually has no
+  VOC device class (none, or AQI on Sensirion's): it is found by `voc` or
+  `tvoc` in its name, unless that says it is a level or an air quality. A
+  purifier's TVOC is its VOC. Only sensors with a value count. Several sensors of one type are combined into one value: the
   highest, average, median or lowest.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
