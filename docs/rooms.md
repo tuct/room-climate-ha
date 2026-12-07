@@ -89,7 +89,7 @@ sensors.
   minutes after the last one goes off (set in the editor, 0 to 240), since
   motion sensors go off between movements.
 * **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
-  *Empty*), a tile each on the room's page, and each sensor in its list.
+  *Empty*), the same chips on the room's page, and each sensor in its list.
 
 ## Heating
 
@@ -109,8 +109,9 @@ only, for now.
   thermostat's reading and target, and *changed by hand* where it says so.
 * **Temperature:** their readings join the room's temperature sensors (a
   climate entity's `current_temperature`), and can be removed like any other.
-* **Shown:** a heating line on the room's card and a heating card on its page,
-  with each thermostat and A/C unit and what it is doing.
+* **Shown:** a heating line on the room's card. On its page the temperature
+  card shows the state and the main thermostat's target, and the devices list
+  each thermostat and A/C unit with what it is doing.
 
 ## By hand
 
@@ -119,9 +120,20 @@ editor), then the room takes it back.
 
 ## The page and the editor
 
-A room's page has both modes, its AQI, a tile per value with its min and max,
-the history over 12 hours to 30 days, its devices and its sensors with which
-of them count right now. *Edit room* opens the editor: the area, the devices,
+A room's page starts with three cards, each with its value large:
+
+* **Temperature:** with the heating's state, the main thermostat's target and
+  the pressure, where the room has them.
+* **Humidity:** with the humidifiers' level, their mode and the target.
+* **Air quality:** its word on five segments, the purifiers' level and their
+  mode.
+
+Then the history over 12 hours to 30 days in two charts: the air quality (PM,
+VOC, CO₂ and the air quality as a strip) and the temperature and humidity
+(with the target in Auto). Each reading switches on and off in its legend.
+Last its devices by kind (purifiers, humidifiers, heating and A/C units, these
+with their controls) and its sensors with which of them count right now; both
+fold. *Edit room* opens the editor: the area, the devices,
 the sensors and how they combine, the air quality and humidity settings, and
 what the room would do right now.
 

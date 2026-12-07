@@ -61,14 +61,17 @@ test("a room's card: its heating, and its thermostat and A/C among its devices",
   assert.match(html, /Office AC<\/a><span class="muted">Idle · to 23 °C/);
 });
 
-test("a room's page: a heating card, the A/C units' controls", () => {
+test("a room's page: the heating in the temperature card, the A/C units' controls", () => {
   const p = panel();
   p._detailRoom = () => ROOM;
   p._history = { name: "x" };
   const html = p._roomDetail();
-  assert.match(html, /<h2>Heating<\/h2>/);
-  assert.match(html, /<div class="rd-title">Heating<\/div>/);
-  assert.match(html, /Set the A\/C units here; the heating on its thermostat's page/);
+  assert.match(html, /<h2>Temperature<\/h2>/);
+  assert.match(html, /Heating \/ A\/C<span class="rt-sub">Heating<\/span>/);
+  assert.match(html, /Set to <b>21 °C<\/b> on <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand/);
+  assert.match(html, /A\/C idle · to 23 °C/);
+  assert.match(html, /<div class="gd-grp">Heating \/ A\/C <span>2<\/span><\/div>/);
+  assert.match(html, /Thermostat · climate\.office_vt/);
   // the A/C unit's controls, the main thermostat's none
   assert.match(html, /data-action="ac-power" data-entity="climate\.office_ac"/);
   assert.doesNotMatch(html, /data-entity="climate\.office_vt"/);

@@ -247,16 +247,18 @@ test("a room's card: values, both modes with Off, the target, its devices", () =
   const html = rendered("");
   assert.match(html, /AQI <b>29<\/b> · Good/);
   assert.match(html, /21\.4<\/b><span>°C/);
-  assert.match(html, /Temperature<\/div><div class="rc-tl">20\.8–22\.1/);
+  assert.match(html, /<div class="rc-tl">Temperature · 20\.8–22\.1<\/div>/);
   for (const mode of ["off", "manual", "quiet", "normal", "fast"])
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
   assert.match(html, /Air quality · <i class="gd-dot q0"><\/i> Very good/);
-  assert.match(html, /Quiet · level 1 of 5/);
+  assert.match(html, /aria-label="Level 1 of 5"/);
+  // the modes and the level only: no line of what and why under them
+  assert.doesNotMatch(html, /rc-why"><span class="pill/);
   assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
   assert.match(html, /Target 50 %/);
   assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
-  assert.match(html, /Humidifying · level 3 of 4/);
+  assert.match(html, /aria-label="Level 3 of 4"/);
   assert.match(html, /Office humidifier<\/a><span class="accent">Mist 7/);
   assert.match(html, /Mist plug<\/span><span class="accent">On/);
 });
@@ -294,17 +296,36 @@ test("Off switches the control off, a mode switches it on", async () => {
   assert.deepEqual(sent[0].room.sensors.map((s) => s.entity_id), ["sensor.living_temperature"]);
 });
 
-test("a room's page: modes, AQI, values with their range, devices and sensors", () => {
-  const html = rendered("/rooms/r1");
+test("a room's page: temperature, humidity and air quality, history, devices and sensors", () => {
+  const [p, root] = renderer("/rooms/r1");
+  let html = root.innerHTML;
+  // a card each, its value large
+  assert.match(html, /<section class="card rt-card" aria-label="Temperature">\s*<h2>Temperature<\/h2><span class="rt-val"><b>21\.4<\/b><span>°C<\/span>/);
+  assert.match(html, /Sensors<span class="rt-sub">20\.8–22\.1 · 2 sensors<\/span>/);
+  assert.match(html, /aria-label="Humidity">\s*<h2>Humidity<\/h2><span class="rt-val"><b>44<\/b><span>%/);
+  assert.match(html, /Humidifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 3 of 4">/);
+  assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
   // what the air is like, and apart from it what the purifiers do
-  assert.match(html, /<div class="rd-title"><i class="gd-dot q0"><\/i> Very good<\/div>/);
-  assert.match(html, /Quiet · purifiers at level 1 of 5/);
-  assert.match(html, /Room AQI · mostly PM2\.5/);
-  assert.match(html, /min 20\.8 · max 22\.1/);
-  assert.match(html, /Average of 2/);
+  assert.match(html, /aria-label="Air quality Very good, 1 of 5"><i class="q0"><\/i><i class="q1 dim"><\/i>/);
+  assert.match(html, /<span class="rt-word"><i class="gd-dot q0"><\/i>Very good<\/span>/);
+  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 1 of 5">/);
+  assert.match(html, /data-action="room-aq" data-id="r1" data-value="fast"/);
+  // the history in two charts, each with its readings; the target in Auto
+  assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
+  assert.match(html, /<h3>Temperature and humidity<\/h3>/);
+  assert.match(html, /data-key="target"[^>]*><span class="sw c-hum line"><\/span><span>Target<\/span><b>50 %<\/b>/);
+  // the devices by kind, and the sensors, in cards that fold
+  assert.match(html, /<div class="gd-grp">Air purifiers <span>2<\/span><\/div>/);
+  assert.match(html, /<div class="gd-grp">Humidifiers <span>2<\/span><\/div>/);
   assert.match(html, /On\/off humidifier/);
   assert.match(html, /Changed by hand · until/);
   assert.match(html, /<h2>Sensors<\/h2>/);
+  assert.match(html, /Average 21\.4 °C of 2/);
+  assert.match(html, /sensor\.living_temperature/);
+  p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "fold", key: "devices" } } : null) } });
+  html = root.innerHTML;
+  assert.match(html, /aria-expanded="false" data-action="fold" data-key="devices"/);
+  assert.doesNotMatch(html, /<div class="gd-grp">/);
   assert.match(html, /sensor\.living_temperature/);
 });
 
@@ -381,10 +402,10 @@ test("windows and presence: chips on the room's card", () => {
   assert.match(html, /class="chip info"[^>]*>Occupied</);
 });
 
-test("windows and presence: tiles and sensors on the room's page", () => {
+test("windows and presence: chips and sensors on the room's page", () => {
   const html = withWindows("/rooms/r1")[1].innerHTML;
-  assert.match(html, /Windows &amp; doors<\/div>\s*<div class="gd-tv"><b>Open</);
-  assert.match(html, /Presence<\/div>\s*<div class="gd-tv"><b>Occupied</);
+  assert.match(html, /<div class="gd"><div class="rc-flags"><span class="chip warning"[^>]*>Window open · 12 min</);
+  assert.match(html, /class="chip info"[^>]*>Occupied</);
   assert.match(html, /Held until/);
   assert.match(html, /binary_sensor\.terrace_door[\s\S]*?<b>Open<\/b>/);
   assert.match(html, /binary_sensor\.living_motion[\s\S]*?<b>Clear<\/b>/);
