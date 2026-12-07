@@ -138,6 +138,7 @@ from .rooms_logic import (
     member_step,
     merge_sensors,
     parse_config,
+    purifier_step,
     room_aqi,
     room_heating,
     speed_count,
@@ -448,7 +449,7 @@ def mist_step(state: State | None, level: int, rng: MemberSpeeds) -> int | None:
     values = mist_values(state)
     if not values or level <= 0:
         return None
-    step = member_step(level, len(values), False, rng, HUM_MAX_LEVEL, top_alone=False)
+    step = member_step(level, len(values), False, rng, HUM_MAX_LEVEL)
     return step if isinstance(step, int) else None
 
 
@@ -550,9 +551,7 @@ def step_of(hass: HomeAssistant, config: RoomConfig, member: str, level: int) ->
     state = hass.states.get(member)
     speeds = _fan_speeds(state) if state else speed_count(None)
     sleep = has_sleep(state) if state else False
-    return member_step(
-        level, speeds, sleep, config.speeds_of(member), quiet=config.aq_mode == AQ_QUIET
-    )
+    return purifier_step(level, speeds, sleep, config.speeds_of(member), config.aq_mode)
 
 
 class RoomManager:
@@ -1347,7 +1346,6 @@ class RoomManager:
                     has_sleep(state),
                     config.mist_of(unit),
                     HUM_MAX_LEVEL,
-                    top_alone=False,
                 )
             result.append(
                 {
@@ -1941,7 +1939,6 @@ class RoomRunner:
                 has_sleep(state),
                 config.mist_of(unit),
                 HUM_MAX_LEVEL,
-                top_alone=False,
             )
         )
         if step is None:
@@ -1985,12 +1982,8 @@ class RoomRunner:
         if not is_on and not self.config.turn_on and member not in self._targets:
             return
         speeds = _fan_speeds(state)
-        step = member_step(
-            level,
-            speeds,
-            has_sleep(state),
-            self.config.speeds_of(member),
-            quiet=self.config.aq_mode == AQ_QUIET,
+        step = purifier_step(
+            level, speeds, has_sleep(state), self.config.speeds_of(member), self.config.aq_mode
         )
         if step is None:
             return

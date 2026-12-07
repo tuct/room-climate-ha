@@ -369,9 +369,12 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /Air purifiers/);
   assert.match(html, /data-action="ed-aq" data-field="aq_mode" data-value="off"/);
   assert.match(html, /Air quality from/);
-  // each profile picks the purifiers' level for each air quality
-  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="lmap q0" title="Very good">Very good → level 1<\/span>/);
+  // the air picks the level, the same in every profile; the profile sets the top speed
+  assert.match(html, /<div class="lmaps"><span class="lmap q0" title="Very good">Very good → level 1<\/span>/);
   assert.match(html, /<span class="lmap q4" title="Hazardous">Hazardous → level 5<\/span><\/div>/);
+  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="hint">Up to two speeds below each purifier&#39;s highest, from Sleep<\/span>/);
+  // Quiet: up to two speeds below the highest, from Sleep; the top from bad air (level 4)
+  assert.match(html, /<div class="cur">Sleep<\/div><div class="">1<\/div><div class="">1<\/div><div class="">2<\/div><div class="">2<\/div><div class="gl"><span class="mem-name">Living purifier/);
   assert.match(html, /Now: level 1</);
   assert.match(html, /<div class="now-row"><span>Air quality<\/span><b><i class="gd-dot q0"><\/i> Very good<\/b>/);
   assert.match(html, /<span class="hint">→ very good<\/span>/);

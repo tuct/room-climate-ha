@@ -7,13 +7,13 @@ the Levoit AQI level) each give an air quality from 0 to 4 (very good, good,
 moderate, bad, hazardous), and the worst type is the room's air quality. That
 is what the air is like, and nothing else.
 
-What the purifiers do is the room's level, 1 to 5: its profile picks one for
-each air quality (profile_level): Normal 1 for very good air up to 5 for
-hazardous, Quiet one lower and Fast one higher. Each purifier runs at a step
-between its lowest (Off, Sleep or a speed) and its highest speed for that
-level. The level goes up at once and down one step per hold time; without any
-air-quality value the room lets go and leaves the purifiers as they are. In
-Manual the room lets go too.
+What the purifiers do is the room's level, 1 to 5, one for each air quality
+(air_level): 1 for very good air up to 5 for hazardous. Each purifier runs at
+a step between its lowest (Off, Sleep or a speed) and the profile's top for
+that level (purifier_step): Fast tops out at the purifier's highest speed,
+Normal one speed below, Quiet two below. The level goes up at once and down
+one step per hold time; without any air-quality value the room lets go and
+leaves the purifiers as they are. In Manual the room lets go too.
 
 The room also has a US AQI (0-500) from its PM2.5 and PM10, as the EPA
 defines it, over a 10-minute average (room_aqi, Smoother). It is shown only.
@@ -94,10 +94,12 @@ SOURCE_MANUAL = "manual"  # added by the user
 
 # air quality: hands off, or Auto in one of three profiles
 AQ_MANUAL = "manual"  # the room lets go: each purifier runs as it is set
-AQ_QUIET = "quiet"  # one level lower, never 5: never the top speed; from Sleep
-AQ_NORMAL = "normal"
-AQ_FAST = "fast"  # one level higher
+AQ_QUIET = "quiet"  # up to two speeds below the highest; from Sleep
+AQ_NORMAL = "normal"  # up to one speed below the highest
+AQ_FAST = "fast"  # up to the highest
 AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
+# how many speeds below a purifier's highest each profile tops out
+PROFILE_DROP = {AQ_QUIET: 2, AQ_NORMAL: 1}
 # a group's mode, before rooms: Auto became Normal, Manual (one level) Manual
 LEGACY_AUTO = "auto"
 
@@ -207,7 +209,7 @@ class Rise:
 
 @dataclass(frozen=True)
 class MemberSpeeds:
-    """A purifier's range in the room: level 1 runs at lowest, level 5 at highest."""
+    """A purifier's range in the room: level 1 runs at lowest; Fast tops out at highest."""
 
     lowest: Step = 1  # STEP_OFF, STEP_SLEEP or a speed
     highest: int | None = None  # None: its fastest speed
@@ -660,56 +662,27 @@ def _step_value(step: Step) -> int:
     return 2 * int(step)
 
 
-def profile_level(quality: int | None, aq_mode: str) -> int:
-    """The room's level (1-5) for an air quality (0-4), in a profile.
+def air_level(quality: int | None) -> int:
+    """The room's level (1-5) for an air quality (0-4), the same in every profile.
 
-    Normal runs very good air at level 1 and hazardous at 5. Quiet runs one
-    level lower (at least 1, so it never reaches 5), Fast one higher (at most
-    5). No air quality (None) is level 0: the room lets go.
+    Very good air is level 1, hazardous 5; the profile only sets how fast
+    the purifiers run at the top (purifier_step). No air quality (None) is
+    level 0: the room lets go.
     """
     if quality is None:
         return 0
-    level = min(max(quality, VERY_GOOD), MAX_AIR_QUALITY) + 1
-    if aq_mode == AQ_QUIET:
-        return max(1, level - 1)
-    if aq_mode == AQ_FAST:
-        return min(MAX_LEVEL, level + 1)
-    return level
+    return min(max(quality, VERY_GOOD), MAX_AIR_QUALITY) + 1
 
 
-def member_step(
-    level: int,
-    speeds: int,
-    has_sleep: bool,
-    rng: MemberSpeeds,
-    levels: int = MAX_LEVEL,
-    *,
-    top_alone: bool = True,
-    quiet: bool = False,
-) -> Step | None:
-    """The purifier's step for a room level; None at level 0 (let go).
+def _member_steps(
+    ladder: list[Step], has_sleep: bool, rng: MemberSpeeds, high: int, *, quiet: bool = False
+) -> list[Step]:
+    """A member's steps from its lowest to `high`, slowest first.
 
-    `levels`: how many levels the range spreads over, the room's 5; a
-    humidifier's mist spreads the humidity levels, HUM_MAX_LEVEL.
-
-    Level 1 runs at the lowest step and the last level at the highest. With
-    `top_alone` (a purifier) only the last level runs at the highest: Normal
-    runs a purifier's top speed for hazardous air only, Fast for bad and
-    hazardous, Quiet (never level 5) never. With as many steps in the range
-    as levels or fewer, each level takes the next step (s..3: Sleep, 1, 2, 2,
-    3; 1..2: 1, 1, 1, 1, 2; without `top_alone`, as a humidifier's mist: the
-    rest at the highest, 1..3: 1, 2, 3, 3). With more, the levels in between
-    are spread evenly by speed, Sleep counting as 0.5, and rounded up to a
-    step, so the bigger jumps are on the left (0..6: Off, 2, 3, 5, 6). A
-    range the purifier cannot do is narrowed: Sleep without a Sleep preset is
-    speed 1, speeds above its fastest are its fastest. `quiet`: the room's
-    Quiet starts at Sleep where the purifier has it, below a lowest speed.
+    A range the device cannot do is narrowed: Sleep without a Sleep preset is
+    speed 1, a lowest speed above `high` is `high`. `quiet`: the room's Quiet
+    starts at Sleep where the purifier has it, below a lowest speed.
     """
-    if level <= 0:
-        return None
-    ladder = member_ladder(speeds, has_sleep)
-    top = ladder[-1]
-    high = min(rng.highest or top, top)
     low: Step = rng.lowest
     if low == STEP_SLEEP and not has_sleep:
         low = 1
@@ -717,21 +690,62 @@ def member_step(
         low = STEP_SLEEP
     if isinstance(low, int):
         low = min(low, high)
-    steps = ladder[ladder.index(low) : ladder.index(high) + 1]
+    return ladder[ladder.index(low) : ladder.index(high) + 1]
+
+
+def purifier_step(
+    level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, aq_mode: str = AQ_FAST
+) -> Step | None:
+    """A purifier's step for a room level (1-5); None at level 0 (let go).
+
+    The profile sets the top: Fast the purifier's highest speed, Normal one
+    speed below, Quiet two below (never below speed 1), and Quiet starts at
+    Sleep where the purifier has it. Level 1 (very good air) runs at the
+    lowest step, levels 4 and 5 (bad and hazardous) at the top. Level 2 runs
+    at least one step above the lowest, and 2 and 3 spread evenly over the
+    steps between. A Core600S (Sleep and speeds 1-4): Quiet Sleep, 1, 1, 2, 2;
+    Normal 1, 2, 2, 3, 3; Fast 1, 2, 3, 4, 4. Manual (a speed set on the
+    room's fan) runs the whole range, as Fast.
+    """
+    if level <= 0:
+        return None
+    ladder = member_ladder(speeds, has_sleep)
+    fastest = int(ladder[-1])
+    high = max(1, min(rng.highest or fastest, fastest) - PROFILE_DROP.get(aq_mode, 0))
+    steps = _member_steps(ladder, has_sleep, rng, high, quiet=aq_mode == AQ_QUIET)
+    index = min(level, MAX_LEVEL) - 1
+    top = MAX_LEVEL - 2  # bad air runs the top already
+    if index == 0:
+        return steps[0]
+    if index >= top:
+        return steps[-1]
+    return steps[min(len(steps) - 1, max(1, round(index * (len(steps) - 1) / top)))]
+
+
+def member_step(
+    level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, levels: int
+) -> Step | None:
+    """A humidifier's mist step for a humidity level (1 to `levels`); None at 0.
+
+    Level 1 runs at the lowest step and the last level at the highest. With
+    as many steps in the range as levels or fewer, each level takes the next
+    step and the rest the highest (1..3 over 4 levels: 1, 2, 3, 3). With
+    more, the levels in between are spread evenly by speed, Sleep counting as
+    0.5, and rounded up to a step (1..9: 1, 4, 7, 9). Speeds above its
+    fastest are its fastest.
+    """
+    if level <= 0:
+        return None
+    ladder = member_ladder(speeds, has_sleep)
+    fastest = int(ladder[-1])
+    steps = _member_steps(ladder, has_sleep, rng, min(rng.highest or fastest, fastest))
     index = min(level, levels) - 1
-    if top_alone and len(steps) > 1:
-        if index == levels - 1:
-            return steps[-1]
-        below = steps[:-1]  # the levels below the last never reach the highest
-        if len(below) <= levels - 1:
-            return below[min(index, len(below) - 1)]
-    elif len(steps) <= levels:
+    if len(steps) <= levels:
         return steps[min(index, len(steps) - 1)]
     # the step at or above lowest + index * (highest - lowest) / (levels - 1)
     v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), levels - 1
     target = v0 * gaps + index * (v1 - v0)
-    step = next(step for step in steps if _step_value(step) * gaps >= target)
-    return steps[-2] if top_alone and step == steps[-1] and index < levels - 1 else step
+    return next(step for step in steps if _step_value(step) * gaps >= target)
 
 
 def type_level(config: RoomConfig, kind: str, value: float) -> int:
@@ -925,7 +939,7 @@ def evaluate(config: RoomConfig, readings: Iterable[Reading], history: History) 
         )
     sensor_level = MAX_AIR_QUALITY if rising is not None else (worst.level if worst else None)
     return Evaluation(
-        target=profile_level(sensor_level, config.aq_mode),
+        target=air_level(sensor_level),
         sensor_level=sensor_level,
         levels=_sensor_levels(config, readings),
         types=tuple(types),

@@ -546,18 +546,19 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert fan.attributes["percentage"] == 40
     assert hass.states.get(LEVEL).state == "2"
 
-    # Quiet: one level lower (3 -> 2); a new mode ends the speed set on the fan
+    # a new mode ends the speed set on the fan; the level is the air's in every
+    # profile (moderate: 3), the profile sets the purifiers' top speed
     await hass.services.async_call(
         "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Fast"}, blocking=True
     )
     await _settle(hass)
     assert hass.states.get(GROUP_FAN).attributes["preset_mode"] == "Fast"
-    assert hass.states.get(LEVEL).state == "4"
+    assert hass.states.get(LEVEL).state == "3"
     await hass.services.async_call(
         "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Quiet"}, blocking=True
     )
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "4"  # down one level per hold time
+    assert hass.states.get(LEVEL).state == "3"
     assert hass.states.get(LEVEL).attributes["sensor_level"] == 2  # moderate air
     assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
     assert hass.states.get(LEVEL).attributes["reason"].endswith(", moderate · Quiet")
