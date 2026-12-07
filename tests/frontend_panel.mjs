@@ -314,19 +314,40 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
   assert.match(html, /<h3>Temperature and humidity<\/h3>/);
   assert.match(html, /data-key="target"[^>]*><span class="sw c-hum line"><\/span><span>Target<\/span><b>50 %<\/b>/);
-  // the devices by kind, and the sensors, in cards that fold
-  assert.match(html, /<div class="gd-grp">Air purifiers <span>2<\/span><\/div>/);
-  assert.match(html, /<div class="gd-grp">Humidifiers <span>2<\/span><\/div>/);
-  assert.match(html, /On\/off humidifier/);
-  assert.match(html, /Changed by hand · until/);
-  assert.match(html, /<h2>Sensors<\/h2>/);
-  assert.match(html, /Average 21\.4 °C of 2/);
-  assert.match(html, /sensor\.living_temperature/);
-  p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "fold", key: "devices" } } : null) } });
+  // the devices and the sensors, folded at first
+  assert.match(html, /<h2>Devices<\/h2><span class="hint">\d+ online · \d+ running<\/span>/);
+  assert.match(html, /aria-expanded="false" data-action="fold" data-key="devices" data-open="false"/);
+  assert.match(html, /<h2>Sensors<\/h2><span class="hint">3 types · 3 sensors<\/span>/);
+  assert.doesNotMatch(html, /class="gd-grp"|class="st-tile/);
+  const click = (dataset) =>
+    p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : null) } });
+  click({ action: "fold", key: "devices", open: "false" });
+  click({ action: "fold", key: "sensors", open: "false" });
   html = root.innerHTML;
-  assert.match(html, /aria-expanded="false" data-action="fold" data-key="devices"/);
-  assert.doesNotMatch(html, /<div class="gd-grp">/);
-  assert.match(html, /sensor\.living_temperature/);
+  // the devices by kind, each a card with its controls (as on the Devices tab)
+  assert.match(html, /data-key="dev-purifiers" data-open="true">Air purifiers <span>2<\/span>/);
+  assert.match(html, /data-key="dev-humidifiers" data-open="true">Humidifiers <span>2<\/span>/);
+  assert.match(html, /<div class="gd-cards"><div class="dcard[^"]*" role="link"[^>]*data-path="\/room-climate\/device\/bedroom-purifier"/);
+  assert.doesNotMatch(html, /class="dc-stats"/); // the room shows the readings
+  assert.match(html, /class="dcard plain[^"]*">[\s\S]*?On\/off humidifier/);
+  // a group folds
+  click({ action: "fold", key: "dev-purifiers", open: "true" });
+  html = root.innerHTML;
+  assert.match(html, /data-key="dev-purifiers" data-open="false">Air purifiers/);
+  assert.doesNotMatch(html, /data-path="\/room-climate\/device\/bedroom-purifier"/);
+  // a tile per sensor type: the room's value, how it is combined, the spread
+  assert.match(html, /<button class="st-tile" aria-expanded="false" data-action="sel-type" data-type="temperature">/);
+  assert.match(html, /<span class="st-how">Average of 2<\/span><span class="st-range" title="min 20\.8 · avg 21\.4 · max 22\.1">min 20\.8 · avg 21\.4 · max 22\.1<\/span>/);
+  assert.match(html, /<span class="st-val"><b>21\.4<\/b><sup>°C<\/sup><\/span>/);
+  assert.doesNotMatch(html, /class="st-detail"/);
+  // one opened lists its sensors
+  click({ action: "sel-type", type: "temperature" });
+  html = root.innerHTML;
+  assert.match(html, /class="st-tile on" aria-expanded="true"[^>]*data-type="temperature"/);
+  assert.match(html, /<div class="st-detail"><div class="st-dh"><b>Temperature<\/b><span class="hint">The average of those with a value/);
+  assert.match(html, /class="st-row"><span>[^<]*<span class="mono-id">sensor\.living_temperature<\/span>/);
+  click({ action: "sel-type", type: "temperature" });
+  assert.doesNotMatch(root.innerHTML, /class="st-detail"/);
 });
 
 test("the editor: devices, sensors, the purifiers' and the humidifiers' settings", () => {
@@ -403,12 +424,19 @@ test("windows and presence: chips on the room's card", () => {
 });
 
 test("windows and presence: chips and sensors on the room's page", () => {
-  const html = withWindows("/rooms/r1")[1].innerHTML;
+  const [p, root] = withWindows("/rooms/r1");
+  p._fold = { sensors: true };
+  p._render();
+  const html = root.innerHTML;
   assert.match(html, /<div class="gd"><div class="rc-flags"><span class="chip warning"[^>]*>Window open · 12 min</);
   assert.match(html, /class="chip info"[^>]*>Occupied</);
   assert.match(html, /Held until/);
-  assert.match(html, /binary_sensor\.terrace_door[\s\S]*?<b>Open<\/b>/);
-  assert.match(html, /binary_sensor\.living_motion[\s\S]*?<b>Clear<\/b>/);
+  assert.match(html, /data-type="window">[\s\S]*?<b>Open<\/b>/);
+  // the tile: the room's presence (held); opened, its sensor's own state
+  assert.match(html, /data-type="presence">[\s\S]*?<b>Occupied<\/b>/);
+  p._selType = "presence";
+  p._render();
+  assert.match(root.innerHTML, /binary_sensor\.living_motion[\s\S]*?<b>Clear<\/b>/);
 });
 
 test("windows and presence in the editor: their rows, the hold, the area's in one click", async () => {

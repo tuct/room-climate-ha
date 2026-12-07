@@ -133,11 +133,20 @@ A room's page starts with three cards, each with its value large:
   mode.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
-VOC, CO₂ and the air quality as a strip) and the temperature and humidity
-(with the target in Auto). Each reading switches on and off in its legend.
-Last its devices by kind (purifiers, humidifiers, heating and A/C units, these
-with their controls) and its sensors with which of them count right now; both
-fold. *Edit room* opens the editor: the area, the devices,
+VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
+temperature and humidity (with the target in Auto). Each reading switches on
+and off in its legend.
+
+Last, folded at first:
+
+* **Devices:** by kind, each as a card as on the Devices tab: power, speed or
+  mist level, mode, and a humidifier's own target while it runs on it. A/C
+  units have their controls; the main thermostat is shown only.
+* **Sensors:** a tile per type with the room's value, how it is combined and
+  the spread (min, average, max). A tile opens the list of its sensors, with
+  which of them count right now.
+
+*Edit room* opens the editor: the area, the devices,
 the sensors and how they combine, the air quality and humidity settings, and
 what the room would do right now.
 

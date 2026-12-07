@@ -333,6 +333,21 @@ const SENSOR_TYPE_INFO = {
   window: { label: "Windows & doors", unit: "open or closed" },
   presence: { label: "Presence", unit: "occupied or empty" },
 };
+// a sensor type's tile on the room page: its colour and icon (a path, 24 x 24)
+const PM_ICON = "M7 8h.01M12 6h.01M17 9h.01M9.5 12.5h.01M14.5 13.5h.01M7 17h.01M12 18h.01M17 17h.01";
+const SENSOR_LOOK = {
+  pm1: { color: "var(--lv-pm1)", icon: PM_ICON, width: 3.5 },
+  pm25: { color: "var(--lv-accent-text)", icon: PM_ICON, width: 3.5 },
+  pm10: { color: "var(--lv-pm10)", icon: PM_ICON, width: 3.5 },
+  aqi: { color: "var(--lv-accent-text)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
+  temperature: { color: "var(--lv-temp)", icon: "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z" },
+  humidity: { color: "var(--lv-hum)", icon: "M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z" },
+  pressure: { color: "var(--secondary-text-color)", icon: "M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" },
+  co2: { color: "var(--lv-co2)", icon: "M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 0 9z" },
+  voc: { color: "var(--lv-voc)", icon: "M4 9c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5M4 15c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5" },
+  window: { color: "var(--secondary-text-color)", icon: "M5 4h14v16H5zM12 4v16M5 12h14" },
+  presence: { color: "var(--secondary-text-color)", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0" },
+};
 // the device classes of sensors a room can use (as rooms.DEVICE_CLASS_TYPES)
 const DEVICE_CLASS_TYPES = {
   pm1: "pm1",
@@ -888,9 +903,12 @@ class RoomClimatePanel extends HTMLElement {
         // a control inside an overview card (the mode dropdown): not the card's link
         break;
       case "fold":
-        this._folded ||= new Set();
-        if (this._folded.has(target.dataset.key)) this._folded.delete(target.dataset.key);
-        else this._folded.add(target.dataset.key);
+        this._fold ||= {};
+        this._fold[target.dataset.key] = target.dataset.open !== "true";
+        this._render();
+        break;
+      case "sel-type":
+        this._selType = this._selType === target.dataset.type ? null : target.dataset.type;
         this._render();
         break;
       case "toggle-series":
@@ -1741,7 +1759,9 @@ class RoomClimatePanel extends HTMLElement {
     return this._dstate(d, "fan.fan") || this._dstate(d, "fan.humidifier");
   }
 
-  _deviceCard(d) {
+  // A device's card: on the Devices tab, and in its room (`inRoom`) without
+  // its readings (the room shows them) and with a humidifier's own target.
+  _deviceCard(d, { inRoom = false } = {}) {
     const fan = this._dfan(d);
     // a mapped humidifier with no fan of ours: its humidifier entity
     const hum = fan ? null : this._dstate(d, "humidifier.humidifier");
@@ -1778,9 +1798,12 @@ class RoomClimatePanel extends HTMLElement {
           )
           .join("")
       : "";
+    const target = inRoom && !offline && on ? this._deviceTarget(d, fan, hum) : "";
     const controls =
-      fan && (modeSelect || speedButtons)
-        ? `<div class="dc-controls">${speedButtons ? `<div class="segs" role="group" aria-label="Speed">${speedButtons}</div>` : ""}${modeSelect}</div>`
+      (fan && (modeSelect || speedButtons)) || target
+        ? `<div class="dc-controls">${
+            speedButtons && !target ? `<div class="segs" role="group" aria-label="Speed">${speedButtons}</div>` : ""
+          }${target}${modeSelect}</div>`
         : "";
     const timerLeft =
       timerLeftMinutes(this._dstate(d, "text_sensor.timer_duration_remaining"));
@@ -1861,7 +1884,7 @@ class RoomClimatePanel extends HTMLElement {
         ? `<span class="chip info" title="Found by the ${esc(profileName(d.source))} profile">${esc(profileName(d.source))}</span>`
         : "",
     ].join("");
-    const groupChip = this._roomChip(d);
+    const groupChip = inRoom ? "" : this._roomChip(d);
     const path = this._devicePath(d.name);
     return `<div class="dcard${on && !offline ? " on" : ""}${offline ? " offline" : ""}" role="link" tabindex="0" data-action="navigate" data-path="${esc(
       path,
@@ -1883,9 +1906,34 @@ class RoomClimatePanel extends HTMLElement {
         </div>
         ${power}
       </div>
-      ${statsHtml ? `<div class="dc-stats">${statsHtml}</div>` : ""}
+      ${statsHtml && !inRoom ? `<div class="dc-stats">${statsHtml}</div>` : ""}
       ${controls}
     </div>`;
+  }
+
+  // a humidifier's own target while it runs on it (its Auto): its number, or
+  // its humidifier entity's target
+  _deviceTarget(d, fan, hum) {
+    if (d.kind !== "humidifier") return "";
+    const mode = fan?.attributes?.preset_mode || hum?.attributes?.mode || "";
+    if (!/auto|humidity/i.test(mode)) return "";
+    const number = this._dstate(d, "number.humidity_target");
+    const [entity, domain, service, field, value, a] = this._usable(number)
+      ? [number.entity_id, "number", "set_value", "value", parseFloat(number.state), number.attributes]
+      : [hum?.entity_id, "humidifier", "set_humidity", "humidity", Number(hum?.attributes?.humidity), hum?.attributes || {}];
+    if (!entity || !Number.isFinite(value)) return "";
+    const now = Math.round(value);
+    const low = Number(a.min ?? a.min_humidity ?? HUM_TARGET[0]);
+    const high = Number(a.max ?? a.max_humidity ?? HUM_TARGET[1]);
+    const button = (delta, text, label) => {
+      const next = Math.min(high, Math.max(low, now + delta));
+      return `<button class="step" aria-label="${label}" ${next === now ? "disabled" : ""} ${this._svc(domain, service, entity, {
+        [field]: next,
+      })}>${text}</button>`;
+    };
+    return `<div class="stepper dc-target">${button(-1, "−", "Lower the target")}<span class="val">Target ${esc(
+      now,
+    )} %</span>${button(1, "+", "Raise the target")}</div>`;
   }
 
   // A thermostat as its climate entity and sensor roles say: what it reads,
@@ -1944,8 +1992,9 @@ class RoomClimatePanel extends HTMLElement {
     return d.online === false || !t.usable;
   }
 
-  // Devices card of a thermostat: shown only, its controls come later
-  _thermostatCard(d) {
+  // Devices card of a thermostat: shown only, its controls come later. In its
+  // room (`inRoom`) without its readings, and with an A/C unit's controls.
+  _thermostatCard(d, { inRoom = false, extra = "" } = {}) {
     const t = this._thermo((key) => this._dstate(d, key));
     const offline = this._thermoOffline(d, t);
     const status = this._thermoStatus(t, offline);
@@ -1971,6 +2020,7 @@ class RoomClimatePanel extends HTMLElement {
         : "",
     ].join("");
     const sub = [d.maker, d.device_model].filter(Boolean).join(" ") || (d.options?.type === "ac" ? "A/C unit" : "Thermostat");
+    const to = inRoom && !offline && t.mode !== "off" ? this._thermoTarget(t) : "";
     const path = this._devicePath(d.name);
     return `<div class="dcard thermo${active ? " on" : ""}${offline ? " offline" : ""}" role="link" tabindex="0" data-action="navigate" data-path="${esc(
       path,
@@ -1979,11 +2029,14 @@ class RoomClimatePanel extends HTMLElement {
         ${deviceTile(thermoShape(d), null)}
         <div class="dc-name">
           <div class="name">${esc(d.title)}</div>
-          <div class="dc-sub"><span>${esc(sub)}</span><span aria-hidden="true">·</span><span>${esc(status)}</span></div>
+          <div class="dc-sub"><span>${esc(sub)}</span><span aria-hidden="true">·</span><span>${esc(status)}${
+            to ? ` · to ${esc(to)}` : ""
+          }</span></div>
           ${flags ? `<div class="dc-flags">${flags}</div>` : ""}
         </div>
       </div>
-      ${stats ? `<div class="dc-stats">${stats}</div>` : ""}
+      ${stats && !inRoom ? `<div class="dc-stats">${stats}</div>` : ""}
+      ${extra ? `<div class="dc-controls">${extra}</div>` : ""}
     </div>`;
   }
 
@@ -2712,10 +2765,15 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   // a card that folds: Devices and Sensors on the room page
-  _foldCard(key, title, hint, body) {
-    const open = !this._folded?.has(key);
+  // open or folded: as last picked, else as it starts
+  _isOpen(key, start = true) {
+    return this._fold?.[key] ?? start;
+  }
+
+  _foldCard(key, title, hint, body, { start = true } = {}) {
+    const open = this._isOpen(key, start);
     return `<section class="card gd-card gd-wide" aria-label="${esc(title)}">
-      <button class="fold-head" aria-expanded="${open}" data-action="fold" data-key="${esc(key)}">
+      <button class="fold-head" aria-expanded="${open}" data-action="fold" data-key="${esc(key)}" data-open="${open}">
         <h2>${esc(title)}</h2>${hint ? `<span class="hint">${esc(hint)}</span>` : ""}<span class="fold-chev">${icon("chevron")}</span>
       </button>
       ${open ? body : ""}
@@ -2744,90 +2802,87 @@ class RoomClimatePanel extends HTMLElement {
       ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality.</div>`
       : "";
 
-    // the devices, by kind
-    const levelOf = st.air_quality_levels || {};
+    // the devices, by kind, as cards with their controls (as on the Devices tab)
     let online = 0;
     let running = 0;
-    const chip = (s) => {
-      const lvl = levelOf[s.entity_id];
-      return `<span class="chip gd-chip">${lvl != null ? `<i class="gd-dot q${lvl}"></i>` : ""}${esc(
-        SENSOR_TYPE_INFO[s.type]?.label || s.type,
-      )} <b>${esc(this._sensorValue(s.entity_id, s.type, s.attribute))}</b></span>`;
-    };
-    const row = ({ entity, info, tile, live, state, active, on, kind, filter = "", extra = "" }) => {
-      const offline = this._offline(live);
-      if (!offline) online += 1;
+    const count = (live, on) => {
+      if (!this._offline(live)) online += 1;
       if (on) running += 1;
-      const pill = offline ? "warn" : active ? "act" : on ? "watch" : "paused";
-      const name = info?.title || this._friendly(entity);
-      const link = info?.name
-        ? `<a class="gd-name" href="${esc(this._devicePath(info.name))}" data-action="navigate" data-path="${esc(
-            this._devicePath(info.name),
-          )}">${esc(name)}</a>`
-        : `<span class="gd-name">${esc(name)}</span>`;
-      return `<div class="gd-row">
-        ${tile}
-        <div class="gd-who">${link}<div class="gd-meta"><span class="pill ${pill}"><i></i>${esc(state)}</span><span class="hint">${esc(
-          kind,
-        )}</span></div></div>
-        <div class="gd-chips">${(info?.sensors || []).map(chip).join("")}</div>
-        <div class="gd-filter">${filter}</div>
-        ${extra ? `<div class="gd-extra">${extra}</div>` : ""}
+    };
+    // without a device of ours (an on/off humidifier, a device not listed yet)
+    const plain = ({ entity, name, tile, kind, state, on }) => {
+      const offline = this._offline(entity);
+      const domain = entity?.split(".")[0];
+      const power =
+        entity && ["switch", "fan", "humidifier"].includes(domain) && !offline
+          ? `<button class="power small${on ? " on" : ""}" aria-label="${on ? "Turn" : "Turn"} ${esc(name)} ${on ? "off" : "on"}" ${this._svc(
+              domain,
+              on ? "turn_off" : "turn_on",
+              entity,
+            )}>${icon("power")}</button>`
+          : "";
+      return `<div class="dcard plain${on && !offline ? " on" : ""}${offline ? " offline" : ""}">
+        <div class="dc-top">${tile}<div class="dc-name"><div class="name">${esc(name)}</div>
+          <div class="dc-sub"><span>${esc(kind)}</span><span aria-hidden="true">·</span><span>${esc(state)}</span></div></div>${power}</div>
       </div>`;
     };
-    const purifierRows = r.purifiers.map((m) => {
+    const purifierCards = r.purifiers.map((m) => {
       const p = this._purifier(m);
-      const member = (st.members || []).find((x) => x.entity_id === m);
+      const on = this._hass?.states?.[m]?.state === "on";
+      count(m, on);
       const d = p ? this._device(p.name) : null;
-      return row({
+      if (d) return this._deviceCard(d, { inRoom: true });
+      const member = (st.members || []).find((x) => x.entity_id === m);
+      return plain({
         entity: m,
-        info: p,
+        name: p?.title || this._friendly(m),
         tile: p ? deviceTile(p.model, p.photo_url) : `<span class="dev-tile">${icon("power")}</span>`,
-        live: m,
-        state: this._memberState(m, member),
-        active: r.enabled && member?.in_control,
-        on: this._hass?.states?.[m]?.state === "on",
         kind: `Purifier${p?.model ? ` · ${p.model}` : ""}`,
-        filter: d ? this._filter(d) : "",
+        state: this._memberState(m, member),
+        on,
       });
     });
-    const humRows = humidifiers.map((h) => {
+    const humCards = humidifiers.map((h) => {
       const info = this._humidifierInfo(h);
-      const unit = (hum.units || []).find((x) => x.entity_id === h);
       const live = info?.fan || h;
-      return row({
+      const on = this._hass?.states?.[live]?.state === "on";
+      count(live, on);
+      const d = info ? this._device(info.name) : null;
+      if (d) return this._deviceCard(d, { inRoom: true });
+      const unit = (hum.units || []).find((x) => x.entity_id === h);
+      return plain({
         entity: h,
-        info,
+        name: info?.title || this._friendly(h),
         tile: info ? deviceTile(info.model, info.photo_url) : `<span class="dev-tile">${icon("power")}</span>`,
-        live,
-        state: this._unitState(h, unit),
-        active: r.hum_enabled && unit?.in_control,
-        on: this._hass?.states?.[live]?.state === "on",
         kind: info ? `Humidifier${info.model ? ` · ${info.model}` : ""}` : "On/off humidifier",
+        state: this._unitState(h, unit),
+        on,
       });
     });
     // the main thermostat and the A/C units; an A/C unit is set here
-    const thermoRows = this._thermoMembers(r).map(([name, state, active, , unit]) => {
+    const thermoCards = this._thermoMembers(r).map(([name, state, , page, unit]) => {
       const info = this._thermoInfo(unit.device_id);
       const ac = info?.type === "ac";
       const climate = info?.climate;
-      return row({
-        entity: climate || name,
-        info: info ? { ...info, title: name } : { title: name },
+      const on = unit.online && unit.mode !== "off";
+      count(climate, on);
+      const extra = ac && climate ? this._acControls(climate, { step: info.target_step }) : "";
+      const d = page ? this._device(page) : null;
+      if (d) return this._thermostatCard(d, { inRoom: true, extra });
+      return plain({
+        entity: climate,
+        name,
         tile: deviceTile(thermoShape(info || {}), null),
-        live: climate,
-        state,
-        active,
-        on: unit.online && unit.mode !== "off",
         kind: `${ac ? "A/C unit" : "Thermostat"}${climate ? ` · ${climate}` : ""}`,
-        extra: ac && climate ? this._acControls(climate, { step: info.target_step }) : "",
-      });
+        state,
+        on: false,
+      }).replace(/<\/div>\s*$/, `${extra ? `<div class="dc-controls">${extra}</div>` : ""}</div>`);
     });
     const groups = [
-      ["Air purifiers", purifierRows],
-      ["Humidifiers", humRows],
-      ["Heating / A/C", thermoRows],
-    ].filter(([, rows]) => rows.length);
+      ["purifiers", "Air purifiers", purifierCards],
+      ["humidifiers", "Humidifiers", humCards],
+      ["heating", "Heating / A/C", thermoCards],
+    ].filter(([, , cards]) => cards.length);
     const cadr = st.cadr?.sensors?.length && st.cadr.value != null ? ` · CADR ${formatNumber(Math.round(st.cadr.value))} m³/h` : "";
     const devices = groups.length
       ? this._foldCard(
@@ -2835,51 +2890,90 @@ class RoomClimatePanel extends HTMLElement {
           "Devices",
           `${online} online · ${running} running${cadr}`,
           groups
-            .map(([label, rows]) => `<div class="gd-grp">${esc(label)} <span>${rows.length}</span></div>${rows.join("")}`)
+            .map(([key, label, cards]) => {
+              const open = this._isOpen(`dev-${key}`);
+              return `<button class="gd-grp" aria-expanded="${open}" data-action="fold" data-key="dev-${key}" data-open="${open}">${esc(
+                label,
+              )} <span>${cards.length}</span><span class="fold-chev">${icon("chevron")}</span></button>${
+                open ? `<div class="gd-cards">${cards.join("")}</div>` : ""
+              }`;
+            })
             .join(""),
+          { start: false },
         )
       : "";
 
-    // every sensor by type: which count, and the value picked
+    // the sensors: a tile per type with the room's value; one opened lists its sensors
     const own = new Set(
       [...r.purifiers, ...humidifiers].flatMap(
         (e) => (this._purifier(e) || this._humidifierInfo(e))?.sensors.map((s) => s.entity_id) || [],
       ),
     );
-    const types = ROOM_SENSOR_TYPES.filter((t) => r.sensors.some((s) => s.type === t))
+    const typeList = ROOM_SENSOR_TYPES.filter((t) => r.sensors.some((s) => s.type === t));
+    const tiles = typeList
       .map((t) => {
         const v = values[t];
         const x = this._roomValue(r, t);
         const list = r.sensors.filter((s) => s.type === t);
         const binary = BINARY_TYPES.includes(t);
         const b = binary ? this._binaryState(r, t) : null;
-        const summary = b
-          ? `${b.value}${b.note ? ` · ${b.note}` : ""}`
-          : x
-            ? `${cap(COMBINE_WORDS[v.how] || "average")} ${x.value}${x.unit ? ` ${x.unit}` : ""} of ${v.sensors.length}${
-                x.range ? ` · ${x.range}` : ""
-              }`
-            : "No value right now";
-        return `<div class="rd-type">
-          <div class="rd-tl">${esc(SENSOR_TYPE_INFO[t].label)}<div class="hint">${esc(summary)}</div></div>
-          <div class="rd-sensors">${list
-            .map((s) => {
-              const counts = binary ? this._usable(this._hass?.states?.[s.entity_id]) : v?.sensors.includes(s.entity_id);
-              const source = own.has(s.entity_id) ? "Device" : "Added";
-              return `<div class="rd-sensor${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
-                s.entity_id,
-              )}</span></span><span class="tag">${source}</span><b>${esc(counts ? this._sensorValue(s.entity_id, s.type, s.attribute) : "no value")}</b></div>`;
-            })
-            .join("")}</div>
-        </div>`;
+        const counted = binary ? list.length : v?.sensors.length || 0;
+        const how = binary
+          ? `${list.length} sensor${list.length > 1 ? "s" : ""}`
+          : !counted
+            ? "No value right now"
+            : counted === 1
+              ? list.length > 1 ? `1 of ${list.length} has a value` : "Only sensor"
+              : `${cap(COMBINE_WORDS[v.how] || "average")} of ${counted}`;
+        const digits = t === "temperature" ? 1 : 0;
+        const round = (n) => formatNumber(Math.round(n * 10 ** digits) / 10 ** digits);
+        const range =
+          !binary && t !== "aqi" && counted > 1 && v.min != null
+            ? `min ${round(v.min)} · avg ${round(v.avg)} · max ${round(v.max)}`
+            : "";
+        const value = b ? b.value : x ? x.value : "—";
+        const unit = b || !x ? "" : x.unit;
+        const dot = !binary && v?.level != null ? `<i class="aqi-dot q${v.level}" title="${esc(airWord(v.level))}"></i>` : "";
+        const sel = this._selType === t;
+        const look = SENSOR_LOOK[t] || SENSOR_LOOK.pm25;
+        return `<button class="st-tile${sel ? " on" : ""}" aria-expanded="${sel}" data-action="sel-type" data-type="${t}">
+          <span class="st-ico" style="--c: ${look.color}"><svg viewBox="0 0 24 24" aria-hidden="true"${
+            look.width ? ` style="stroke-width: ${look.width}"` : ""
+          }><path d="${look.icon}"></path></svg></span>
+          <span class="st-name"><span class="st-nl"><span class="st-lbl">${esc(SENSOR_TYPE_INFO[t].label)}</span>${dot}</span>
+            <span class="st-how">${esc(how)}</span><span class="st-range"${range ? ` title="${esc(range)}"` : ""}>${esc(range)}</span></span>
+          <span class="st-val${t === "temperature" || t === "humidity" ? "" : " below"}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
+        </button>`;
       })
       .join("");
-    const sensors = types
+    const picked = typeList.includes(this._selType) ? this._selType : null;
+    const detail = picked
+      ? (() => {
+          const v = values[picked];
+          const binary = BINARY_TYPES.includes(picked);
+          const how = binary ? "Any of them" : `The ${COMBINE_WORDS[v?.how] || "average"} of those with a value`;
+          return `<div class="st-detail"><div class="st-dh"><b>${esc(SENSOR_TYPE_INFO[picked].label)}</b><span class="hint">${esc(
+            how,
+          )}</span></div>${r.sensors
+            .filter((s) => s.type === picked)
+            .map((s) => {
+              const counts = binary ? this._usable(this._hass?.states?.[s.entity_id]) : v?.sensors.includes(s.entity_id);
+              return `<div class="st-row${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
+                s.entity_id,
+              )}</span></span><span class="tag">${own.has(s.entity_id) ? "Device" : "Added"}</span><b>${esc(
+                counts ? this._sensorValue(s.entity_id, s.type, s.attribute) : "no value",
+              )}</b></div>`;
+            })
+            .join("")}</div>`;
+        })()
+      : "";
+    const sensors = typeList.length
       ? this._foldCard(
           "sensors",
           "Sensors",
-          "Only sensors with a value count; the value shown is the one picked for each type",
-          types,
+          `${typeList.length} type${typeList.length > 1 ? "s" : ""} · ${r.sensors.length} sensor${r.sensors.length > 1 ? "s" : ""}`,
+          `<div class="st-grid">${tiles}</div>${detail}`,
+          { start: false },
         )
       : "";
     return `<div class="gd">${flags}${top}${history}${historyNote}${devices}${sensors}</div>`;
@@ -5779,13 +5873,15 @@ class RoomClimatePanel extends HTMLElement {
     if (this._view === "roomdetail") {
       const r = this._detailRoom();
       const entities = r?.entities || {};
-      // one right axis: the CO2, or without it the CADR
-      const air = ROOM_AIR_SERIES.filter((s) => entities[s.key] && (s.key !== "cadr" || !entities.co2));
-      // the VOC index on the left without a PM value there
+      const air = ROOM_AIR_SERIES.filter((s) => entities[s.key]);
+      // the VOC index on the left without a PM value there; the right axis is
+      // the CO2's, and the CADR's without it (with it, the CADR has a scale of
+      // its own, its values in the legend and the hover)
       const pmLeft = air.some((s) => s.axis === "left");
       const series = air.map((s) => ({
         ...s,
         ...(s.axis === "voc" && !pmLeft ? { axis: "left" } : {}),
+        ...(s.key === "cadr" && entities.co2 ? { axis: "cadr", dashed: true } : {}),
         group: "air",
         entity: entities[s.key],
       }));
@@ -5845,7 +5941,7 @@ class RoomClimatePanel extends HTMLElement {
     const shown = !this._histHidden.has(s.key);
     const swatch = s.band
       ? `<span class="sw band"></span>`
-      : `<span class="sw c-${s.color}${s.axis === "right" ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
+      : `<span class="sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
     return `<button class="lg${shown ? "" : " off"}" data-action="toggle-series" data-key="${esc(s.key)}" aria-pressed="${shown}" title="${
       shown ? "Hide" : "Show"
     } ${esc(s.title)}">${swatch}<span>${esc(s.title)}</span><b>${esc(now)}</b></button>`;
@@ -6724,12 +6820,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rc-row .stepper .val { min-width: 96px; }
 .rc-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--secondary-text-color); }
-.rd-type { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 12px 20px; border-top: 1px solid var(--divider-color); }
-.rd-tl { width: 200px; flex: none; font-weight: 500; }
-.rd-sensors { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 6px; }
-.rd-sensor { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.rd-sensor > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.rd-sensor.off { color: var(--secondary-text-color); }
 .grp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 24px 0 12px; }
 .grp h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 500; }
 .grp .gi { width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
@@ -6971,12 +7061,48 @@ details.section[open] > summary { padding-bottom: 8px; }
 .fold-chev { display: inline-flex; color: var(--secondary-text-color); transition: transform 0.2s; }
 .fold-chev svg { width: 20px; height: 20px; }
 .fold-head[aria-expanded="false"] .fold-chev { transform: rotate(-90deg); }
-.gd-grp { padding: 10px 20px 4px; border-top: 1px solid var(--divider-color); font-size: 11px; font-weight: 500;
-  color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
-.gd-grp span { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; margin-left: 6px;
+.gd-grp { width: 100%; display: flex; align-items: center; padding: 10px 20px 6px; border: 0;
+  border-top: 1px solid var(--divider-color); background: none; cursor: pointer; font: inherit; font-size: 11px;
+  font-weight: 500; text-align: left; color: var(--secondary-text-color); text-transform: uppercase; letter-spacing: 0.04em; }
+.gd-grp .fold-chev { margin-left: auto; }
+.gd-grp .fold-chev svg { width: 16px; height: 16px; }
+.gd-grp[aria-expanded="false"] .fold-chev { transform: rotate(-90deg); }
+.gd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px;
+  padding: 4px 20px 16px; }
+.dcard.plain { cursor: default; }
+.dcard.plain:hover { border-color: var(--divider-color); box-shadow: none; }
+.dc-target .step { width: 30px; height: 30px; font-size: 15px; }
+.dc-target .val { min-width: 74px; font-size: 13px; font-weight: 500; }
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 0 20px 16px; }
+.st-tile { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--divider-color);
+  border-radius: 10px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit;
+  text-align: left; cursor: pointer; }
+.st-tile:hover { border-color: color-mix(in srgb, var(--primary-color) 40%, var(--divider-color)); }
+.st-tile.on { border-color: var(--primary-color); box-shadow: inset 0 0 0 1px var(--primary-color); }
+.st-ico { width: 28px; height: 28px; border-radius: 7px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+.st-ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.st-name { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-nl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.st-lbl { min-width: 0; font-size: 12px; font-weight: 500; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-how { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-range { min-height: 12px; font-size: 10px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-val { display: flex; align-items: flex-start; margin-left: auto; line-height: 1; white-space: nowrap; }
+.st-val b { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.st-val sup { margin-left: 2px; font-size: 10px; color: var(--secondary-text-color); line-height: 1.2; }
+.st-val.below { flex-direction: column; align-items: flex-end; gap: 2px; }
+.st-val.below sup { margin-left: 0; font-size: 9px; }
+.st-detail { margin: 0 20px 16px; border: 1px solid var(--divider-color); border-radius: 10px; overflow: hidden; }
+.st-dh { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; background: var(--lv-track); font-size: 13px; }
+.st-dh b { font-weight: 500; }
+.st-dh .hint { margin: 0; }
+.st-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--divider-color); font-size: 13px; }
+.st-row > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.st-row b { min-width: 70px; text-align: right; font-weight: 500; }
+.st-row.off { color: var(--secondary-text-color); }
+.gd-grp > span:not(.fold-chev) { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 16px; margin-left: 6px;
   padding: 0 5px; border-radius: 8px; background: var(--lv-track); font-size: 10px; letter-spacing: 0; }
-.gd-grp + .gd-row { border-top: 0; }
-.gd-extra { flex: 1 1 100%; }
 /* the room page's two charts */
 .hist-sec + .hist-sec { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
 .hist-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
@@ -6997,18 +7123,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .gd-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 16px 20px 10px; }
 .gd-head h2 { margin: 0; font-size: 16px; font-weight: 500; }
 .gd-head .hint { margin: 2px 0 0; }
-.gd-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 20px;
-  border-top: 1px solid var(--divider-color); }
-.gd-who { flex: 1 1 200px; min-width: 0; }
-.gd-name { display: block; font-size: 15px; font-weight: 500; color: var(--primary-text-color); text-decoration: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gd-name:hover { color: var(--lv-accent-text); }
-.gd-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
-.gd-meta .hint { margin: 0; }
-.gd-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 220px; }
-.gd-chip { gap: 6px; font-variant-numeric: tabular-nums; }
-.gd-chip b { font-weight: 500; }
-.gd-filter { flex: none; width: 112px; }
 .gd-xrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px;
   border-top: 1px solid var(--divider-color); }
 .sw.c-pm1 { background: var(--lv-pm1); } .sw.c-pm10 { background: var(--lv-pm10); }

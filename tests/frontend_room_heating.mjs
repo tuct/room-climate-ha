@@ -65,12 +65,13 @@ test("a room's page: the heating in the temperature card, the A/C units' control
   const p = panel();
   p._detailRoom = () => ROOM;
   p._history = { name: "x" };
+  p._fold = { devices: true };
   const html = p._roomDetail();
   assert.match(html, /<h2>Temperature<\/h2>/);
   assert.match(html, /Heating \/ A\/C<span class="rt-sub">Heating<\/span>/);
   assert.match(html, /Set to <b>21 °C<\/b> on <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand/);
   assert.match(html, /A\/C idle · to 23 °C/);
-  assert.match(html, /<div class="gd-grp">Heating \/ A\/C <span>2<\/span><\/div>/);
+  assert.match(html, /data-key="dev-heating" data-open="true">Heating \/ A\/C <span>2<\/span>/);
   assert.match(html, /Thermostat · climate\.office_vt/);
   // the A/C unit's controls, the main thermostat's none
   assert.match(html, /data-action="ac-power" data-entity="climate\.office_ac"/);
