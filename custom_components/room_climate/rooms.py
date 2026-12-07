@@ -902,8 +902,13 @@ class RoomManager:
             changed = replace(config, sensors=(*config.sensors, *new.values()))
             self.rooms[config.id] = changed
             self.entry.async_create_background_task(
-                self.hass, self._async_apply(changed), f"{DOMAIN} room {config.id} sensors"
+                self.hass, self._async_add_sensors(changed), f"{DOMAIN} room {config.id} sensors"
             )
+
+    async def _async_add_sensors(self, config: RoomConfig) -> None:
+        """Run and save the room with its new sensors; its entities follow at once."""
+        await self._async_apply(config)
+        self.async_notify(config.id)
 
     @callback
     def cadr_sensors(self, config: RoomConfig) -> tuple[str, ...]:
