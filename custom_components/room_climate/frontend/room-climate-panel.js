@@ -356,12 +356,24 @@ const BINARY_CLASS_TYPES = {
   presence: "presence",
   motion: "presence",
 };
-// a sensor's room type by its domain and device class
+// A VOC index has no device class of its own: none (a Levoit purifier's
+// TVOC) or "aqi" (Sensirion's). It is VOC by its name, unless that says it
+// is a level or an air quality made from it (as rooms_logic.voc_by_name).
+const VOC_WORD = /(?:^|[^a-z0-9])t?voc(?:[^a-z0-9]|$)/;
+const NOT_VOC_WORD = /(?:^|[^a-z0-9])(?:level|quality|aqi)(?:[^a-z0-9]|$)/;
+const vocByName = (st) => {
+  const dc = st.attributes.device_class;
+  if (dc && dc !== "aqi") return false;
+  if (st.attributes.state_class !== "measurement") return false;
+  const text = `${st.entity_id} ${st.attributes.friendly_name || ""}`.toLowerCase();
+  return VOC_WORD.test(text) && !NOT_VOC_WORD.test(text);
+};
+// a sensor's room type by its domain and device class (or, for VOC, its name)
 const sensorTypeOf = (st) =>
   st.entity_id.startsWith("binary_sensor.")
     ? BINARY_CLASS_TYPES[st.attributes.device_class]
     : st.entity_id.startsWith("sensor.")
-      ? DEVICE_CLASS_TYPES[st.attributes.device_class]
+      ? DEVICE_CLASS_TYPES[st.attributes.device_class] || (vocByName(st) ? "voc" : undefined)
       : undefined;
 const COMBINE_OPTIONS = [
   ["max", "Highest"],

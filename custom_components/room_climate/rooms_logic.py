@@ -45,6 +45,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 import math
+import re
 from statistics import fmean, median
 from typing import Any
 
@@ -67,6 +68,23 @@ WINDOW = "window"
 PRESENCE = "presence"
 BINARY_TYPES = (WINDOW, PRESENCE)
 ROOM_SENSOR_TYPES = (*SENSOR_TYPES, *BINARY_TYPES)
+# A VOC index has no device class of its own: most have none (a Levoit
+# purifier's TVOC) or "aqi" (Sensirion's SGP4x and SEN6x). Such a sensor is
+# VOC by its name, unless the name says it is a level or an air quality
+# made from it ("TVOC level", "AQI VOC").
+VOC_NAME_CLASSES = (None, "aqi")
+_VOC_WORD = re.compile(r"(?:^|[^a-z0-9])t?voc(?:[^a-z0-9]|$)")
+_NOT_VOC_WORD = re.compile(r"(?:^|[^a-z0-9])(?:level|quality|aqi)(?:[^a-z0-9]|$)")
+
+
+def voc_by_name(device_class: str | None, *names: str | None) -> bool:
+    """A sensor without a VOC device class that is a VOC index: by its names."""
+    if device_class not in VOC_NAME_CLASSES:
+        return False
+    text = " ".join(n.lower() for n in names if n)
+    return bool(_VOC_WORD.search(text)) and not _NOT_VOC_WORD.search(text)
+
+
 PRESENCE_HOLD_MAX = 240  # minutes
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)

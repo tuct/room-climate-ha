@@ -535,3 +535,22 @@ test("no render while a list scrolls", () => {
   assert.equal(root.innerHTML, "");
   assert.equal(p._deferred, true);
 });
+
+test("Add sensor: a VOC index without a VOC device class, by its name", () => {
+  const [p] = renderer("/rooms/r1/edit");
+  const st = (id, attributes, state = "90") =>
+    (p._hass.states[id] = { entity_id: id, state, attributes: { state_class: "measurement", ...attributes } });
+  st("sensor.desk_voc_index", { device_class: "aqi", friendly_name: "Desk VOC index" });
+  st("sensor.office_purifier_tvoc", { friendly_name: "Office purifier TVOC" });
+  st("sensor.office_purifier_tvoc_level", { friendly_name: "Office purifier TVOC level" }, "2");
+  st("sensor.desk_aqi_voc", { device_class: "aqi", friendly_name: "Desk AQI VOC" }, "1");
+  st("sensor.desk_air_quality_voc", { friendly_name: "Desk air quality VOC", state_class: undefined }, "GOOD");
+  st("sensor.desk_aqi", { device_class: "aqi", friendly_name: "Desk AQI" }, "40");
+  p._edit.addOpen = "sensor";
+  p._edit.sensorType = "voc";
+  const html = p._sensorPickerList();
+  assert.match(html, /<div class="mh">VOC <span class="mh-n">2<\/span>/);
+  assert.match(html, /sensor\.desk_voc_index/);
+  assert.match(html, /sensor\.office_purifier_tvoc"/);
+  assert.doesNotMatch(html, /tvoc_level|desk_aqi_voc|air_quality_voc|sensor\.desk_aqi"/);
+});

@@ -142,6 +142,7 @@ from .rooms_logic import (
     room_heating,
     speed_count,
     type_values,
+    voc_by_name,
     window_state,
 )
 
@@ -189,6 +190,7 @@ SENSOR_KEYS = {
     "sensor.aqi": AQI,
     "sensor.temperature": TEMPERATURE,
     "sensor.humidity": HUMIDITY,
+    "sensor.tvoc": VOC,  # an index, 1-500 (not "sensor.tvoc_level", 1-4)
 }
 TYPE_LABELS = {
     PM1: "PM1",
@@ -991,6 +993,8 @@ class RoomManager:
                 continue
             else:
                 kind, picked = DEVICE_CLASS_TYPES.get(device_class), entity.entity_id in assigned
+                if kind is None and voc_by_name(device_class, entity.entity_id, state.name):
+                    kind = VOC
             if kind is None:
                 continue
             sensors[entity.entity_id] = {
