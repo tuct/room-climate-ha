@@ -314,6 +314,10 @@ const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
 // the room's level: what its purifiers do, 1 (lowest) to 5 (highest)
 const ROOM_LEVELS = [1, 2, 3, 4, 5];
 const MAX_LEVEL = 5;
+// the parts that scroll on their own, kept where they were across a render
+const SCROLLERS = ".sp-list, .menu, .log pre, .tbl-scroll";
+// how long such a part is still before the page renders again
+const SCROLL_SETTLE_MS = 400;
 // humidity levels: how far below the target
 const HUM_LEVELS = [1, 2, 3, 4];
 const SENSOR_TYPE_INFO = {
@@ -614,6 +618,24 @@ class RoomClimatePanel extends HTMLElement {
       }, 0);
     this.shadowRoot.addEventListener("pointerup", release, true);
     this.shadowRoot.addEventListener("pointercancel", release, true);
+    // Nor while a list of its own (the sensor picker) scrolls: a render would
+    // stop a fling half way. Held until it has been still for a moment.
+    this._scrolling = null;
+    this.shadowRoot.addEventListener(
+      "scroll",
+      (ev) => {
+        if (!ev.target?.matches?.(SCROLLERS)) return;
+        clearTimeout(this._scrolling);
+        this._scrolling = setTimeout(() => {
+          this._scrolling = null;
+          if (this._deferred) {
+            this._deferred = false;
+            this._render();
+          }
+        }, SCROLL_SETTLE_MS);
+      },
+      true,
+    );
   }
 
   set hass(hass) {
@@ -1457,6 +1479,7 @@ class RoomClimatePanel extends HTMLElement {
     const active = this.shadowRoot.activeElement?.tagName;
     if (
       this._pressing ||
+      this._scrolling ||
       active === "SELECT" ||
       active === "INPUT" ||
       this.shadowRoot.activeElement?.classList?.contains("hist")
@@ -1516,6 +1539,8 @@ class RoomClimatePanel extends HTMLElement {
     // the theme's light or dark mode: a few colours of our own follow it
     this.toggleAttribute("dark", Boolean(this._hass?.themes?.darkMode));
     const haDevice = onPage && this._page?.id ? `/config/devices/device/${this._page.id}` : null;
+    // a list scrolled by hand stays where it was: Home Assistant's updates render often
+    const kept = this._keepScroll();
     this.shadowRoot.innerHTML = `<style>${STYLE}</style>
       <div class="toolbar">
         ${
@@ -1587,11 +1612,34 @@ class RoomClimatePanel extends HTMLElement {
       this._seen = {};
       for (const entityId of this._watched()) this._seen[entityId] = this._hass.states[entityId];
     }
+    this._restoreScroll(kept);
     this._bindHistory();
     if (this._edit?.focusSearch) {
       this._edit.focusSearch = false;
       this.shadowRoot.querySelector?.(".sp-search")?.focus();
     }
+  }
+
+  // The scroll positions of the parts that scroll on their own (the sensor
+  // picker, a menu, the log, a wide table), to put back after a render of
+  // the same view. Matched by class and order.
+  _keepScroll() {
+    const els = this.shadowRoot.querySelectorAll?.(SCROLLERS) || [];
+    return {
+      view: this._view,
+      list: [...els].map((el) => ({ cls: el.className, top: el.scrollTop, left: el.scrollLeft })),
+    };
+  }
+
+  _restoreScroll(kept) {
+    if (kept.view !== this._view || !kept.list.some((k) => k.top || k.left)) return;
+    const els = [...(this.shadowRoot.querySelectorAll?.(SCROLLERS) || [])];
+    els.forEach((el, i) => {
+      const k = kept.list[i];
+      if (!k || k.cls !== el.className) return;
+      if (k.top) el.scrollTop = k.top;
+      if (k.left) el.scrollLeft = k.left;
+    });
   }
 
   _overview() {

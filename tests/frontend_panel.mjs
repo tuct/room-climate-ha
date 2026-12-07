@@ -489,3 +489,49 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   assert.match(html, /class="sp-type on" aria-pressed="true" data-action="sp-type" data-type="temperature"/);
   assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.kitchen_pm25/);
 });
+
+test("a list scrolled by hand stays where it was across a render", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  const at = (className, scrollTop) => ({ className, scrollTop, scrollLeft: 0 });
+  const els = [at("sp-list", 240)];
+  root.querySelectorAll = () => els;
+  const kept = p._keepScroll();
+  // Home Assistant's update renders the page again: a new list, at the top
+  els[0] = at("sp-list", 0);
+  p._restoreScroll(kept);
+  assert.equal(els[0].scrollTop, 240);
+  // another part in its place, or another view: from the top
+  els[0] = at("menu", 0);
+  p._restoreScroll(kept);
+  assert.equal(els[0].scrollTop, 0);
+  els[0] = at("sp-list", 0);
+  p._view = "roomdetail";
+  p._restoreScroll(kept);
+  assert.equal(els[0].scrollTop, 0);
+});
+
+test("render puts the picker's scroll back", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  const fresh = { className: "sp-list", scrollTop: 0, scrollLeft: 0 };
+  let current = { className: "sp-list", scrollTop: 180, scrollLeft: 0 };
+  root.querySelectorAll = () => [current];
+  let html = root.innerHTML;
+  Object.defineProperty(root, "innerHTML", {
+    get: () => html,
+    set: (v) => {
+      html = v;
+      current = fresh;
+    },
+  });
+  p._render();
+  assert.equal(fresh.scrollTop, 180);
+});
+
+test("no render while a list scrolls", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  root.innerHTML = "";
+  p._scrolling = 1;
+  p._render();
+  assert.equal(root.innerHTML, "");
+  assert.equal(p._deferred, true);
+});
