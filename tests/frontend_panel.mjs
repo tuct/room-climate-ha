@@ -387,11 +387,21 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
       { entity_id: "humidifier.office", step: 7, warm: 2 }, { entity_id: "switch.mist_plug", step: true, warm: null }] },
   };
   p._render();
-  const html = root.innerHTML;
+  let html = root.innerHTML;
+  // Setup first: the area, the room's devices by kind with × to remove, its sensors
+  assert.match(html, /class="tab on" role="tab" aria-selected="true" data-action="ed-tab" data-tab="setup"><span>Setup<\/span>/);
   assert.match(html, /Name and icon/);
-  assert.match(html, /data-purifier="fan\.kitchen"/);
-  assert.match(html, /data-humidifier="humidifier\.office" checked/);
-  assert.match(html, /data-humidifier="switch\.mist_plug" checked/);
+  assert.match(html, /<div class="dgh">Humidifiers<\/div>[\s\S]*?data-action="ed-dev-remove" data-kind="humidifier" data-id="humidifier\.office"/);
+  assert.match(html, /data-action="ed-dev-remove" data-kind="humidifier" data-id="switch\.mist_plug"/);
+  assert.match(html, /<div class="dgh">Heating \/ A\/C<\/div><div class="hint dg-none">No thermostat yet<\/div>/);
+  assert.doesNotMatch(html, /data-action="ed-dev-add"/); // the menu is closed
+  assert.match(html, /<h2>Sensors · Climate<\/h2>/);
+  assert.match(html, /<h2>Sensors · Air quality<\/h2>/);
+  assert.doesNotMatch(html, /Mist levels/); // on Configuration
+  // Configuration: what the room does with them
+  p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-tab", tab: "config" } } : null) } });
+  html = root.innerHTML;
+  assert.match(html, /<h2>Room<\/h2>/);
   assert.match(html, /Air purifiers/);
   assert.match(html, /data-action="ed-aq" data-field="aq_mode" data-value="off"/);
   assert.match(html, /Air quality from/);
@@ -403,7 +413,8 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /<div class="cur">Sleep<\/div><div class="">1<\/div><div class="">1<\/div><div class="">2<\/div><div class="">2<\/div><div class="gl"><span class="mem-name">Living purifier/);
   assert.match(html, /Now: level 1</);
   assert.match(html, /<div class="now-row"><span>Air quality<\/span><b><i class="gd-dot q0"><\/i> Very good<\/b>/);
-  assert.match(html, /<span class="hint">→ very good<\/span>/);
+  // the preview: a line per sensor type, how its sensors combine
+  assert.match(html, /<span>PM2\.5 · 1 sensor<\/span><span><b>7 µg\/m³<\/b><\/span>/);
   assert.match(html, /Humidifiers/);
   assert.match(html, /Mist levels/);
   assert.match(html, /data-warm="humidifier\.office" data-warm-level="2"/);
@@ -411,6 +422,64 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /When the target is reached/);
   assert.match(html, /Mist 7 · warm 2/);
   assert.match(html, /Room AQI<\/span><b>29 · Good/);
+});
+
+test("the editor's sensors: a card for the climate and one for the air, each type's value, its own Add sensor", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s === ".add-wrap" ? {} : null) } });
+  p._hass.states["sensor.co2"] = { entity_id: "sensor.co2", state: "1200", attributes: { device_class: "carbon_dioxide", unit_of_measurement: "ppm", friendly_name: "CO2 sensor" } };
+  p._edit.draft.sensors.push({ entity_id: "sensor.co2", type: "co2", source: "manual" });
+  p._edit.preview = {
+    level: 2, sensor_level: 1, air_quality: 1, reason: "", aqi: { value: 70, category: "moderate" }, sensors: [], members: [],
+    types: [
+      { type: "pm25", value: 20, level: 1, sensors: ["sensor.bedroom_pm25"] },
+      { type: "co2", value: 1200, level: null, sensors: ["sensor.co2"] },
+    ],
+  };
+  p._render();
+  let html = root.innerHTML;
+  // PM2.5 under Particles: its air quality's dot, the value above its unit
+  assert.match(html, /<div class="pgh-t">Particles<\/div>/);
+  assert.match(html, /<span class="nv below"><span class="nvv"><i class="gd-dot q1" title="Good"><\/i><b>20<\/b><\/span><span class="nu">µg\/m³<\/span><\/span>/);
+  assert.match(html, /PM10<div class="hint">µg\/m³<\/div><\/div>\s*<div class="stype-chips"><span class="hint">None: this type is not used<\/span>/);
+  // CO2 in its band, shown only
+  assert.match(html, /<i class="gd-dot q2" title="Moderate"><\/i><b>1200<\/b><\/span><span class="nu">ppm · Moderate<\/span>/);
+  // the room's AQI from PM2.5, as its category; the room's AQI here
+  assert.match(html, /Room AQI<div class="hint">calculated<\/div><span class="tag sug">Room AQI<\/span>/);
+  assert.match(html, /<span class="nv below word"><span class="nvv"><i class="gd-dot" style="background: #ffff00"><\/i><b>Moderate<\/b>/);
+  // a card's Add sensor offers its types only
+  p._hass.states["sensor.hall_pm10"] = { entity_id: "sensor.hall_pm10", state: "30", attributes: { device_class: "pm10", unit_of_measurement: "µg/m³", friendly_name: "Hall PM10" } };
+  click({ action: "ed-add-toggle", menu: "sensor", group: "climate" });
+  html = root.innerHTML;
+  assert.match(html, /data-menu="sensor" data-group="climate" aria-haspopup="menu" aria-expanded="true"/);
+  assert.doesNotMatch(html.split('class="menu picker"')[1], /sensor\.hall_pm10/);
+  click({ action: "ed-add-toggle", menu: "sensor", group: "air" });
+  html = root.innerHTML;
+  assert.match(html, /data-group="air" aria-haspopup="menu" aria-expanded="true"/);
+  assert.match(html.split('class="menu picker"')[1], /sensor\.hall_pm10/);
+  // Configuration: the room's AQI is calculated, the only source here
+  click({ action: "ed-tab", tab: "config" });
+  assert.match(root.innerHTML, /Room AQI from<div class="hint">The one source this room has\.<\/div><\/div>\s*<div class="s-control"><span class="tag">Calculated<\/span>/);
+});
+
+test("the editor's devices: added and removed with a click; an empty room shows its choices", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  p._schedulePreview = () => {};
+  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s === ".add-wrap" ? {} : null) } });
+  click({ action: "ed-add-toggle", menu: "device" });
+  let html = root.innerHTML;
+  // the area's first, then the others; one in another room is left out
+  assert.match(html, /<div class="mh">Other areas<\/div><button role="menuitem" data-action="ed-dev-add" data-kind="purifier" data-id="fan\.kitchen"><span>Kitchen purifier<\/span><span class="hint">Purifier · Kitchen · offline<\/span>/);
+  assert.match(html, /data-menu="onoff"><span>On\/off humidifier<\/span>/);
+  assert.match(html, /<button role="menuitem" disabled><span>Other fans<\/span><span class="hint">Coming later<\/span>/);
+  click({ action: "ed-dev-add", kind: "purifier", id: "fan.kitchen" });
+  assert.deepEqual(p._edit.draft.purifiers, ["fan.bedroom", "fan.living", "fan.kitchen"]);
+  for (const id of ["fan.bedroom", "fan.living", "fan.kitchen"]) click({ action: "ed-dev-remove", kind: "purifier", id });
+  for (const id of [...p._edit.draft.humidifiers]) click({ action: "ed-dev-remove", kind: "humidifier", id });
+  html = root.innerHTML;
+  assert.match(html, /No devices in this room yet\. Pick one to start:/);
+  assert.match(html, /<div class="menu inline" role="menu" aria-label="Add a device">/);
+  assert.doesNotMatch(html, /data-menu="device"/); // no Add device button: the choices are there
 });
 
 test("a new room in an area: its free devices, and the area's name", () => {
