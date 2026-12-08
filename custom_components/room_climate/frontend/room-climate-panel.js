@@ -283,7 +283,9 @@ const indexLevelOf = (value) => {
 // (preserveAspectRatio none), so all text is HTML beside and under it
 // Rooms: a new room's settings (as the backend's defaults)
 const AIR_TYPES = ["pm1", "pm25", "pm10", "aqi"];
-const SENSOR_TYPES = [...AIR_TYPES, "temperature", "humidity", "pressure", "co2", "voc"];
+// always in this order: the climate (temperature, humidity, pressure), then
+// the air quality (PM, the AQI index, VOC, CO2)
+const SENSOR_TYPES = ["temperature", "humidity", "pressure", "pm25", "pm1", "pm10", "aqi", "voc", "co2"];
 // on/off sensors: shown only (nothing acts on them yet), never combined
 const BINARY_TYPES = ["window", "presence"];
 const ROOM_SENSOR_TYPES = [...SENSOR_TYPES, ...BINARY_TYPES];
@@ -3120,7 +3122,7 @@ class RoomClimatePanel extends HTMLElement {
     const typeList = ROOM_SENSOR_TYPES.filter(
       (t) =>
         (r.sensors.some((s) => s.type === t) || (t === "window" && detects)) && !(t === "aqi" && aqiSrc === "calculated"),
-    ).sort((a, b) => Number(b === "aqi") - Number(a === "aqi"));
+    );
     const lookAqi = SENSOR_LOOK.aqi;
     const calcTile =
       aqiSrc === "calculated" && roomAqi
@@ -3132,8 +3134,7 @@ class RoomClimatePanel extends HTMLElement {
           <span class="st-val below word"><b>${esc(roomAqi.word)}</b></span>
         </div>`
         : "";
-    const tiles = typeList
-      .map((t) => {
+    const tile = (t) => {
         const v = values[t];
         const x = this._roomValue(r, t);
         const list = r.sensors.filter((s) => s.type === t);
@@ -3174,8 +3175,16 @@ class RoomClimatePanel extends HTMLElement {
             <span class="st-how">${esc(how)}</span><span class="st-range"${range ? ` title="${esc(range)}"` : ""}>${esc(range)}</span></span>
           <span class="st-val below${t === "aqi" ? " word" : ""}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
         </button>`;
-      })
-      .join("");
+    };
+    // a row each: the climate, then the air quality (the Room AQI first),
+    // then windows and presence
+    const rowOf = (group, first = "") => {
+      const list = typeList.filter((t) => SENSOR_GROUPS[group].includes(t));
+      const ordered = group === "air" ? [...list.filter((t) => t === "aqi"), ...list.filter((t) => t !== "aqi")] : list;
+      const html = first + ordered.map(tile).join("");
+      return html ? `<div class="st-grid">${html}</div>` : "";
+    };
+    const tiles = rowOf("climate") + rowOf("air", calcTile) + rowOf("other");
     const picked = typeList.includes(this._selType) ? this._selType : null;
     const detail = picked
       ? (() => {
@@ -3202,7 +3211,7 @@ class RoomClimatePanel extends HTMLElement {
           "sensors",
           "Sensors",
           `${typeList.length} type${typeList.length > 1 ? "s" : ""} · ${r.sensors.length} sensor${r.sensors.length > 1 ? "s" : ""}`,
-          `<div class="st-grid">${calcTile}${tiles}</div>${detail}`,
+          `${tiles}${detail}`,
           { start: false },
         )
       : "";
@@ -4518,7 +4527,8 @@ class RoomClimatePanel extends HTMLElement {
     // purifiers' AQI index with the air quality it makes
     const values = { state: { values: Object.fromEntries((p.types || []).map((t) => [t.type, t])) } };
     const aqiFrom = this._aqiSource().used;
-    const sensors = (p.types || [])
+    const sensors = [...(p.types || [])]
+      .sort((a, b) => ROOM_SENSOR_TYPES.indexOf(a.type) - ROOM_SENSOR_TYPES.indexOf(b.type))
       .map((t) => {
         const n = t.sensors.length;
         const how = n > 1 ? `${COMBINE_WORDS[d.combine?.[t.type] || (AIR_TYPES.includes(t.type) ? "max" : "avg")]} of ${n}` : "1 sensor";
@@ -7614,6 +7624,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .dc-target .step { width: 30px; height: 30px; font-size: 15px; }
 .dc-target .val { min-width: 74px; font-size: 13px; font-weight: 500; }
 .st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; padding: 0 20px 16px; }
+.st-grid + .st-grid { margin-top: -8px; }
 .st-tile { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--divider-color);
   border-radius: 10px; background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit;
   text-align: left; cursor: pointer; }

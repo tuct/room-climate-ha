@@ -1,0 +1,307 @@
+# Dashboard cards
+
+Five cards for any Home Assistant dashboard, for every user (not only
+admins):
+
+| Card | Type | For |
+|---|---|---|
+| **Room** | `custom:room-climate-room-card` | a room: its values, heating and A/C, humidifiers and purifiers |
+| **Purifier** | `custom:room-climate-purifier-card` | one purifier |
+| **Room air quality** | `custom:room-climate-group-card` | a room's purifiers together |
+| **Humidifier** | `custom:room-climate-humidifier-card` | one humidifier |
+| **Room Climate list** | `custom:room-climate-list-card` | a row per room, purifier and humidifier |
+
+## Adding a card
+
+The integration loads the cards on every page: there is no resource to add.
+In the dashboard editor, *Add card* lists them under their names above. Each
+card's picker offers only its own kind (rooms, purifiers or humidifiers), and
+a new card starts with every value and control on: untick what you don't
+want, or edit the YAML.
+
+After updating the integration, reload the browser once to get the new cards.
+
+## Sizes
+
+In a sections view, each card follows the size you give it (*Layout* in the
+card editor, or `grid_options` in YAML). A card in a masonry view, or without
+`grid_options`, is large.
+
+| Card | Large | Medium | Small | Compact |
+|---|---|---|---|---|
+| Room | 12 columns | 6 columns or fewer | 1 row | |
+| Purifier | 12 × 4 | 6 × 4 | 6 × 2 | 6 × 1 or 3 × 1 |
+| Room air quality | 12 × 5 | 6 × 4 | 6 × 2 | 6 × 1 or 3 × 1 |
+| Humidifier | 12 × 4 | 6 × 4 | 6 × 2 | 6 × 1 or 3 × 1 |
+| List | 12 columns | 6 columns: the controls on a second line | | |
+
+```yaml
+grid_options:
+  columns: 6    # 12 = large, 6 = medium / small, 3 = compact
+  rows: 4
+```
+
+## How the cards name the air
+
+A room's air is its **Room AQI**: one word with its dot, never a number, in
+the words of the room's *Room AQI from* (see
+[Room AQI](rooms.md#devices-and-sensors)):
+
+- **Calculated from the particles** (US EPA): *Good*, *Moderate*, *Unhealthy
+  for sensitive groups*, *Unhealthy*, *Very unhealthy*.
+- **The AQI index** of its purifiers: *Very good*, *Good*, *Moderate*,
+  *Poor*.
+
+The room card, the room air quality card and the list card all show that one
+word for a room. A purifier on its own card shows its own AQI index the same
+way. Every value is a small tile: the type's icon, the value with its unit,
+the name with its dot. PM2.5 gets its dot from fixed cut-offs (12, 35 and
+55 µg/m³).
+
+A room's purifiers run at a **level**, from 1 to 5: the room's air quality
+plus one. The cards show it as bars and as "level 3", never with air words.
+
+## Room card
+
+```yaml
+type: custom:room-climate-room-card
+area: living_room   # the room's area (or room: <its id>)
+show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
+controls: [air_quality, humidity, ac]                                 # no key: all
+```
+
+| Option | Values | |
+|---|---|---|
+| `area` | an area id | the room by its area (the card editor picks it) |
+| `room` | a room id | instead of `area` |
+| `show` | `temperature`, `humidity`, `pm25`, `aqi`, `heating`, `window`, `presence` | the values and chips shown |
+| `controls` | `air_quality`, `humidity`, `ac` | the blocks with controls |
+
+**Large** (12 columns):
+
+- **On top:** the room's name and icon, what it has ("4 purifiers · 1
+  humidifier"), *Window open* and *Occupied* or *Empty* as chips, and the
+  Room AQI as a pill. Each opens its sensor's dialog.
+- **Tiles** for temperature and humidity (with their min and max) and PM2.5.
+- **A block each,** in this order: *Heating / AC*, *Humidifiers*,
+  *Purifiers*. Each has its icon, its name with the level as bars, a status
+  line and its controls.
+  - *Heating / AC:* what the heating does and its target ("Idle · set to
+    21.5 °C"), from the room's `sensor.<room>_heating`. With `ac`, each A/C
+    unit of the room with its state, a power button, its modes and its
+    target with − and +.
+  - *Humidifiers:* Off, Manual and Auto; the target with − and + in Auto only.
+  - *Purifiers:* Off, Manual, Quiet, Normal and Fast.
+
+**Medium** (6 columns or fewer): air only (PM2.5 large), humidity only (the
+humidity large, with its target), or both: the values in one line and two
+smaller switches, each under its own header (*Purifier*, *Humidifier*).
+`controls` picks which.
+
+**Small** (1 row): the name, temperature, humidity, the Room AQI and the
+modes ("Quiet · Auto 45 %"). A click opens the room's fan.
+
+**The status lines:**
+
+| Block | Status |
+|---|---|
+| Purifiers | *Off*, *Manual · as set*, *Quiet · level 2* (the mode and the level) |
+| Humidifiers | *Off*, *Manual · as set*, *Auto · level 3*, *Auto · at target* |
+| Heating / AC | *Heating*, *Cooling*, *Idle* or *Off*, with the target |
+
+A room without purifiers, humidifiers, a thermostat or A/C unit leaves that
+block out; one without a window or presence sensor leaves the chip out. An
+open window detected from the temperature (see
+[Windows and presence](rooms.md#heating)) counts as *Window open* too.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
+
+## Purifier card
+
+```yaml
+type: custom:room-climate-purifier-card
+entity: fan.bedroom_purifier_fan   # the purifier's fan
+show: [pm25, aqi, cadr, filter, group]   # no key: all
+controls: [speed, mode]                  # no key: both
+grid_options:
+  columns: 12
+  rows: 4
+```
+
+| Option | Values | |
+|---|---|---|
+| `entity` | a purifier's `fan` entity | |
+| `show` | `pm25`, `aqi`, `cadr`, `filter`, `group` | `group`: the chip of the room it is in |
+| `controls` | `speed`, `mode` | |
+
+- **Large** (12 × 4): PM2.5, AQI and CADR as tiles, the speeds and the modes.
+- **Medium** (6 × 4): PM2.5 large, CADR and the filter, the speeds and the
+  modes.
+- **Small** (6 × 2): the speeds.
+- **Compact** (6 × 1 or 3 × 1): the state only.
+
+The icon or the name opens the fan's dialog; on the small and compact cards
+the icon turns it on and off. Turbo shows as the top speed (the Everest Air's
+Turbo mode, the Eleva's level 4). In Sleep, Auto or Pet the speeds are dimmed
+and show what it runs at; picking one switches to Manual. A change here is
+a change by hand: a room that runs the purifier leaves it alone for 30
+minutes.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.3.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium with PM2.5 large, the speeds and the modes; small with the speeds; compact with the state only">
+
+## Room air quality card
+
+A room's purifiers as one: the card for a room that only cleans the air.
+
+```yaml
+type: custom:room-climate-group-card
+entity: fan.living_room   # the room's fan (or group: <its id>)
+show: [pm25, aqi, cadr, members]   # no key: all
+controls: [mode, level]            # no key: both
+grid_options:
+  columns: 12
+  rows: 5
+```
+
+| Option | Values | |
+|---|---|---|
+| `entity` | a room's `fan` entity | |
+| `show` | `pm25`, `aqi`, `cadr`, `members` | `members`: a chip per purifier |
+| `controls` | `mode`, `level` | |
+
+- **Large** (12 × 5): the Room AQI, the mode and the level as bars on top;
+  PM2.5 (and how it is combined, "median of 3"), the Room AQI and the total
+  CADR as tiles; a chip per purifier with what it runs at; the modes and the
+  levels.
+- **Medium** (6 × 4): PM2.5 large with the Room AQI, the purifiers and the
+  CADR, the modes and the levels.
+- **Small** (6 × 2): Auto and the levels in one row.
+- **Compact** (6 × 1 or 3 × 1): "Fast · L5".
+
+The power button (on small cards the icon) turns the room's purifiers off
+and greys out the controls. A level switches the room to Manual at that
+level.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.3.0" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, the modes and the levels; medium; small with Auto and the levels in one row; compact">
+
+## Humidifier card
+
+```yaml
+type: custom:room-climate-humidifier-card
+entity: humidifier.bedroom   # the humidifier entity
+show: [humidity, temperature, mist, water]   # no key: all
+controls: [target, mode, mist]               # no key: all
+grid_options:
+  columns: 12
+  rows: 4
+```
+
+| Option | Values | |
+|---|---|---|
+| `entity` | a `humidifier` entity | Room Climate's own, or any mapped one |
+| `show` | `humidity`, `temperature`, `mist`, `water` | `water`: the tank warnings |
+| `controls` | `target`, `mode`, `mist` | |
+
+- **Large** (12 × 4): the status ("Auto · to 55 % · target reached"), tiles
+  for the humidity, target, temperature and current mist level, a target
+  slider, the mist levels and the modes.
+- **Medium** (6 × 4): the humidity large with the target, temperature and
+  mist, the slider and the modes.
+- **Small** (6 × 2): the target with − and + (5 % steps).
+- **Compact** (6 × 1 or 3 × 1): the state and the humidity.
+
+*Tank out*, *Tank empty* and *Cleaning due* show as a warning. The card calls
+the humidifier entity, so a new target switches a running unit to the mode
+that follows it first, as the entity does (Auto on the OasisMist 450S,
+Humidity on the LV600S and Superior 6000S). The mist levels set the fan: in
+Manual they show the level, in the other modes they are dimmed, and picking
+one switches to Manual.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.3.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
+
+## List card
+
+```yaml
+type: custom:room-climate-list-card
+title: Room Climate
+items: all            # see below
+nest_members: true    # the purifiers under their room
+controls: [mode, speed, power]
+grid_options:
+  columns: 12         # 6 = narrow: the controls on a second line
+  rows: auto
+```
+
+| Option | Values | |
+|---|---|---|
+| `title` | text | the card's title |
+| `items` | `all` | rooms, purifiers and humidifiers |
+| | `purifiers` | rooms with purifiers, and the purifiers |
+| | `rooms` | rooms with purifiers only |
+| | `devices` | the purifiers only |
+| | `humidifiers` | the humidifiers only |
+| | a list | room ids, room fans, purifier fans and humidifiers, in your order |
+| `nest_members` | `true` (default), `false` | a room's purifiers under it |
+| `controls` | `mode`, `speed`, `power` | |
+
+A row per room, purifier and humidifier:
+
+- **A room:** its PM2.5 and Room AQI, its mode and its level.
+- **A purifier:** PM2.5 and its own AQI, its mode and its speed.
+- **A humidifier:** the humidity and target (or its tank warning), its mode
+  and its mist level.
+
+With both kinds, purifiers (and their rooms) and humidifiers each get a
+section. The name opens the dialog; the power button turns it on and off.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.3.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power; narrow at 6 columns, the rooms only, with the lists on a second line">
+
+## An example dashboard
+
+A sections view with a room card per room, and the devices under them:
+
+```yaml
+views:
+  - title: Climate
+    type: sections
+    sections:
+      - cards:
+          - type: custom:room-climate-room-card
+            area: bedroom
+          - type: custom:room-climate-room-card
+            area: living_room
+            grid_options: { columns: 6 }
+            controls: [air_quality]
+          - type: custom:room-climate-room-card
+            area: kids_room
+            grid_options: { columns: 6 }
+            controls: [humidity]
+      - cards:
+          - type: custom:room-climate-list-card
+            items: devices
+          - type: custom:room-climate-humidifier-card
+            entity: humidifier.bedroom
+            grid_options: { columns: 6, rows: 2 }
+```
+
+## Old card names
+
+Dashboards made with Levoit ESPHome keep working: `custom:levoit-purifier-card`,
+`custom:levoit-group-card`, `custom:levoit-humidifier-card` and
+`custom:levoit-list-card` are the same cards under their old names, with the
+same options. The card picker offers only the new names.
+
+## When a card doesn't show
+
+- **"Custom element doesn't exist":** reload the browser, or reset the
+  companion app's frontend cache. The cards come with the integration, so it
+  has to be set up and running.
+- **"… has no Room Climate room":** the area has no room (yet), or the card
+  names an area that changed. Make the room on the *Rooms* tab, or pick the
+  area again in the card editor.
+- **"… not found":** the entity id changed. Pick the device again.
+- **A room card without blocks:** the room has no purifiers, humidifiers,
+  thermostat or A/C unit yet. Add them in the room's editor (see
+  [Rooms](rooms.md)).
+
+[← Back to the README](../README.md)

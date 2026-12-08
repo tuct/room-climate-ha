@@ -11,7 +11,7 @@
 // fan, target, mist and tank) comes once from room_climate/cards, which any
 // user may call.
 
-const DOC_URL = "https://github.com/tuct/room-climate-ha#dashboard-cards";
+const DOC_URL = "https://github.com/tuct/room-climate-ha/blob/main/docs/cards.md";
 
 const ICONS = {
   purifier:
