@@ -8,6 +8,7 @@ of their own; they also answer to Levoit ESPHome's old card names.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
@@ -50,14 +51,24 @@ async def _async_serve_frontend(hass: HomeAssistant) -> None:
     hass.data[_STATIC_REGISTERED] = True
 
 
+async def _async_file_url(hass: HomeAssistant, name: str) -> str:
+    """A frontend file's URL, new whenever the file is.
+
+    The version alone stays the same between builds of one version (a branch
+    installed again, a beta), and browsers keep the old file; its content's
+    hash makes them load the new one.
+    """
+    version = (await async_get_integration(hass, DOMAIN)).version
+    data = await hass.async_add_executor_job((FRONTEND_DIR / name).read_bytes)
+    return f"{STATIC_URL}/{name}?v={version}-{hashlib.sha256(data).hexdigest()[:10]}"
+
+
 async def async_register_cards(hass: HomeAssistant) -> None:
     """Load the dashboard cards on every page (any user)."""
     if hass.data.get(_CARDS_URL) or "frontend" not in hass.config.components:
         return
     await _async_serve_frontend(hass)
-    version = (await async_get_integration(hass, DOMAIN)).version
-    # the version makes browsers load a new file after an update
-    url = f"{STATIC_URL}/{CARDS_FILE}?v={version}"
+    url = await _async_file_url(hass, CARDS_FILE)
     frontend.add_extra_js_url(hass, url)
     hass.data[_CARDS_URL] = url
 
@@ -84,8 +95,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         webcomponent_name=PANEL_COMPONENT,
         sidebar_title="Room Climate",
         sidebar_icon="mdi:air-purifier",
-        # the version makes browsers load a new panel file after an update
-        module_url=f"{STATIC_URL}/{PANEL_FILE}?v={version}",
+        module_url=await _async_file_url(hass, PANEL_FILE),
         require_admin=True,
         config={"version": str(version)},
     )
