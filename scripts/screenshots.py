@@ -24,7 +24,9 @@ repository's manifest (update it first). The pictures go to images/:
     cards-humidifier.png  the humidifier card in its sizes
     cards-list.png     the list card, wide and narrow
 
-Each page picture is as tall as the page, at --width (default 1280) CSS pixels,
+--rename "My room=Bedroom" (again for more) swaps a name in the pictures,
+such as an area named after someone: only on the page, nothing is renamed in
+Home Assistant. Each page picture is as tall as the page, at --width (default 1280) CSS pixels,
 without Home Assistant's sidebar (--sidebar to keep it). The cards are put on
 the page as a sections view would (12 columns, 56 px rows): nothing is added to
 a dashboard.
@@ -87,6 +89,31 @@ SHOW_CARDS = """async (sections) => {
 }""".replace("${SECTION_WIDTH}", str(SECTION_WIDTH))
 
 
+# names swapped in the pictures (--rename): in every text, title and label,
+# shadow roots too, and again while the page renders
+RENAME = """(pairs) => {
+  const has = (s) => pairs.some(([a]) => s.includes(a));
+  const swap = (s) => pairs.reduce((t, [a, b]) => t.split(a).join(b), s);
+  const walk = (root) => {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let n = w.currentNode; n; n = w.nextNode()) {
+      if (n.nodeType === Node.TEXT_NODE) {
+        if (has(n.data)) n.data = swap(n.data);
+        continue;
+      }
+      for (const at of ['title', 'aria-label', 'alt']) {
+        const v = n.getAttribute?.(at);
+        if (v && has(v)) n.setAttribute(at, swap(v));
+      }
+      if (n.shadowRoot) walk(n.shadowRoot);
+    }
+  };
+  walk(document);
+  clearInterval(window.__rcRename);
+  window.__rcRename = setInterval(() => walk(document), 100);
+}"""
+
+
 def card(type_: str, columns: int, rows: int | str, **config) -> dict:
     """One card of a section, at its grid size."""
     return {
@@ -115,9 +142,15 @@ def card_sections(snap: dict, states: dict[str, str], room: str | None, humidifi
     """The card pictures: name -> sections, from room_climate/cards."""
     purifiers = running_first(snap.get("purifiers", []), states, None)
     humidifiers = running_first(snap.get("humidifiers", []), states, humidifier)
+    # the named room, else the one with the most to show: heating, purifiers, humidifiers
     rooms = sorted(
         (r for r in snap.get("rooms", []) if r.get("area_id")),
-        key=lambda r: (r["id"] != room, not r.get("purifiers"), not r.get("humidifiers")),
+        key=lambda r: (
+            r["id"] != room,
+            not (r.get("thermostat") or r.get("ac_units")),
+            not r.get("purifiers"),
+            not r.get("humidifiers"),
+        ),
     )
     pictures = {}
     if rooms:
@@ -205,6 +238,13 @@ def parse_args() -> argparse.Namespace:
         "--settle", type=float, default=3, help="seconds to wait for live data and history"
     )
     p.add_argument("--only", nargs="*", help="only these pictures, e.g. rooms room-page")
+    p.add_argument(
+        "--rename",
+        action="append",
+        default=[],
+        metavar="OLD=NEW",
+        help="a name to swap in the pictures, e.g. an area named after someone",
+    )
     p.add_argument("--headed", action="store_true", help="show the browser")
     p.add_argument(
         "--token-file",
@@ -275,6 +315,7 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
         return 2
 
     url = args.url.rstrip("/")
+    renames = [pair.split("=", 1) for pair in args.rename if "=" in pair]
     args.out.mkdir(parents=True, exist_ok=True)
     want = set(args.only or [])
 
@@ -308,6 +349,11 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             await page.locator(f"{TAG} {selector}").first.click()
             await page.wait_for_timeout(400)
 
+        async def hide_names() -> None:
+            if renames:
+                await page.evaluate(RENAME, renames)
+                await page.wait_for_timeout(300)
+
         async def shoot(name: str) -> None:
             await page.mouse.move(0, 0)  # no hover on a card
             # measured at the base height: the page is at least 100vh tall
@@ -316,6 +362,7 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             height = max(BASE_HEIGHT, min(await panel.evaluate(MEASURE), 6000))
             await page.set_viewport_size({"width": args.width, "height": height})
             await page.wait_for_timeout(500)
+            await hide_names()
             path = args.out / f"{name}.png"
             await page.screenshot(path=str(path))
             print(f"{path}  ({args.width}x{height})")
@@ -392,7 +439,7 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
 
         # the dashboard cards, on the Rooms tab as a sections view shows them
         await open_("", ".gcard")
-        for name, sections in card_sections(snap, states, room, humidifier).items():
+        for name, sections in card_sections(snap, states, args.room, humidifier).items():
             if not wanted(name):
                 continue
             await page.mouse.move(0, 0)
@@ -407,6 +454,7 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
                 {"width": max(size["width"], 320), "height": max(size["height"], 200)}
             )
             await page.wait_for_timeout(500)
+            await hide_names()
             path = args.out / f"{name}.png"
             await page.locator("#rc-cards").screenshot(path=str(path))
             print(f"{path}  ({size['width']}x{size['height']})")
