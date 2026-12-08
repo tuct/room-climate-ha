@@ -89,21 +89,32 @@ test("the room's heating, in words", () => {
   assert.match(p._heatLine(two), /1 of 2 A\/C units on/);
 });
 
-test("the editor: the area's thermostats, one main one, and its A/C units", () => {
+test("the editor: the room's thermostat and A/C units as device rows, the area's to add", () => {
   const p = panel();
   p._edit = { draft: { ...ROOM, area_id: "office" } };
-  const vt = p._edThermo(VT, true);
-  assert.match(vt, /data-thermostat="t1" checked/);
+  const vt = p._edThermo(VT);
+  assert.match(vt, /data-action="ed-dev-remove" data-kind="thermostat" data-id="t1"/);
   assert.match(vt, /Main thermostat · regulates a valve · 20\.5 °C/);
-  assert.match(vt, /In this area/);
-  const valve = p._edThermo(VALVE, false);
-  assert.match(valve, /data-thermostat="t2"  /);
-  assert.match(valve, /Offline/);
-  assert.match(p._edThermo(AC, true), /data-ac="t3" checked/);
-  assert.match(p._edThermo(AC, true), /A\/C unit/);
-  // in another room: not to be picked
-  p._edit.draft.id = "r2";
-  assert.match(p._edThermo(VT, false), /class="mem dis"/);
+  assert.match(p._edThermo(VALVE), /Offline/);
+  assert.match(p._edThermo(AC), /data-kind="ac" data-id="t3"/);
+  assert.match(p._edThermo(AC), /A\/C unit/);
+  assert.match(p._edThermo(HALL_VALVE), /<span class="tag ">Hall<\/span>/); // another area
+  // the editor: chosen ones in their group; the area's valve to add, not the hall's
+  p._edit = { draft: JSON.parse(JSON.stringify(ROOM)), addOpen: null, suggested: [] };
+  const html = p._roomEditor();
+  assert.match(html, /<div class="dgh">Heating \/ A\/C<\/div><div class="mem dev-row">/);
+  assert.match(html, /<span class="tag sug">2 thermostats<\/span>/);
+  p._edit.addOpen = "device";
+  const open = p._roomEditor();
+  assert.match(open, /<div class="mh">In Office<\/div><button role="menuitem" data-action="ed-dev-add" data-kind="thermostat" data-id="t2"><span>Office valve<\/span><span class="hint">Thermostat · instead of the main one · offline<\/span>/);
+  assert.doesNotMatch(open, /data-id="t4"/);
+  // Configuration: shown on the room page, its control later
+  p._edit.tab = "config";
+  const config = p._roomEditor();
+  assert.match(config, /Heating \/ A\/C<\/h2>/);
+  assert.match(config, /Office VT<div class="hint">Main thermostat · regulates a valve · 20\.5 °C<\/div><\/div>\s*<div class="s-control"><span class="tag">Shown on the room page<\/span>/);
+  assert.match(config, /Office AC[\s\S]*?Set on the room page/);
+  assert.match(config, /Control from this room[\s\S]*?Coming later/);
 });
 
 test("the editor saves the main thermostat and A/C units, and brings their readings", () => {

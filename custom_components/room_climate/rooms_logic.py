@@ -119,6 +119,11 @@ DEFAULT_WARM = (0, 1, 2, 3)  # per level 1-4
 LEVELS_THRESHOLDS = "thresholds"  # the room's own, per type
 LEVELS_AQI = "aqi"  # the US AQI's categories, see AQI_THRESHOLDS
 LEVELS_FROM = (LEVELS_THRESHOLDS, LEVELS_AQI)
+# the room's AQI: calculated from PM2.5 and PM10 (US EPA), or the purifiers'
+# own AQI index; on the AQI's categories it alone rates the air
+AQI_FROM_CALCULATED = "calculated"
+AQI_FROM_INDEX = "index"
+AQI_FROM = (AQI_FROM_CALCULATED, AQI_FROM_INDEX)
 
 # how the sensors of one type make one value
 COMBINE_MAX = "max"
@@ -244,6 +249,7 @@ class RoomConfig:
         default_factory=lambda: dict(DEFAULT_THRESHOLDS)
     )
     levels_from: str = LEVELS_THRESHOLDS
+    aqi_from: str = AQI_FROM_CALCULATED
     rise: Rise = Rise()
     hold_min: int = 2
     turn_on: bool = True
@@ -304,6 +310,7 @@ class RoomConfig:
             "combine": dict(self.combine),
             "thresholds": {t: list(self.thresholds[t]) for t in THRESHOLD_TYPES},
             "levels_from": self.levels_from,
+            "aqi_from": self.aqi_from,
             "rise": {
                 "enabled": self.rise.enabled,
                 "pm25": self.rise.pm25,
@@ -586,6 +593,7 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
             data.get("thresholds"), group="purifiers" not in data and "members" in data
         ),
         levels_from=_choice(data, "levels_from", LEVELS_THRESHOLDS, LEVELS_FROM),
+        aqi_from=_choice(data, "aqi_from", AQI_FROM_CALCULATED, AQI_FROM),
         rise=Rise(
             enabled=_bool(rise, "enabled", True),
             pm25=_number(rise, "pm25", Rise.pm25),
@@ -833,6 +841,22 @@ def _sensor_levels(config: RoomConfig, readings: Iterable[Reading]) -> dict[str,
     }
 
 
+def _rated(config: RoomConfig, types: list[TypeValue]) -> list[TypeValue]:
+    """The types that rate the air.
+
+    On the room's thresholds every air type. On the US AQI's categories only
+    the room AQI's source: PM2.5 and PM10 (calculated) or the purifiers' AQI
+    index, the other one while the room has no value of it.
+    """
+    if config.levels_from != LEVELS_AQI:
+        return types
+    calculated = [t for t in types if t.type in AQI_THRESHOLDS]
+    index = [t for t in types if t.type == AQI]
+    if config.aqi_from == AQI_FROM_INDEX:
+        return index or calculated
+    return calculated or index
+
+
 def _worst(values: Iterable[TypeValue]) -> TypeValue | None:
     worst: TypeValue | None = None
     for value in values:
@@ -908,7 +932,7 @@ def air_quality(config: RoomConfig, readings: Iterable[Reading]) -> AirQuality:
     """
     readings = list(readings)
     types = type_values(config, readings)
-    worst = _worst(types)
+    worst = _worst(_rated(config, types))
     return AirQuality(
         level=worst.level if worst else None,  # set: _worst skips types without one
         worst=worst,
@@ -920,11 +944,11 @@ def air_quality(config: RoomConfig, readings: Iterable[Reading]) -> AirQuality:
 def evaluate(config: RoomConfig, readings: Iterable[Reading], history: History) -> Evaluation:
     """The level the sensors ask for (Auto), in the room's profile.
 
-    Rising fast counts as hazardous: level 5, in Quiet 4.
+    Rising fast counts as hazardous: level 5.
     """
     readings = list(readings)
     types = type_values(config, readings)
-    worst = _worst(types)
+    worst = _worst(_rated(config, types))
     rising: Reading | None = None
     if config.rise.enabled:
         rising = next(

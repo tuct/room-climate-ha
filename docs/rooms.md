@@ -10,8 +10,9 @@ restart. They replace the purifier groups of 0.1.0.
 * **Devices:** the purifiers and humidifiers of the area are offered; you pick
   the ones the room runs. That is every purifier on the device list: ours, the
   ones a profile found (VeSync) and the ones mapped by hand, with their
-  sensors. A humidifier can also be any `switch` or `humidifier` entity, for
-  example a smart plug: it is switched on and off.
+  sensors. *Add device* lists the area's first, then those of other areas
+  (not the ones in another room). A humidifier can also be any `switch` or
+  `humidifier` entity, for example a smart plug: it is switched on and off.
 * **Sensors:** each device brings its own, the area's temperature and
   humidity sensors are suggested, and you can add any other: PM1, PM2.5,
   PM10, AQI, temperature, humidity, pressure, CO₂ or VOC. *Add sensor* lists
@@ -19,8 +20,15 @@ restart. They replace the purifier groups of 0.1.0.
   by name, entity, area or device, or pick a type. A VOC index usually has no
   VOC device class (none, or AQI on Sensirion's): it is found by `voc` or
   `tvoc` in its name, unless that says it is a level or an air quality. A
-  purifier's TVOC is its VOC. Only sensors with a value count. Several sensors of one type are combined into one value: the
-  highest, average, median or lowest.
+  purifier's TVOC is its VOC. Only sensors with a value count. Several
+  sensors of one type are combined into one value: the highest, average,
+  median or lowest. CO₂ is shown with its band (very good below 800 ppm,
+  good to 999, moderate to 1399, poor to 1999, unhealthy from 2000) and VOC
+  with its value only; neither changes the air quality yet.
+* **Room AQI:** the US AQI (EPA 2024) of the room's PM2.5 and PM10, the
+  higher of the two, over 10 minutes. With the levels on the AQI categories,
+  *Room AQI from* (in the editor) picks what rates the air: this calculated
+  AQI or the AQI index of the room's sensors, where it has both.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
 * **Windows and presence:** the area's window, door and presence sensors are
@@ -38,11 +46,11 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
   1 *Good*, 2 *Moderate*, 3 *Bad*, 4 *Hazardous*. Each PM type gives one, on
   the room's thresholds or on the US AQI (set in the editor); a purifier's own
   AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
-  quality. It is the same in every mode, and with the room off.
+  quality; on the US AQI, the types of the room's AQI source only. It is the same in every mode, and with the room off.
 * **The level:** what the purifiers do about it, 1 to 5: 1 for very good
   air up to 5 for hazardous, the same in every profile. It goes up at once
-  and down one step per hold time (2 minutes); a fast rise in PM2.5 counts
-  as hazardous.
+  and down one step per hold time (2 minutes); a fast rise in PM2.5 runs
+  level 5.
 * **Each purifier its own range:** a lowest step (Off, Sleep or a speed) and
   a highest speed. The profile sets how far up it goes: *Fast* to the
   highest, *Normal* one speed below, *Quiet* two below (never below speed 1)
@@ -148,9 +156,17 @@ Last, folded at first:
   the spread (min, average, max). A tile opens the list of its sensors, with
   which of them count right now.
 
-*Edit room* opens the editor: the area, the devices,
-the sensors and how they combine, the air quality and humidity settings, and
-what the room would do right now.
+*Edit room* opens the editor, with what the room would do right now beside
+it on both tabs:
+
+* **Setup:** the name and area, the devices (purifiers, humidifiers,
+  thermostats; added from a menu, removed with ×) and the sensors in two
+  cards, climate and air quality, each with its own *Add sensor*. Each type
+  lists its sensors with their area and value, how they combine and the
+  room's value. Windows and presence have their own card.
+* **Configuration:** the room's AQI source, the purifiers' profile settings
+  and levels, the humidifiers' levels and warm mist, and the heating. The
+  humidity target is set on the room's page, in Auto.
 
 ## Entities
 
