@@ -26,9 +26,9 @@ restart. They replace the purifier groups of 0.1.0.
   good to 999, moderate to 1399, poor to 1999, unhealthy from 2000) and VOC
   with its value only; neither changes the air quality yet.
 * **Room AQI:** the US AQI (EPA 2024) of the room's PM2.5 and PM10, the
-  higher of the two, over 10 minutes. With the levels on the AQI categories,
-  *Room AQI from* (in the editor) picks what rates the air: this calculated
-  AQI or the AQI index of the room's sensors, where it has both.
+  higher of the two, over 10 minutes. *Room AQI from* (in the editor) picks
+  what rates the room's air, where it has both: the particles (*Calculated*)
+  or the AQI index of its sensors. Without a value of it, the other one.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
 * **Windows and presence:** the area's window, door and presence sensors are
@@ -46,7 +46,8 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
   1 *Good*, 2 *Moderate*, 3 *Bad*, 4 *Hazardous*. Each PM type gives one, on
   the room's thresholds or on the US AQI (set in the editor); a purifier's own
   AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
-  quality; on the US AQI, the types of the room's AQI source only. It is the same in every mode, and with the room off.
+  quality, of the room's AQI source only: the particles (PM2.5 and PM10 on
+  the US AQI) or the AQI index. It is the same in every mode, and with the room off.
 * **The level:** what the purifiers do about it, 1 to 5: 1 for very good
   air up to 5 for hazardous, the same in every profile. It goes up at once
   and down one step per hold time (2 minutes); a fast rise in PM2.5 runs
@@ -139,8 +140,8 @@ A room's page starts with three cards, each with its value large:
 * **Temperature:** with the heating's state, the main thermostat's target and
   the pressure, where the room has them.
 * **Humidity:** with the humidifiers' level, their mode and the target.
-* **Air quality:** its word on five segments, the purifiers' level and their
-  mode.
+* **Air quality:** its word on five segments, what rates it (*Room AQI 66 ·
+  Moderate* or *AQI index*), the purifiers' level and their mode.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the

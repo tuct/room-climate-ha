@@ -354,14 +354,14 @@ def test_worst_type_wins() -> None:
         config,
         [
             Reading("sensor.a", PM25, 20),  # good
-            Reading("sensor.b", AQI, 3),  # moderate
-            Reading("sensor.c", PM10, None),  # skipped
+            Reading("sensor.b", PM10, 200),  # moderate
+            Reading("sensor.c", PM1, None),  # skipped
         ],
         0,
     )
     assert keeper.level == 3
     assert result.worst is not None
-    assert result.worst.type == AQI
+    assert result.worst.type == PM10
     assert result.worst.top == "sensor.b"
     assert result.levels == {"sensor.a": 1, "sensor.b": 2}
     assert result.usable == 2
@@ -455,7 +455,7 @@ def test_release_then_auto_takes_the_level_at_once() -> None:
 
 def test_air_quality() -> None:
     """The worst type on the room's thresholds, 0 very good to 4 hazardous."""
-    config = _config()
+    config = _config(aqi_from=AQI_FROM_INDEX)
     quality = air_quality(
         config,
         [
@@ -503,7 +503,7 @@ def test_levels_from_the_aqi() -> None:
 
 
 def test_the_room_aqi_source_rates_the_air_on_the_aqi() -> None:
-    """On the AQI's categories only the room AQI's source counts; on thresholds all types."""
+    """Only the room AQI's source rates the air, on the AQI's categories and on thresholds."""
     readings = [
         Reading("sensor.pm25", PM25, 40),  # AQI: unhealthy for sensitive groups, moderate
         Reading("sensor.pm1", PM1, 200),  # own thresholds: hazardous
@@ -518,8 +518,10 @@ def test_the_room_aqi_source_rates_the_air_on_the_aqi() -> None:
     # without a value of its source, the other one
     assert air_quality(index, readings[:2]).level == 2
     assert air_quality(calculated, readings[2:]).level == 3
-    # on the room's thresholds every type: PM1 is hazardous
-    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings).level == 4
+    # on the room's thresholds every particle type: PM1 is hazardous
+    assert air_quality(_config(), readings).level == 4
+    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings).level == 3
+    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings[:2]).level == 4
     assert parse_config(index.as_dict()) == index
     with pytest.raises(RoomError):
         parse_config({**index.as_dict(), "aqi_from": "x"})

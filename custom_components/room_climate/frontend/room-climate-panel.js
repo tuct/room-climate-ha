@@ -2585,7 +2585,31 @@ class RoomClimatePanel extends HTMLElement {
     return chips.length ? `<div class="rc-flags">${chips.join("")}</div>` : "";
   }
 
-  // the room's AQI as a badge: AQI 42 · Good
+  // the room's AQI from the source it rates its air on ("Room AQI from"):
+  // calculated from its particles, or the AQI index of its sensors; the
+  // other one while it has no value of that one
+  _roomAqi(r) {
+    const st = r.state || {};
+    const index = st.values?.aqi;
+    const hasIndex = index?.value != null;
+    const hasCalc = !!st.aqi || ["pm1", "pm25", "pm10"].some((t) => st.values?.[t]?.value != null);
+    const source = r.aqi_from === "index" ? (hasIndex ? "index" : "calculated") : hasCalc ? "calculated" : "index";
+    if (source === "index")
+      return hasIndex ? { source, level: index.level, value: index.value, sensors: index.sensors?.length || 0 } : null;
+    return st.aqi ? { source, aqi: st.aqi } : null;
+  }
+
+  // the room's AQI as a badge: AQI 42 · Good, or the AQI index's word
+  _roomAqiBadge(r) {
+    const a = this._roomAqi(r);
+    if (a?.source === "index")
+      return a.level == null
+        ? ""
+        : `<span class="aqi-pill" title="AQI index of the room's sensors"><i class="q${a.level}"></i>${esc(airWord(a.level))}</span>`;
+    return this._aqiBadge(a?.aqi);
+  }
+
+  // the room's calculated AQI as a badge: AQI 42 · Good
   _aqiBadge(aqi) {
     if (!aqi) return "";
     const cat = AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good;
@@ -2673,7 +2697,7 @@ class RoomClimatePanel extends HTMLElement {
           <a class="gc-name" href="${esc(path)}" data-action="navigate" data-path="${esc(path)}">${esc(r.name)}</a>
           <div class="hint">${esc(counts.join(" · "))}</div>
         </div>
-        ${this._aqiBadge(st.aqi)}
+        ${this._roomAqiBadge(r)}
       </div>
       ${noArea}
       ${this._roomFlags(r)}
@@ -2839,7 +2863,7 @@ class RoomClimatePanel extends HTMLElement {
         quality != null ? `Air quality ${word}, ${quality + 1} of 5` : word,
       )}">${segs}</span><span class="rt-word">${
         quality != null ? `<i class="gd-dot q${quality}"></i>` : ""
-      }${esc(word)}</span></span>`;
+      }${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
       const mode = this._aqMode(r);
       const body = r.purifiers.length
         ? row(
@@ -2853,6 +2877,22 @@ class RoomClimatePanel extends HTMLElement {
       cards.push(card("Air quality", value, body, r.purifiers.length ? this._aqSegs(r, true) : ""));
     }
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
+  }
+
+  // under the room page's air quality: what rates it
+  _aqiSourceLine(r) {
+    const a = this._roomAqi(r);
+    if (!a) return "";
+    if (a.source === "index") {
+      const value = a.value > 4 ? ` ${formatNumber(Math.round(a.value))}` : "";
+      return `<span class="rt-src" title="The room's air quality comes from the AQI index${
+        a.sensors > 1 ? ` of ${a.sensors} sensors` : ""
+      } (Room AQI from, in the editor)">AQI index${esc(value)}</span>`;
+    }
+    const cat = AQI_CATEGORIES[a.aqi.category] || AQI_CATEGORIES.good;
+    return `<span class="rt-src" title="Calculated from ${esc(
+      POLLUTANTS[a.aqi.main_pollutant] || "PM2.5",
+    )}, 10-minute average (Room AQI from, in the editor)">Room AQI ${esc(a.aqi.value)} · ${esc(cat.label)}</span>`;
   }
 
   // a card that folds: Devices and Sensors on the room page
@@ -3627,7 +3667,7 @@ class RoomClimatePanel extends HTMLElement {
         : `<span class="tag">${calc ? "Calculated" : index ? "AQI index" : "No AQI"}</span>`;
     const hint =
       calc && index
-        ? "Calculated from PM2.5 and PM10 (US EPA), or the purifiers' own AQI index. It alone rates the air when the air quality comes from the US AQI."
+        ? "Calculated from the particles (US EPA for PM2.5 and PM10), or the AQI index of the room's sensors. It alone rates the room's air, on its page and for the purifiers."
         : calc || index
           ? "The one source this room has."
           : "Needs a PM2.5 or PM10 sensor, or a purifier's AQI index.";
@@ -3712,7 +3752,7 @@ class RoomClimatePanel extends HTMLElement {
           x.value,
         )}</b></span>${unit ? `<span class="nu">${esc(unit)}</span>` : ""}</span>`;
       }
-      return `<div class="stype${sub ? " sub" : ""}">${sensorIcon(t)}<div class="stype-label">${esc(info.label)}<div class="hint">${esc(
+      return `<div class="stype${sub ? " ptype" : ""}">${sensorIcon(t)}<div class="stype-label">${esc(info.label)}<div class="hint">${esc(
         info.unit,
       )}</div>${t === "aqi" && aqiUsed === "index" ? roomAqiTag : ""}</div>
         <div class="stype-chips">${chips || `<span class="hint">None: this type is not used</span>`}</div>
@@ -3722,12 +3762,12 @@ class RoomClimatePanel extends HTMLElement {
     const aqi = e.preview?.aqi;
     const cat = aqi ? AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good : null;
     const pmFrom = ["pm25", "pm10"].filter((t) => shown.some((s) => s.type === t)).map((t) => SENSOR_TYPE_INFO[t].label);
-    const calcRow = `<div class="stype sub calc">${sensorIcon("aqi")}<div class="stype-label">Room AQI<div class="hint">calculated</div>${
+    const calcRow = `<div class="stype ptype calc">${sensorIcon("aqi")}<div class="stype-label">Room AQI<div class="hint">calculated</div>${
       aqiUsed === "calculated" ? roomAqiTag : ""
     }</div>
       <div class="stype-chips"><span class="hint">${
         pmFrom.length ? `From ${esc(pmFrom.join(" and "))} (US EPA), over 10 minutes.` : "Needs PM2.5 or PM10."
-      } It rates the air when the air quality comes from the US AQI.</span></div>
+}${aqiUsed === "calculated" ? " The particles rate the room's air." : ""}</span></div>
       <div class="stype-end"><span class="nv below word"><span class="nvv">${
         cat ? `<i class="gd-dot" style="background: ${cat.color}"></i>` : ""
       }<b>${esc(cat ? cat.label : "—")}</b></span></span></div></div>`;
@@ -3760,7 +3800,7 @@ class RoomClimatePanel extends HTMLElement {
       card(
         "air",
         "Sensors · Air quality",
-        "The worst particle type, or a purifier's AQI index, is the room's air quality. VOC and CO₂ are shown only.",
+        "The Room AQI's source rates the air: the worst particle type, or the AQI index. VOC and CO₂ are shown only.",
         `${particles}${["pm25", "pm1", "pm10"].map((t) => row(t, true)).join("")}${calcRow}${["aqi", "voc", "co2"]
           .map((t) => row(t))
           .join("")}`,
@@ -7063,6 +7103,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .aqi-pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px;
   font-size: 12px; white-space: nowrap; background: var(--lv-track); }
 .aqi-pill i { width: 9px; height: 9px; border-radius: 50%; }
+.aqi-pill i.q0 { background: var(--lv-q0); } .aqi-pill i.q1 { background: var(--lv-q1); }
+.aqi-pill i.q2 { background: var(--lv-q2); } .aqi-pill i.q3 { background: var(--lv-q3); }
+.aqi-pill i.q4 { background: var(--lv-q4); }
 .rc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .rc-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 .rc-flags .chip { padding: 2px 10px; }
@@ -7237,8 +7280,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .menu.inline { position: static; width: auto; max-width: 440px; max-height: none; box-shadow: none; }
 .grp .gi.heat { background: color-mix(in srgb, var(--lv-temp) 16%, transparent); color: var(--lv-temp); }
 .stype > .st-ico { margin-top: 2px; }
-.stype.sub { border-top-style: dashed; }
-.stype.sub > .st-ico { visibility: hidden; }
+.stype.ptype { border-top-style: dashed; }
+.stype.ptype > .st-ico { visibility: hidden; }
 .stype.pgh { align-items: center; padding-bottom: 6px; }
 .pgh-t { font-size: 14px; font-weight: 500; }
 .stype.calc { background: color-mix(in srgb, var(--primary-color) 5%, transparent); }
@@ -7329,6 +7372,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rt-segs i.q2 { background: var(--lv-q2); } .rt-segs i.q3 { background: var(--lv-q3); }
 .rt-segs i.q4 { background: var(--lv-q4); }
 .rt-segs i.dim { opacity: 0.22; }
+.rt-src { margin-top: -12px; font-size: 12px; color: var(--secondary-text-color); align-self: flex-start; }
 .rt-word { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
 .rt-row { display: flex; align-items: center; gap: 12px; min-height: 40px; }
 .rt-ico { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;

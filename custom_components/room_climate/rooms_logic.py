@@ -842,15 +842,16 @@ def _sensor_levels(config: RoomConfig, readings: Iterable[Reading]) -> dict[str,
 
 
 def _rated(config: RoomConfig, types: list[TypeValue]) -> list[TypeValue]:
-    """The types that rate the air.
+    """The types that rate the air: the room AQI's source.
 
-    On the room's thresholds every air type. On the US AQI's categories only
-    the room AQI's source: PM2.5 and PM10 (calculated) or the purifiers' AQI
-    index, the other one while the room has no value of it.
+    Calculated: the particles, all of them on the room's thresholds, PM2.5
+    and PM10 on the US AQI's categories. Index: the AQI index of the room's
+    sensors. The other one while the room has no value of its source.
     """
-    if config.levels_from != LEVELS_AQI:
-        return types
-    calculated = [t for t in types if t.type in AQI_THRESHOLDS]
+    if config.levels_from == LEVELS_AQI:
+        calculated = [t for t in types if t.type in AQI_THRESHOLDS]
+    else:
+        calculated = [t for t in types if t.type != AQI]
     index = [t for t in types if t.type == AQI]
     if config.aqi_from == AQI_FROM_INDEX:
         return index or calculated
