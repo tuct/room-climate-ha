@@ -481,6 +481,8 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
             "id": room_id,
             "name": manager.room_name(config),
             "area_id": config.area_id,
+            # where the room's AQI comes from: "calculated" or "index"
+            "aqi_from": config.aqi_from,
             "purifiers": list(config.purifiers),
             "humidifiers": list(config.humidifiers),
             "entities": room_entities(manager.hass, room_id),
