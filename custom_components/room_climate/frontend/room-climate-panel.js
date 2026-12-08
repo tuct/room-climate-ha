@@ -2235,6 +2235,29 @@ class RoomClimatePanel extends HTMLElement {
     return `Mist ${Math.round((Number(st.attributes.percentage) || 0) / step)}`;
   }
 
+  // the purifiers' speeds as bars, of the one with the most speeds: the speed
+  // it runs at for the room's level filled, the ones its profile never reaches
+  // (Normal's highest, Quiet's two highest) light
+  _speedBars(purifiers, mode, level, ranges) {
+    const p = purifiers
+      .map((m) => this._purifier(m))
+      .filter(Boolean)
+      .sort((a, b) => (b.speeds || 4) - (a.speeds || 4))[0] || { speeds: 4 };
+    const rng = ranges?.[p.entity_id] || {};
+    const count = Math.max(1, p.speeds || 4);
+    const profile = PROFILE_TOPS[mode] ? mode : "fast";
+    const { high } = memberRange(p, rng, { drop: PROFILE_DROP[profile] || 0 });
+    const step = mode === "off" || !level ? null : purifierStep(level, p, rng, profile);
+    const speed = typeof step === "number" ? step : 0;
+    const bars = Array.from(
+      { length: count },
+      (_, i) => `<i${i < speed ? ' class="f"' : i >= high ? ' class="cap"' : ""}></i>`,
+    ).join("");
+    const now = step == null ? "Not running" : step === "sleep" ? "Sleep" : step === "off" ? "Off" : `Speed ${speed} of ${count}`;
+    const top = high < count ? `, ${AQ_WORDS[profile]} up to ${high}` : "";
+    return `<span class="lvl" role="img" aria-label="${esc(now + top)}">${bars}</span>`;
+  }
+
   _levelBars(level, max, cls = "f") {
     const bars = Array.from({ length: max }, (_, i) => `<i${i < level ? ` class="${cls}"` : ""}></i>`).join("");
     return `<span class="lvl" role="img" aria-label="${level ? `Level ${level} of ${max}` : "Not running"}">${bars}</span>`;
@@ -2541,7 +2564,7 @@ class RoomClimatePanel extends HTMLElement {
             st.air_quality != null
               ? ` · <i class="gd-dot q${st.air_quality}"></i> ${esc(AIR_WORDS[st.air_quality])}`
               : ""
-          }</span>${this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL)}</div>
+          }</span>${this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds)}</div>
           ${this._aqSegs(r, true)}
         </div>`
       : "";
@@ -2765,7 +2788,7 @@ class RoomClimatePanel extends HTMLElement {
             "purifier",
             "air",
             r.purifiers.length > 1 ? "Purifiers" : "Purifier",
-            this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL),
+            this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds),
             mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
           )
         : row("purifier", "air", "Sensors", "No purifier in this room");
@@ -3990,7 +4013,7 @@ class RoomClimatePanel extends HTMLElement {
           return `<div class="now-row"><span>${esc(pur?.title || m.entity_id)}</span><b>${esc(target)}</b></div>`;
         })
         .join("");
-      air = `<div class="now-title"><span>${esc(title)}</span>${this._levelBars(level, MAX_LEVEL)}</div>
+      air = `<div class="now-title"><span>${esc(title)}</span>${this._speedBars(purifiers, aqMode, level, d.member_speeds)}</div>
         <div class="now-reason">${esc(reason)}</div>
         ${p.air_quality != null ? `<div class="now-row"><span>Air quality</span><b><i class="gd-dot q${p.air_quality}"></i> ${esc(AIR_WORDS[p.air_quality])}</b></div>` : ""}
         ${p.aqi ? `<div class="now-row"><span>Room AQI</span><b>${esc(p.aqi.value)} · ${esc((AQI_CATEGORIES[p.aqi.category] || AQI_CATEGORIES.good).label)}</b></div>` : ""}
@@ -6809,6 +6832,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lvl i { width: 22px; height: 8px; border-radius: 2px; background: var(--divider-color); }
 .lvl i.f { background: var(--primary-color); }
 .lvl i.h { background: var(--lv-hum); }
+.lvl i.cap { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
 /* rooms */
 .rc-icon { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;
   justify-content: center; background: var(--lv-track); color: var(--secondary-text-color); }
