@@ -88,9 +88,14 @@ def voc_by_name(device_class: str | None, *names: str | None) -> bool:
 
 PRESENCE_HOLD_MAX = 240  # minutes
 # an open window: the room's temperature this many °C lower within this many
-# minutes (fixed; only how long it stays open can be set)
+# minutes; it stays open while the temperature keeps falling
 WINDOW_DROP = 1.0
 WINDOW_DROP_MIN = 5
+# closed again: the temperature up this far from its lowest, or not lower by
+# WINDOW_FALL for WINDOW_STABLE_MIN minutes
+WINDOW_RISE = 0.3
+WINDOW_FALL = 0.1
+WINDOW_STABLE_MIN = 5
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -231,11 +236,10 @@ class WindowDetect:
     """An open window from a quick drop of the room's temperature.
 
     Open once the temperature falls WINDOW_DROP °C within WINDOW_DROP_MIN
-    minutes, for `keep_min` minutes.
+    minutes; closed once it is stable or rises again. Nothing to set.
     """
 
     enabled: bool = False
-    keep_min: int = 5
 
 
 @dataclass(frozen=True)
@@ -299,7 +303,7 @@ class RoomConfig:
     hum_respect_manual: bool = True
     hum_manual_pause_min: int = 30
     # presence: still occupied this long after the last sensor went off
-    presence_hold_min: int = 0
+    presence_hold_min: int = 1
     # an open window from a quick drop of the temperature
     window_detect: WindowDetect = WindowDetect()
     # heating, shown only: the main thermostat and the A/C units (device ids)
@@ -362,10 +366,7 @@ class RoomConfig:
             "hum_respect_manual": self.hum_respect_manual,
             "hum_manual_pause_min": self.hum_manual_pause_min,
             "presence_hold_min": self.presence_hold_min,
-            "window_detect": {
-                "enabled": self.window_detect.enabled,
-                "keep_min": self.window_detect.keep_min,
-            },
+            "window_detect": {"enabled": self.window_detect.enabled},
             "thermostat": self.thermostat,
             "ac_units": list(self.ac_units),
         }
@@ -651,11 +652,10 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_turn_on=_bool(data, "hum_turn_on", True),
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
-        presence_hold_min=_int(data, "presence_hold_min", 0, 0, PRESENCE_HOLD_MAX),
+        presence_hold_min=_int(data, "presence_hold_min", 1, 0, PRESENCE_HOLD_MAX),
         window_detect=WindowDetect(
+            # earlier settings (drop, window_min, max_min, keep_min) are dropped
             enabled=_bool(detect, "enabled", False),
-            # earlier settings (drop, window_min, max_min) are dropped
-            keep_min=_int(detect, "keep_min", WindowDetect.keep_min, 1, 240),
         ),
         thermostat=thermostat,
         ac_units=tuple(a for a in _entity_ids(data.get("ac_units"), "ac_units") if a != thermostat),
@@ -1247,8 +1247,9 @@ class WindowDetector:
 
     The temperature over the last WINDOW_DROP_MIN minutes: once it is
     WINDOW_DROP below the highest of them, the window is open. It stays open
-    `keep_min` minutes, then closes; the drop has to happen again to open it
-    again.
+    while the temperature keeps falling, and closes once it is WINDOW_RISE
+    above its lowest, or has not fallen WINDOW_FALL further for
+    WINDOW_STABLE_MIN minutes; the drop has to happen again to open it again.
     """
 
     def __init__(self) -> None:
@@ -1257,6 +1258,7 @@ class WindowDetector:
         self._since: float | None = None
         self._peak: float | None = None
         self._lowest: float | None = None
+        self._fell: float | None = None  # when it last fell further
         self.state = DetectedWindow(None)
 
     def reset(self) -> None:
@@ -1277,11 +1279,17 @@ class WindowDetector:
             peak = max(v for _, v in samples)
             if peak - temperature >= WINDOW_DROP - 1e-9:
                 self._since, self._peak, self._lowest = now, peak, temperature
+                self._fell = now
         else:
+            if temperature <= self._lowest - WINDOW_FALL + 1e-9:
+                self._fell = now
             self._lowest = min(self._lowest, temperature)
-            if now - self._since >= detect.keep_min * 60:
+            if (
+                temperature >= self._lowest + WINDOW_RISE - 1e-9
+                or now - self._fell >= WINDOW_STABLE_MIN * 60
+            ):
                 # closed: the drop has to happen again
-                self._since = self._peak = self._lowest = None
+                self._since = self._peak = self._lowest = self._fell = None
                 samples.clear()
                 samples.append((now, temperature))
         if self._since is None:

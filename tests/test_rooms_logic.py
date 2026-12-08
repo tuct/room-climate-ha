@@ -727,7 +727,7 @@ def test_window_and_presence_sensors_are_saved() -> None:
     assert config.presence_hold_min == 5
     assert WINDOW not in config.combine
     assert parse_config(config.as_dict()) == config
-    assert _config().presence_hold_min == 0
+    assert _config().presence_hold_min == 1
     # not a number: no value of its own among the combined types
     assert type_values(config, [Reading("binary_sensor.window", WINDOW, None)]) == []
 
@@ -761,20 +761,17 @@ def test_window_state() -> None:
 
 
 def test_window_detect_is_saved() -> None:
-    """Off by default; how long it stays open is kept; earlier settings are dropped."""
+    """Off by default, nothing else to set; earlier settings are dropped."""
     assert _config().window_detect == WindowDetect()
-    assert WindowDetect().keep_min == 5
-    config = _config(window_detect={"enabled": True, "keep_min": 10})
-    assert config.window_detect == WindowDetect(True, 10)
+    config = _config(window_detect={"enabled": True})
+    assert config.window_detect == WindowDetect(True)
     assert parse_config(config.as_dict()) == config
-    old = _config(window_detect={"enabled": True, "drop": 1.5, "window_min": 3, "max_min": 20})
-    assert old.window_detect == WindowDetect(True, 5)
+    assert config.as_dict()["window_detect"] == {"enabled": True}
+    old = _config(window_detect={"enabled": True, "drop": 1.5, "max_min": 20, "keep_min": 9})
+    assert old.window_detect == WindowDetect(True)
 
 
-@pytest.mark.parametrize(
-    "detect",
-    ["x", {"keep_min": 0}, {"keep_min": 241}, {"enabled": "yes"}],
-)
+@pytest.mark.parametrize("detect", ["x", {"enabled": "yes"}])
 def test_window_detect_rejects(detect: object) -> None:
     with pytest.raises(RoomError) as err:
         _config(window_detect=detect)
@@ -782,8 +779,8 @@ def test_window_detect_rejects(detect: object) -> None:
 
 
 def test_window_detector() -> None:
-    """Open on a drop of 1 °C within 5 minutes; closed after the time it is kept."""
-    detect = WindowDetect(True, keep_min=5)
+    """Open on a quick fall; closed once the temperature is stable or rises again."""
+    detect = WindowDetect(True)
     w = WindowDetector()
     assert w.state == DetectedWindow(None)
     assert w.step(None, 0, detect).open is None
@@ -797,20 +794,20 @@ def test_window_detector() -> None:
     state = w.step(18.0, now + 2 * MIN, detect)
     # from 19.5, the value when the window began
     assert state == DetectedWindow(True, now + 2 * MIN, 1.5)
-    # open for 5 minutes, also while it warms up; the drop counts to its lowest
-    assert w.step(17.2, now + 4 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
-    assert w.step(18.5, now + 6 * MIN, detect).open is True
-    assert w.step(18.5, now + 7 * MIN, detect) == DetectedWindow(False)
+    # open while it keeps falling, however long
+    assert w.step(17.2, now + 6 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
+    assert w.step(17.1, now + 10 * MIN, detect).open is True
+    assert w.step(17.0, now + 14 * MIN, detect).open is True
+    # stable: not 0.1 lower for 5 minutes, a little up and down included
+    assert w.step(17.1, now + 16 * MIN, detect).open is True
+    assert w.step(17.0, now + 18 * MIN, detect).open is True
+    assert w.step(17.0, now + 19 * MIN, detect) == DetectedWindow(False)
     # the drop has to happen again
-    assert w.step(18.4, now + 8 * MIN, detect).open is False
-    assert w.step(17.4, now + 10 * MIN, detect).open is True
-    # kept longer when set so
-    w.reset()
-    longer = WindowDetect(True, keep_min=30)
-    w.step(21.0, 0, longer)
-    w.step(19.9, MIN, longer)
-    assert w.step(19.9, 30 * MIN, longer).open is True
-    assert w.step(19.9, 31 * MIN, longer).open is False
+    assert w.step(16.9, now + 20 * MIN, detect).open is False
+    assert w.step(15.9, now + 22 * MIN, detect).open is True
+    # and it closes once it rises 0.3 from its lowest
+    assert w.step(16.1, now + 23 * MIN, detect).open is True
+    assert w.step(16.2, now + 24 * MIN, detect) == DetectedWindow(False)
     w.reset()
     assert w.state == DetectedWindow(None)
 
