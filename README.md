@@ -10,7 +10,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.2.0, any device, thermostats and A/C.** Levoit units running the
+**Status: 0.3.0, rooms as designed: one Room AQI, new pages and cards.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -43,8 +43,18 @@ only it does: putting Levoit units on ESPHome and updating them.
     Smart Home rooms); a room shows what its heating does and controls its
     A/C units (power, mode, target). Windows and presence show on the room.
     See [Rooms](docs/rooms.md#heating).
-  - One Room AQI, calculated or from the AQI index, shown as a word
-    everywhere; Quiet, Normal and Fast turn it into a level from 1 to 5.
+  - Air quality from 0 (very good) to 4 (hazardous); Quiet, Normal and Fast
+    turn it into a level from 1 to 5.
+- **0.3.0: rooms as designed.**
+  - One Room AQI, calculated from the particles or from the AQI index, shown
+    as a word everywhere and what the purifiers run on. Quiet, Normal and
+    Fast cap each purifier's top speed.
+  - A room's page with temperature, humidity and air quality on top, its
+    devices as cards and its sensors as tiles; the editor in two tabs, with
+    a sensor picker by type (VOC too).
+  - Room cards in three sizes, with a block each for heating, humidifiers
+    and purifiers. Open windows detected from a quick drop of the
+    temperature. A Mappings tab for profiles and mapped devices.
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
