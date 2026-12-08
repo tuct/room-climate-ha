@@ -563,15 +563,23 @@ const esc = (value) =>
 
 // a reading as a small tile: its type's icon, the value with its unit under
 // it; below, its name with its air quality's dot (`dot`, 0-4) and an optional
-// last line (`range`). A word (an AQI) is shown smaller, never a number.
+// last line (`range`). A word (an AQI) is never a number: it is too wide
+// beside the icon, so it takes the bottom line with its dot ("● Good") and
+// the name goes up beside the icon.
 const stile = (type, value, unit, label, { dot = null, range = null, title = "", off = false } = {}) => {
   const word = typeof value === "string" && /[a-z]/i.test(value) && value !== "—";
-  return `<div class="stile${off ? " off" : ""}"${title ? ` title="${esc(title)}"` : ""}><span class="stile-top">${sensorIcon(
+  const dotHtml = dot != null ? `<i class="gd-dot q${dot}" title="${esc(airWord(dot))}"></i>` : "";
+  const last = range != null ? `<span class="stile-range">${esc(range)}</span>` : "";
+  const attrs = `${title ? ` title="${esc(title)}"` : ""}`;
+  if (word)
+    return `<div class="stile word${off ? " off" : ""}"${attrs}><span class="stile-top">${sensorIcon(type)}<span class="stile-lbl">${esc(
+      label,
+    )}</span></span>
+    <span class="stile-nl">${dotHtml}<b class="stile-word" title="${esc(value)}">${esc(value)}</b></span>${last}</div>`;
+  return `<div class="stile${off ? " off" : ""}"${attrs}><span class="stile-top">${sensorIcon(
     type,
-  )}<span class="stile-val${word ? " word" : ""}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span></span>
-    <span class="stile-nl"><span class="stile-lbl">${esc(label)}</span>${
-      dot != null ? `<i class="gd-dot q${dot}" title="${esc(airWord(dot))}"></i>` : ""
-    }</span>${range != null ? `<span class="stile-range">${esc(range)}</span>` : ""}</div>`;
+  )}<span class="stile-val"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span></span>
+    <span class="stile-nl"><span class="stile-lbl">${esc(label)}</span>${dotHtml}</span>${last}</div>`;
 };
 // PM2.5's dot on the room cards: fixed cut-offs (12, 35, 55 µg/m³), not the room's own
 const pm25Dot = (v) => (v == null ? null : v < 12 ? 0 : v < 35 ? 1 : v < 55 ? 2 : 3);
@@ -7095,7 +7103,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .stile .st-ico { width: 26px; height: 26px; }
 .stile-val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; line-height: 1; white-space: nowrap; }
 .stile-val b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.stile-val.word b { padding-top: 4px; font-size: 15px; font-weight: 600; }
+.stile.word .stile-top { justify-content: flex-start; align-items: center; }
+.stile.word .stile-top .stile-lbl { font-size: 12px; font-weight: 500; }
+.stile-word { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stile-val sup { font-size: 9px; color: var(--secondary-text-color); line-height: 1.2; }
 .stile.off .stile-val b { color: var(--disabled-text-color, var(--secondary-text-color)); }
 .stile-nl { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; font-weight: 500; }
