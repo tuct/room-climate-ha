@@ -10,7 +10,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.2.0, any device, thermostats and A/C.** Levoit units running the
+**Status: 0.3.0, rooms as designed: one Room AQI, new pages and cards.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -43,8 +43,18 @@ only it does: putting Levoit units on ESPHome and updating them.
     Smart Home rooms); a room shows what its heating does and controls its
     A/C units (power, mode, target). Windows and presence show on the room.
     See [Rooms](docs/rooms.md#heating).
-  - One Room AQI, calculated or from the AQI index, shown as a word
-    everywhere; Quiet, Normal and Fast turn it into a level from 1 to 5.
+  - Air quality from 0 (very good) to 4 (hazardous); Quiet, Normal and Fast
+    turn it into a level from 1 to 5.
+- **0.3.0: rooms as designed.**
+  - One Room AQI, calculated from the particles or from the AQI index, shown
+    as a word everywhere and what the purifiers run on. Quiet, Normal and
+    Fast cap each purifier's top speed.
+  - A room's page with temperature, humidity and air quality on top, its
+    devices as cards and its sensors as tiles; the editor in two tabs, with
+    a sensor picker by type (VOC too).
+  - Room cards in three sizes, with a block each for heating, humidifiers
+    and purifiers. Open windows detected from a quick drop of the
+    temperature. A Mappings tab for profiles and mapped devices.
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
@@ -62,11 +72,11 @@ Home Assistant gives a purifier a `fan` entity and a humidifier a
 sensors, display) next to them as loose entities. Room Climate puts them back
 together:
 
-- **[Rooms](#rooms):** one per Home Assistant area. Its purifiers and humidifiers run on the room's own sensors: Quiet, Normal or Fast for the air, a target for the humidity.
-- **[Sidebar page](#your-devices-at-a-glance):** your rooms, and every purifier and humidifier as a card, with its controls and readings.
+- **[Sidebar page](#your-devices-at-a-glance):** every purifier and humidifier as a card, with its controls and readings.
 - **[A page per device](#a-page-per-device):** all its settings, grouped, and the history of its air quality or humidity.
-- **[Dashboard cards](#dashboard-cards):** for rooms, purifiers, humidifiers, and a list of them all.
 - **[Humidifier entities](#humidifiers-as-humidifiers):** target humidity and modes for Home Assistant's own humidifier card, voice assistants and HomeKit.
+- **[Rooms](#rooms):** one per Home Assistant area. Its purifiers and humidifiers run on the room's own sensors: Quiet, Normal or Fast for the air, a target for the humidity. Its heating, A/C, windows and presence alongside.
+- **[Dashboard cards](#dashboard-cards):** for rooms, purifiers, humidifiers, and a list of them all.
 - **[Firmware updates](#firmware-updates):** an update that is out shows on the device, wherever it comes from.
 
 Everything runs inside Home Assistant and works without a cloud. The
@@ -79,6 +89,42 @@ purifiers and humidifiers on its Xiaomi Home (miio) integration too. Any other
 purifier or humidifier can be mapped by hand.
 
 ## Features
+
+### Your devices at a glance
+
+**Room Climate** in the sidebar has every purifier and humidifier as a card
+on its **Devices** tab: power, mode and speed, PM2.5, AQI and CADR or the
+humidity and target, an air quality dot, and the filter and timer left. A
+line on top counts the devices running, off and offline, and names the one
+with the worst air. Thermostats and A/C units get a card too.
+[More](docs/pages.md#devices-tab)
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.3.0" width="720" alt="The Devices tab: purifiers as cards, each with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
+
+### A page per device
+
+Power, mode and speed with PM2.5, AQI and CADR on top, the air quality history
+over 12 hours to 30 days in one chart, and all the settings grouped:
+automatic, sleep, timer, display, filter, self clean. Any setting the page
+doesn't show can get a section of your own. [More](docs/pages.md#device-page)
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.3.0" width="720" alt="A purifier's page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
+
+### Humidifiers as humidifiers
+
+The humidifiers get a page too: mist level, warm mist, drying, the night
+light with its colour, timer, tank and cleaning reminder, and the humidity
+history. [More](docs/pages.md#humidifiers)
+
+ESPHome has no humidifier entity. The Levoit humidifiers (Classic 300S,
+OasisMist 450S, LV600S, Superior 6000S) get a Home Assistant **humidifier**
+entity: on / off, target and current humidity, the modes, and whether it is
+humidifying. A new target switches a running unit to the mode that follows it
+(Auto or Humidity), as the app does. It works with Home Assistant's own
+humidifier card, voice assistants and HomeKit.
+[More](docs/entities.md#humidifier)
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.3.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 ### Rooms
 
@@ -96,6 +142,13 @@ closed and after a restart.
   air) to 5, each over its own speeds. *Quiet*, *Normal* and *Fast* set how
   fast: Fast up to a purifier's highest speed, Normal up to one below, Quiet
   up to two below and from Sleep. A fast rise in PM2.5 runs level 5.
+- **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
+  start 2 % below the target and turn off at it; the further below, the
+  higher the mist. A humidifier on a smart plug is switched on and off.
+- **Manual is hands off:** each device runs as you set it. **Off is off:** it
+  turns the room's purifiers or humidifiers off.
+- **Hands off when you take over.** Change a device by hand and the room
+  leaves it alone for 30 minutes.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a
   Versatile or Better Thermostat, a valve) and its A/C units. The room
   shows whether it heats or cools, the reading and the target; the A/C
@@ -104,128 +157,59 @@ closed and after a restart.
 - **Windows and presence:** an open window and whether someone is in, from
   the area's sensors, and an open window from a quick drop of the room's
   temperature (an option, with its own sensor). Shown only for now.
-- **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
-  start 2 % below the target and turn off at it; the further below, the
-  higher the mist. A humidifier on a smart plug is switched on and off.
-- **Manual is hands off:** each device runs as you set it. **Off is off:** it
-  turns the room's purifiers or humidifiers off.
-- **Hands off when you take over.** Change a device by hand and the room
-  leaves it alone for 30 minutes.
 - **The room's values:** temperature, humidity and PM2.5 with their min and
-  max, and the room's US AQI.
+  max, and the Room AQI.
 - **One device per room,** with a fan for the air, a humidifier for the
   humidity and a sensor per value, for dashboards, voice and automations.
 - **Areas with a purifier or humidifier** are suggested as rooms.
 
+The sidebar page opens on the **Rooms** tab: a card per room with its Room
+AQI, its temperature, humidity and PM2.5 as tiles, the two modes and its
+heating.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.3.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+
+A room's page has temperature, humidity and air quality on top, the history
+in two charts, its devices as cards and its sensors as tiles. The editor sets
+it up in two tabs, with what the room would do right now beside it.
 [More](docs/rooms.md)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.2.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
-
-### Your devices at a glance
-
-**Room Climate** in the sidebar opens on your **rooms**: a card per room with
-its Room AQI, its temperature, humidity and PM2.5 as tiles, the two modes and
-its heating.
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.2.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
-
-The **Devices** tab has every purifier and humidifier as a card:
-power, mode and speed, PM2.5, AQI and CADR or the humidity and target, an air
-quality dot, and the filter and timer left. A line on top counts the devices
-running, off and offline, and names the one with the worst air.
-[More](docs/pages.md#devices-tab)
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.2.0" width="720" alt="The sidebar page: purifiers as cards, each with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
-
-### A page per device
-
-Power, mode and speed with PM2.5, AQI and CADR on top, the air quality history
-over 12 hours to 30 days in one chart, and all the settings grouped:
-automatic, sleep, timer, display, filter, self clean. The humidifiers get one
-too: mist level, warm mist, drying, the night light with its colour, timer,
-tank and cleaning reminder. [More](docs/pages.md#device-page)
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.2.0" width="720" alt="A purifier's page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.3.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
 
 ### Dashboard cards
 
 Five cards for any dashboard and every user, not only admins. They load by
-themselves, with no resource to add. In the dashboard editor, *Add card* lists
-them as **Room**, **Purifier**, **Room air quality**, **Humidifier** and
-**Room Climate list**. Each follows its size in a sections view: large (12 columns), medium
-and small (6), compact (3 columns or 1 row).
-[More](docs/pages.md#dashboard-cards)
+themselves, with no resource to add: *Add card* lists them as **Room**,
+**Purifier**, **Room air quality**, **Humidifier** and **Room Climate
+list**. Each follows its size in a sections view.
+[Options, sizes and an example dashboard](docs/cards.md)
 
-**Room card:** a room's Room AQI, its temperature, humidity and PM2.5 as
-tiles, an open window and presence, then a block each for its heating and
-A/C units, its humidifiers (with the target in Auto) and its purifiers: each
-with its level and what it does ("Quiet · level 2", "Auto · at target").
-At 6 columns a medium card (air, humidity, or both), at 1 row a one-line
-tile.
+**Room card:** the Room AQI, the values as tiles, then a block each for
+*Heating / AC*, *Humidifiers* and *Purifiers*, with their level and what they
+do (*Quiet · level 2*, *Auto · at target*). Medium at 6 columns (air,
+humidity, or both), one line at 1 row.
 
-```yaml
-type: custom:room-climate-room-card
-area: living_room   # the room's area
-show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
-controls: [air_quality, humidity, ac]
-```
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.2.0" width="720" alt="The room card: large with the Room AQI, three tiles and the humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
+**Purifier card:** one purifier, with PM2.5, AQI and CADR, the speeds and the
+modes.
 
-**Purifier card:** one purifier, with PM2.5, AQI and CADR, the speeds and the modes.
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.3.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium; small with the speeds; compact with the state only">
 
-```yaml
-type: custom:room-climate-purifier-card
-entity: fan.bedroom_purifier_fan   # the purifier's fan
-show: [pm25, aqi, cadr, filter, group]   # no key: all
-controls: [speed, mode]
-```
+**Humidifier card:** humidity, target with a slider, temperature, tank
+warnings, the mist levels and the modes.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.2.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium; small with the speeds; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.3.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
 
-**Room air quality card:** a room's purifiers, with its level, its combined PM2.5 and Room AQI, the total CADR and a chip per purifier.
+**Room air quality card:** a room's purifiers as one, with the level, the
+combined PM2.5, the Room AQI, the total CADR and a chip per purifier.
 
-```yaml
-type: custom:room-climate-group-card
-entity: fan.living_room   # the room's fan
-show: [pm25, aqi, cadr, members]
-controls: [mode, level]
-```
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.3.0" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, the modes and the levels; medium; small with Auto and the levels in one row; compact">
 
-**Humidifier card:** humidity, target with a slider, temperature, tank warnings, the mist levels and the modes.
+**List card:** a row per room, purifier and humidifier, the purifiers under
+their room.
 
-```yaml
-type: custom:room-climate-humidifier-card
-entity: humidifier.bedroom   # the humidifier entity
-show: [humidity, temperature, mist, water]
-controls: [target, mode, mist]
-```
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.2.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
-
-**List card:** a row per room, purifier and humidifier, the purifiers under their room.
-
-```yaml
-type: custom:room-climate-list-card
-title: Room Climate
-items: all            # purifiers / rooms / devices / humidifiers /
-                      # a list of room ids, fans and humidifiers
-nest_members: true    # the purifiers under their room
-controls: [mode, speed, power]
-```
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.2.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
-
-### Humidifiers as humidifiers
-
-ESPHome has no humidifier entity. The Levoit humidifiers (Classic 300S,
-OasisMist 450S, LV600S, Superior 6000S) get a Home Assistant **humidifier**
-entity: on / off, target and current humidity, the modes, and whether it is
-humidifying. A new target switches a running unit to the mode that follows it
-(Auto or Humidity), as the app does.
-[More](docs/entities.md#humidifier)
-
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.2.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.3.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
 
 ### Firmware updates
 
@@ -237,6 +221,7 @@ entity. For the tuct/levoit firmware,
 in your ESPHome Device Builder and installs it over the air, and the chip
 opens its *Updates & config*. VeSync's update entity only reports: the page
 says to install the update in the VeSync app.
+[More](docs/pages.md#firmware)
 
 ## Coming from Levoit ESPHome
 
@@ -359,8 +344,9 @@ questions go to the
 
 ## Documentation
 
-- [Rooms](docs/rooms.md): modes, levels, sensors, the editor and the entities
-- [Sidebar page and dashboard cards](docs/pages.md)
+- [Sidebar page](docs/pages.md): the Devices and Mappings tabs, the device pages
+- [Rooms](docs/rooms.md): the Room AQI, modes, levels, sensors, the editor and the entities
+- [Dashboard cards](docs/cards.md): each card's options and sizes, an example dashboard
 - [Other devices](docs/mapping.md): profiles (VeSync, Xiaomi) and mapping by hand
 - [Entities](docs/entities.md): the humidifier entity
 - [Contract](docs/contract.md): every role a device can have

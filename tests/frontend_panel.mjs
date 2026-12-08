@@ -407,6 +407,16 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   assert.match(html, /<span class="st-how">Average of 2<\/span><span class="st-range" title="min 20\.8 · avg 21\.4 · max 22\.1">min 20\.8 · avg 21\.4 · max 22\.1<\/span>/);
   assert.match(html, /<span class="st-val below"><b>21\.4<\/b><sup>°C<\/sup><\/span>/);
   assert.doesNotMatch(html, /class="st-detail"/);
+  // a row for the climate (temperature, humidity, pressure), then one for the
+  // air quality (the Room AQI first, PM, VOC, CO2)
+  const typesIn = (row) => [...row.matchAll(/class="st-tile[^"]*"[^>]*?(?:data-type="(\w+)"|>)/g)].map((m) => m[1] || "room_aqi");
+  const order = html.split('<div class="st-grid">').slice(1).map((row) => typesIn(row.split('class="st-detail"')[0]));
+  assert.ok(order.length >= 2, `rows: ${JSON.stringify(order)}`);
+  const climate = ["temperature", "humidity", "pressure"];
+  assert.ok(order[0].length && order[0].every((t) => climate.includes(t)), `climate row: ${order[0]}`);
+  assert.deepEqual(order[0], climate.filter((t) => order[0].includes(t)));
+  const air = ["room_aqi", "aqi", "pm25", "pm1", "pm10", "voc", "co2"];
+  assert.deepEqual(order[1], air.filter((t) => order[1].includes(t)));
   // one opened lists its sensors
   click({ action: "sel-type", type: "temperature" });
   html = root.innerHTML;
