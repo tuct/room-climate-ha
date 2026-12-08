@@ -763,3 +763,45 @@ test("Add sensor: a VOC index without a VOC device class, by its name", () => {
   assert.match(html, /sensor\.office_purifier_tvoc"/);
   assert.doesNotMatch(html, /tvoc_level|desk_aqi_voc|air_quality_voc|sensor\.desk_aqi"/);
 });
+
+function withDetection(path) {
+  const [p, root] = renderer(path);
+  const since = new Date(Date.now() - 4 * 60000).toISOString();
+  const room = p._rooms.rooms[0];
+  p._rooms.rooms = [{
+    ...room,
+    window_detect: { enabled: true, drop: 1, window_min: 5, max_min: 30 },
+    state: {
+      ...room.state,
+      window: { open: true, sensors: ["detected"], since, detected: { open: true, since, drop: 1.4 } },
+    },
+  }];
+  p._edit = null;
+  p._render();
+  return [p, root];
+}
+
+test("open windows detected from a quick drop of the temperature: the room's window, its tile and the editor's option", () => {
+  // no window sensor: the detection alone is the room's window
+  assert.match(withDetection("")[1].innerHTML, /class="chip warning" title="Temperature drop · 4 min">Window open · 4 min</);
+  let [p, root] = withDetection("/rooms/r1");
+  p._fold = { sensors: true };
+  p._selType = "window";
+  p._render();
+  let html = root.innerHTML;
+  assert.match(html, /data-type="window">[\s\S]*?temperature drop[\s\S]*?<b>Open<\/b>/);
+  assert.match(html, /Temperature drop <span class="hint">1 °C within 5 min<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
+  // the editor: off by default, its settings once on
+  [p, root] = withDetection("/rooms/r1/edit");
+  p._edit.draft.window_detect = { enabled: false, drop: 1, window_min: 5, max_min: 30 };
+  p._render();
+  html = root.innerHTML;
+  assert.match(html, /Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature/);
+  assert.match(html, /data-action="ed-set" data-field="window_detect\.enabled" data-value="true"/);
+  assert.doesNotMatch(html, /data-ed-field="window_detect\.drop"/);
+  p._setDraft("window_detect.enabled", true);
+  html = root.innerHTML;
+  assert.match(html, /step="0\.1" value="1" data-ed-field="window_detect\.drop"/);
+  assert.match(html, /data-ed-field="window_detect\.window_min"/);
+  assert.match(html, /data-ed-field="window_detect\.max_min"/);
+});

@@ -18,6 +18,7 @@ from custom_components.room_climate.rooms_logic import (
     COMBINE_MEDIAN,
     COMBINE_MIN,
     DEFAULT_THRESHOLDS,
+    DETECTED,
     ERR_AREA,
     ERR_INVALID,
     ERR_THRESHOLDS,
@@ -35,6 +36,7 @@ from custom_components.room_climate.rooms_logic import (
     VOC,
     WINDOW,
     Contact,
+    DetectedWindow,
     History,
     HumidityKeeper,
     LevelKeeper,
@@ -46,6 +48,9 @@ from custom_components.room_climate.rooms_logic import (
     RoomSensor,
     Smoother,
     Thermo,
+    WindowDetect,
+    WindowDetector,
+    WindowState,
     air_level,
     air_quality,
     aqi_category,
@@ -64,6 +69,7 @@ from custom_components.room_climate.rooms_logic import (
     type_values,
     voc_by_name,
     window_state,
+    with_detected,
 )
 
 MEMBERS = ["fan.bedroom", "fan.living_room"]
@@ -752,6 +758,70 @@ def test_window_state() -> None:
     assert opened.open is True
     assert opened.sensors == ("binary_sensor.a", "binary_sensor.c")
     assert opened.since == 200
+
+
+def test_window_detect_is_saved() -> None:
+    """Off by default; its drop, window and longest time are kept."""
+    assert _config().window_detect == WindowDetect()
+    config = _config(window_detect={"enabled": True, "drop": 1.5, "window_min": 3, "max_min": 20})
+    assert config.window_detect == WindowDetect(True, 1.5, 3, 20)
+    assert parse_config(config.as_dict()) == config
+
+
+@pytest.mark.parametrize(
+    "detect",
+    ["x", {"drop": 0.1}, {"drop": 9}, {"window_min": 0}, {"max_min": 1}, {"enabled": "yes"}],
+)
+def test_window_detect_rejects(detect: object) -> None:
+    with pytest.raises(RoomError) as err:
+        _config(window_detect=detect)
+    assert err.value.code == ERR_INVALID
+
+
+def test_window_detector() -> None:
+    """Open on a quick drop; closed when it warms up again, or after the longest time."""
+    detect = WindowDetect(True, drop=1.0, window_min=5, max_min=30)
+    w = WindowDetector()
+    assert w.state == DetectedWindow(None)
+    assert w.step(None, 0, detect).open is None
+    assert w.step(21.0, 0, detect) == DetectedWindow(False)
+    # a slow fall is no window: 0.5 per 5 minutes
+    for i in range(1, 5):
+        assert w.step(21.0 - 0.5 * i, i * 5 * MIN, detect).open is False
+    # a quick one is: 1.5 within 7 minutes
+    now = 20 * MIN
+    assert w.step(18.6, now + 1 * MIN, detect).open is False
+    state = w.step(18.0, now + 2 * MIN, detect)
+    # from 19.5, the value when the window began
+    assert state == DetectedWindow(True, now + 2 * MIN, 1.5)
+    # it stays open while it gets colder, and closes once it warms up 0.3
+    assert w.step(17.2, now + 6 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
+    assert w.step(17.4, now + 8 * MIN, detect).open is True
+    assert w.step(17.5, now + 9 * MIN, detect) == DetectedWindow(False)
+    # the drop has to happen again
+    assert w.step(17.5, now + 10 * MIN, detect).open is False
+    # and after the longest time, it is closed again
+    w.step(16.4, now + 11 * MIN, detect)
+    assert w.state.open is True
+    assert w.step(16.3, now + 11 * MIN + 29 * MIN, detect).open is True
+    assert w.step(16.3, now + 11 * MIN + 30 * MIN, detect).open is False
+    w.reset()
+    assert w.state == DetectedWindow(None)
+
+
+def test_window_with_detected() -> None:
+    """The room's own detection is one of its windows."""
+    none = WindowState(None)
+    assert with_detected(none, None) == none
+    assert with_detected(none, DetectedWindow(None)) == none
+    assert with_detected(none, DetectedWindow(False)) == WindowState(False)
+    opened = with_detected(none, DetectedWindow(True, 500, 1.2))
+    assert opened == WindowState(True, (DETECTED,), 500)
+    contact = WindowState(True, ("binary_sensor.a",), 300)
+    assert with_detected(contact, DetectedWindow(True, 500, 1.2)) == WindowState(
+        True, ("binary_sensor.a", DETECTED), 300
+    )
+    assert with_detected(contact, DetectedWindow(False)) == contact
 
 
 def test_presence_holds_after_the_last_sensor_goes_off() -> None:

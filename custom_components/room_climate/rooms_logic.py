@@ -28,7 +28,8 @@ level goes up at once and down one step per hold time (HumidityKeeper).
 Window and presence sensors are shown only: the room's windows are open
 while any of them is (window_state), and it is occupied while a presence
 sensor is on and for its hold time after the last one goes off
-(PresenceKeeper).
+(PresenceKeeper). Where the room detects open windows (window_detect), a
+quick drop of its temperature counts as an open window too (WindowDetector).
 
 Heating is shown only: the room's main thermostat (one, of type heating)
 and its A/C units. The room is heating while a thermostat heats, cooling
@@ -86,6 +87,9 @@ def voc_by_name(device_class: str | None, *names: str | None) -> bool:
 
 
 PRESENCE_HOLD_MAX = 240  # minutes
+WINDOW_DROP = (0.3, 5.0)  # °C, the quick drop that is an open window
+# the temperature back up this far from its lowest: the window is closed again
+WINDOW_RECOVER = 0.3
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -213,6 +217,20 @@ class Rise:
 
 
 @dataclass(frozen=True)
+class WindowDetect:
+    """An open window from a quick drop of the room's temperature.
+
+    Open once the temperature falls `drop` °C within `window_min` minutes;
+    closed again once it rises from its lowest, or after `max_min` minutes.
+    """
+
+    enabled: bool = False
+    drop: float = 1.0
+    window_min: int = 5
+    max_min: int = 30
+
+
+@dataclass(frozen=True)
 class MemberSpeeds:
     """A purifier's range in the room: level 1 runs at lowest; Fast tops out at highest."""
 
@@ -274,6 +292,8 @@ class RoomConfig:
     hum_manual_pause_min: int = 30
     # presence: still occupied this long after the last sensor went off
     presence_hold_min: int = 10
+    # an open window from a quick drop of the temperature
+    window_detect: WindowDetect = WindowDetect()
     # heating, shown only: the main thermostat and the A/C units (device ids)
     thermostat: str | None = None
     ac_units: tuple[str, ...] = ()
@@ -334,6 +354,12 @@ class RoomConfig:
             "hum_respect_manual": self.hum_respect_manual,
             "hum_manual_pause_min": self.hum_manual_pause_min,
             "presence_hold_min": self.presence_hold_min,
+            "window_detect": {
+                "enabled": self.window_detect.enabled,
+                "drop": self.window_detect.drop,
+                "window_min": self.window_detect.window_min,
+                "max_min": self.window_detect.max_min,
+            },
             "thermostat": self.thermostat,
             "ac_units": list(self.ac_units),
         }
@@ -577,6 +603,12 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
     rise = data.get("rise") or {}
     if not isinstance(rise, Mapping):
         raise RoomError(ERR_INVALID, "rise must be an object")
+    detect = data.get("window_detect") or {}
+    if not isinstance(detect, Mapping):
+        raise RoomError(ERR_INVALID, "window_detect must be an object")
+    drop = _number(detect, "drop", WindowDetect.drop)
+    if not WINDOW_DROP[0] <= drop <= WINDOW_DROP[1]:
+        raise RoomError(ERR_INVALID, f"drop must be {WINDOW_DROP[0]} to {WINDOW_DROP[1]} °C")
     thermostat = data.get("thermostat") or None
     if thermostat is not None and not isinstance(thermostat, str):
         raise RoomError(ERR_INVALID, "thermostat must be a device id")
@@ -617,6 +649,12 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
         presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
+        window_detect=WindowDetect(
+            enabled=_bool(detect, "enabled", False),
+            drop=drop,
+            window_min=_int(detect, "window_min", WindowDetect.window_min, 1, 30),
+            max_min=_int(detect, "max_min", WindowDetect.max_min, 5, 240),
+        ),
         thermostat=thermostat,
         ac_units=tuple(a for a in _entity_ids(data.get("ac_units"), "ac_units") if a != thermostat),
     )
@@ -1180,6 +1218,80 @@ class PresenceKeeper:
                 held,
             )
         return self.state
+
+
+DETECTED = "detected"  # the room's own window detection, among its windows
+
+
+@dataclass(frozen=True)
+class DetectedWindow:
+    """An open window from a quick drop of the room's temperature."""
+
+    open: bool | None  # None while it has no temperature yet
+    since: float | None = None  # when it opened
+    drop: float | None = None  # how far the temperature fell, °C
+
+
+class WindowDetector:
+    """An open window from a quick drop of the room's temperature.
+
+    The temperature over the last `window_min` minutes: once it is `drop`
+    below the highest of them, the window is open. It closes once the
+    temperature is back up WINDOW_RECOVER from its lowest since, or after
+    `max_min` minutes; the drop has to happen again to open it again.
+    """
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._samples: deque[tuple[float, float]] = deque()
+        self._since: float | None = None
+        self._peak: float | None = None
+        self._lowest: float | None = None
+        self.state = DetectedWindow(None)
+
+    def reset(self) -> None:
+        """Forget it all (off, or its settings changed)."""
+        self.__init__()
+
+    def step(self, temperature: float | None, now: float, detect: WindowDetect) -> DetectedWindow:
+        """The window now, with the room's temperature."""
+        if temperature is None:
+            return self.state
+        samples = self._samples
+        if not samples or samples[-1][1] != temperature:
+            samples.append((now, temperature))
+        start = now - detect.window_min * 60
+        while len(samples) > 1 and samples[1][0] <= start:
+            samples.popleft()
+        if self._since is None:
+            peak = max(v for _, v in samples)
+            if peak - temperature >= detect.drop:
+                self._since, self._peak, self._lowest = now, peak, temperature
+        else:
+            self._lowest = min(self._lowest, temperature)
+            if (
+                temperature >= self._lowest + WINDOW_RECOVER
+                or now - self._since >= detect.max_min * 60
+            ):
+                # closed: the drop has to happen again
+                self._since = self._peak = self._lowest = None
+                samples.clear()
+                samples.append((now, temperature))
+        if self._since is None:
+            self.state = DetectedWindow(False)
+        else:
+            self.state = DetectedWindow(True, self._since, round(self._peak - self._lowest, 1))
+        return self.state
+
+
+def with_detected(window: WindowState, detected: DetectedWindow | None) -> WindowState:
+    """The room's windows, with its own detection as one of them."""
+    if detected is None or detected.open is None:
+        return window
+    if not detected.open:
+        return window if window.open is not None else WindowState(False)
+    since = min(s for s in (window.since, detected.since) if s is not None)
+    return WindowState(True, (*window.sensors, DETECTED), since)
 
 
 # ---- heating (shown only) ----

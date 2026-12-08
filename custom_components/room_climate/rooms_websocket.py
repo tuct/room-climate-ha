@@ -75,6 +75,7 @@ ROOM_ENTITIES = {
     "control": "switch",
     "active": "binary_sensor",
     WINDOW: "binary_sensor",
+    "window_detected": "binary_sensor",
     PRESENCE: "binary_sensor",
     "level": "sensor",
     "air_quality": "sensor",

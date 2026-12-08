@@ -12,6 +12,8 @@ const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null
 const ICONS = {
   list: "M5,9.5L7.5,14H2.5L5,9.5M3,4H7V8H3V4M5,20A2,2 0 0,0 7,18A2,2 0 0,0 5,16A2,2 0 0,0 3,18A2,2 0 0,0 5,20M9,5V7H21V5H9M9,19H21V17H9V19M9,14H21V12H9V14Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
+  // mdi:information-outline
+  info: "M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z",
   refresh:
     "M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z",
   plus: "M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z",
@@ -318,6 +320,7 @@ const ROOM_DEFAULTS = {
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
   presence_hold_min: 10,
+  window_detect: { enabled: false, drop: 1, window_min: 5, max_min: 30 },
   thermostat: null,
   ac_units: [],
 };
@@ -2631,8 +2634,9 @@ class RoomClimatePanel extends HTMLElement {
 
   // a room's windows or presence in words, or null while it has no such sensor
   _binaryState(r, type) {
-    if (!r.sensors.some((s) => s.type === type)) return null;
-    const names = (list) => list.map((e) => this._friendly(e)).join(", ");
+    if (!r.sensors.some((s) => s.type === type) && !(type === "window" && r.window_detect?.enabled)) return null;
+    // the room's own detection is "detected" among its open windows
+    const names = (list) => list.map((e) => (e === "detected" ? "Temperature drop" : this._friendly(e))).join(", ");
     if (type === "window") {
       const w = r.state?.window || {};
       if (w.open == null) return { value: "—", note: "No sensor reports right now", on: false };
@@ -2648,6 +2652,16 @@ class RoomClimatePanel extends HTMLElement {
       note: p.sensors?.length ? names(p.sensors) : `Held until ${this._time(p.held_until)}`,
       on: true,
     };
+  }
+
+  // the room's own window detection, as a row of the windows' list
+  _detectedRow(r) {
+    const d = r.state?.window?.detected;
+    const w = r.window_detect || {};
+    const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} °C` : "Closed";
+    return `<div class="st-row${d?.open == null ? " off" : ""}"><span>Temperature drop <span class="hint">${esc(
+      `${formatNumber(w.drop)} °C within ${w.window_min} min`,
+    )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
   }
 
   // the room card's chips: an open window, and presence
@@ -3102,8 +3116,10 @@ class RoomClimatePanel extends HTMLElement {
     // tile, or the calculated one; the other one not at all
     const aqiSrc = this._aqiSourceOf(r);
     const roomAqi = this._roomAqi(r);
+    const detects = Boolean(r.window_detect?.enabled);
     const typeList = ROOM_SENSOR_TYPES.filter(
-      (t) => r.sensors.some((s) => s.type === t) && !(t === "aqi" && aqiSrc === "calculated"),
+      (t) =>
+        (r.sensors.some((s) => s.type === t) || (t === "window" && detects)) && !(t === "aqi" && aqiSrc === "calculated"),
     ).sort((a, b) => Number(b === "aqi") - Number(a === "aqi"));
     const lookAqi = SENSOR_LOOK.aqi;
     const calcTile =
@@ -3125,7 +3141,9 @@ class RoomClimatePanel extends HTMLElement {
         const b = binary ? this._binaryState(r, t) : null;
         const counted = binary ? list.length : v?.sensors.length || 0;
         const how = binary
-          ? `${list.length} sensor${list.length > 1 ? "s" : ""}`
+          ? [list.length ? `${list.length} sensor${list.length > 1 ? "s" : ""}` : "", t === "window" && detects ? "temperature drop" : ""]
+              .filter(Boolean)
+              .join(" + ")
           : !counted
             ? "No value right now"
             : counted === 1
@@ -3176,7 +3194,7 @@ class RoomClimatePanel extends HTMLElement {
                 counts ? this._sensorValue(s.entity_id, s.type, s.attribute) : "no value",
               )}</b></div>`;
             })
-            .join("")}</div>`;
+            .join("")}${picked === "window" && detects ? this._detectedRow(r) : ""}</div>`;
         })()
       : "";
     const sensors = typeList.length
@@ -3863,6 +3881,31 @@ class RoomClimatePanel extends HTMLElement {
           areaBinary.length > 1 ? "them" : "it"
         }</button></div>`
       : "";
+    // an open window from a quick drop of the room's temperature
+    const wd = d.window_detect || ROOM_DEFAULTS.window_detect;
+    const hasTemp = shown.some((s) => s.type === "temperature");
+    const detect = `<div class="stype wdet">${sensorIcon("window")}<div class="stype-label">Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature: a window counts as open once it falls this far within this time, and closed again once it warms up or after the longest time. The room gets a Window detected sensor, and its Window sensor counts it.">${icon(
+      "info",
+    )}</span><div class="hint">${
+      hasTemp ? "From a quick drop of the room's temperature" : "Needs a temperature sensor"
+    }</div></div>
+      <div class="stype-chips">${
+        wd.enabled
+          ? `<span class="wd-set"><span class="num-unit">${this._edNumber("window_detect.drop", "Temperature drop in °C", {
+              min: 0.3,
+              step: "0.1",
+            })}<span class="hint">°C drop within</span></span><span class="num-unit">${this._edNumber(
+              "window_detect.window_min",
+              "Minutes the drop happens within",
+              { min: 1 },
+            )}<span class="hint">min · open for at most</span></span><span class="num-unit">${this._edNumber(
+              "window_detect.max_min",
+              "Longest minutes a detected window stays open",
+              { min: 5 },
+            )}<span class="hint">min</span></span></span>`
+          : `<span class="hint">Off</span>`
+      }</div>
+      <div class="stype-end">${this._edSwitch("window_detect.enabled", "Detect open windows")}</div></div>`;
     // each card its own Add sensor, of its types (no group: every type, in the first card)
     const open = e.addOpen === "sensor" ? e.sensorGroup || "climate" : null;
     const card = (group, title, hint, rows, extra = "") => `<div class="card section">
@@ -3891,7 +3934,7 @@ class RoomClimatePanel extends HTMLElement {
         "other",
         "Sensors · Windows and presence",
         "Shown on the room's card and page; nothing acts on them yet.",
-        SENSOR_GROUPS.other.map((t) => row(t)).join(""),
+        SENSOR_GROUPS.other.map((t) => (t === "window" ? row(t) + detect : row(t))).join(""),
         binaryHint,
       ),
     ].join("");
@@ -7584,6 +7627,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .st-val.below { flex-direction: column; align-items: flex-end; gap: 2px; }
 .st-val.below sup { margin-left: 0; font-size: 9px; }
 .st-val.word b { max-width: 120px; font-size: 15px; font-weight: 600; line-height: 1.2; white-space: normal; text-align: right; }
+.wd-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.info { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--secondary-text-color); cursor: help; }
+.info svg { width: 16px; height: 16px; fill: currentColor; }
 .st-tile.calc { cursor: default; background: color-mix(in srgb, var(--primary-color) 5%, transparent); }
 .st-detail { margin: 0 20px 16px; border: 1px solid var(--divider-color); border-radius: 10px; overflow: hidden; }
 .st-dh { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; background: var(--lv-track); font-size: 13px; }

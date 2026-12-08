@@ -1,8 +1,9 @@
 """Binary sensors of each room: running its purifiers, a window open, presence.
 
 The window and presence sensors exist while the room has a sensor of that
-type. They are shown only: nothing in the room acts on them yet, but
-automations can.
+type; the window one also while the room detects open windows from a quick
+drop of its temperature, which has its own sensor then. They are shown only:
+nothing in the room acts on them yet, but automations can.
 """
 
 from __future__ import annotations
@@ -42,8 +43,11 @@ def _wanted(manager: RoomManager, room_id: str) -> dict[str, Callable[[], Entity
     wanted: dict[str, Callable[[], Entity]] = {}
     if has_purifier(manager, room_id):
         wanted["active"] = lambda: RoomActiveSensor(manager, room_id)
-    if manager.has_type(room_id, WINDOW):
+    detects = manager.detects_windows(room_id)
+    if manager.has_type(room_id, WINDOW) or detects:
         wanted[WINDOW] = lambda: RoomWindowSensor(manager, room_id)
+    if detects:
+        wanted["window_detected"] = lambda: RoomWindowDetectedSensor(manager, room_id)
     if manager.has_type(room_id, PRESENCE):
         wanted[PRESENCE] = lambda: RoomPresenceSensor(manager, room_id)
     return wanted
@@ -91,6 +95,34 @@ class RoomWindowSensor(RoomEntity, BinarySensorEntity):
             return None
         window = self.room_state["window"]
         return {"open": window["sensors"], "since": window["since"]}
+
+
+class RoomWindowDetectedSensor(RoomEntity, BinarySensorEntity):
+    """On while the room's temperature dropped quickly: a window open."""
+
+    _platform_domain = "binary_sensor"
+
+    _attr_translation_key = "room_window_detected"
+    _attr_device_class = BinarySensorDeviceClass.WINDOW
+
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
+        """Initialize."""
+        super().__init__(manager, room_id, "window_detected")
+
+    @property
+    def is_on(self) -> bool | None:
+        """Open; unknown until the room has a temperature."""
+        if self.room is None:
+            return None
+        detected = self.room_state["window"].get("detected")
+        return detected["open"] if detected else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Since when, and how far the temperature fell."""
+        if self.room is None or not (detected := self.room_state["window"].get("detected")):
+            return None
+        return {"since": detected["since"], "drop": detected["drop"]}
 
 
 class RoomPresenceSensor(RoomEntity, BinarySensorEntity):

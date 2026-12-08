@@ -103,6 +103,14 @@ sensors.
   or `motion`. The room is occupied while any of them is on, and for 10
   minutes after the last one goes off (set in the editor, 0 to 240), since
   motion sensors go off between movements.
+* **Detect open windows:** an option of the room (in the editor, under
+  windows and presence), off by default. A quick drop of the room's
+  temperature counts as an open window: 1 °C within 5 minutes (set 0.3 to
+  5 °C and 1 to 30 minutes). It is closed again once the temperature is back
+  up 0.3 °C from its lowest, or after 30 minutes (5 to 240); the drop has to
+  happen again to open it again. The room gets a *Window detected* binary
+  sensor (with `since` and `drop`), and its *Window* counts it as one of its
+  windows (`detected` in `open`), also without a window sensor.
 * **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
   *Empty*), the same chips on the room's page, and each sensor in its list.
 
@@ -186,7 +194,8 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **Level** (sensor) | 1–5, the level the purifiers run at, with the reason; 0 while it lets go |
 | **Air quality** (sensor) | 0–4 (very good, good, moderate, bad, hazardous), the worst sensor type, with its word in `quality`; also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
-| **Window** (binary sensor) | On while any of its window and door sensors is open, with `open` (which ones) and `since`. Only with such a sensor |
+| **Window** (binary sensor) | On while any of its window and door sensors is open, or an open window is detected, with `open` (which ones) and `since`. Only with such a sensor or the detection |
+| **Window detected** (binary sensor) | On while the room's temperature dropped quickly, with `since` and `drop` (°C). Only with *Detect open windows* on |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
 | **AQI** (sensor) | The room's US AQI over 10 minutes |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |

@@ -27,6 +27,9 @@
       "room_window": {
         "name": "Window"
       },
+      "room_window_detected": {
+        "name": "Window detected"
+      },
       "room_presence": {
         "name": "Presence"
       }
