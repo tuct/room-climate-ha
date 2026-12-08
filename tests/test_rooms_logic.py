@@ -727,7 +727,7 @@ def test_window_and_presence_sensors_are_saved() -> None:
     assert config.presence_hold_min == 5
     assert WINDOW not in config.combine
     assert parse_config(config.as_dict()) == config
-    assert _config().presence_hold_min == 10
+    assert _config().presence_hold_min == 0
     # not a number: no value of its own among the combined types
     assert type_values(config, [Reading("binary_sensor.window", WINDOW, None)]) == []
 

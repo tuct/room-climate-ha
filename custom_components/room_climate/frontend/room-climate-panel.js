@@ -321,7 +321,7 @@ const ROOM_DEFAULTS = {
   hum_turn_on: true,
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
-  presence_hold_min: 10,
+  presence_hold_min: 0,
   window_detect: { enabled: false, keep_min: 5 },
   thermostat: null,
   ac_units: [],

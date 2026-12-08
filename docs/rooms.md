@@ -106,9 +106,10 @@ sensors.
 * **Windows & doors:** binary sensors with the device class `window`, `door`,
   `opening` or `garage_door`. The room's window is open while any of them is.
 * **Presence:** binary sensors with the device class `occupancy`, `presence`
-  or `motion`. The room is occupied while any of them is on, and for 10
-  minutes after the last one goes off (set in the editor, 0 to 240), since
-  motion sensors go off between movements.
+  or `motion`. The room is occupied while any of them is on. *Occupied for
+  … min after* keeps it occupied after the last one goes off (0 by default,
+  up to 240): a few minutes suit motion sensors, which go off between
+  movements.
 * **Auto-detect open windows:** an option of the room (in the editor,
   under *Configuration*), off by default. A drop of the room's temperature
   by 1 °C within 5 minutes counts as an open window. It stays open for 5
