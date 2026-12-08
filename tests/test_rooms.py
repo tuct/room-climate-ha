@@ -201,10 +201,10 @@ async def test_group_takes_over_and_steps_down(
 
     _pm(hass, 783)
     await _settle(hass)
-    # 4 speeds: 4; 3 speeds: its top speed 3
+    # Normal tops out one speed below the highest: 4 speeds 3, 3 speeds 2
     assert calls == [
-        ("turn_on", "fan.bedroom", {"percentage": 100}),
-        ("turn_on", "fan.living", {"percentage": 100}),
+        ("turn_on", "fan.bedroom", {"percentage": 75}),
+        ("turn_on", "fan.living", {"percentage": 66}),
     ]
     level = hass.states.get(LEVEL)
     assert level.state == "5"  # hazardous air
@@ -222,19 +222,15 @@ async def test_group_takes_over_and_steps_down(
 
     await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "4"
-    # the top speed is for level 5 only: 4 speeds 1, 2, 3, 3, 4; 3 speeds 1, 2, 2, 2, 3
-    assert calls == [
-        ("turn_on", "fan.bedroom", {"percentage": 75}),
-        ("turn_on", "fan.living", {"percentage": 66}),
-    ]
-    calls.clear()
+    # bad air runs the top too: 4 speeds 1, 2, 2, 3, 3; 3 speeds 1, 2, 2, 2, 2
+    assert calls == []
     await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "3"
-    assert calls == []  # both stay
-    await _later(hass, freezer, 10)
-    assert hass.states.get(LEVEL).state == "2"
     assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]  # living stays on 2
     calls.clear()
+    await _later(hass, freezer, 10)
+    assert hass.states.get(LEVEL).state == "2"
+    assert calls == []  # both stay
     await _later(hass, freezer, 10)
     assert hass.states.get(LEVEL).state == "1"
     assert calls == [
@@ -295,12 +291,11 @@ async def test_manual_change_pauses_that_member(
     assert calls == []  # not set back
     assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.living"]
 
-    _pm(hass, 20)  # good air, level 2: a level down per hold (living on 2 from level 4)
+    _pm(hass, 20)  # good air, level 2: a level down per hold (living on 2 all the way)
     for _ in range(3):
         await _later(hass, freezer, 5)
     assert hass.states.get(LEVEL).state == "2"
-    assert calls == [("turn_on", "fan.living", {"percentage": 66})]
-    calls.clear()
+    assert calls == []
 
     await _later(hass, freezer, 20)  # 35 minutes after the change: pause over
     assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]
@@ -354,10 +349,8 @@ async def test_control_switch_and_manual_mode(
     assert hass.states.get(LEVEL).state == "2"
     assert hass.states.get(LEVEL).attributes["status"] == "override"
     assert hass.states.get(GROUP_FAN).attributes["percentage"] == 40
-    assert calls == [
-        ("turn_on", "fan.bedroom", {"percentage": 50}),
-        ("turn_on", "fan.living", {"percentage": 66}),
-    ]
+    # the whole range, as Fast: speed 2 of 4 and of 3; living was on 2 already (Normal's top)
+    assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]
     calls.clear()
     await _later(hass, freezer, 3)
     assert hass.states.get(LEVEL).state == "0"  # Manual again: let go
@@ -433,7 +426,7 @@ async def test_panel_commands(hass: HomeAssistant, hass_ws_client: WebSocketGene
         }
     ]
     assert preview["members"] == [
-        {"entity_id": "fan.bedroom", "speeds": 4, "speed": 3},
+        {"entity_id": "fan.bedroom", "speeds": 4, "speed": 2},
         {"entity_id": "fan.living", "speeds": 3, "speed": 2},
     ]
     assert calls == []  # a preview changes nothing
@@ -546,18 +539,19 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert fan.attributes["percentage"] == 40
     assert hass.states.get(LEVEL).state == "2"
 
-    # Quiet: one level lower (3 -> 2); a new mode ends the speed set on the fan
+    # a new mode ends the speed set on the fan; the level is the air's in every
+    # profile (moderate: 3), the profile sets the purifiers' top speed
     await hass.services.async_call(
         "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Fast"}, blocking=True
     )
     await _settle(hass)
     assert hass.states.get(GROUP_FAN).attributes["preset_mode"] == "Fast"
-    assert hass.states.get(LEVEL).state == "4"
+    assert hass.states.get(LEVEL).state == "3"
     await hass.services.async_call(
         "fan", "set_preset_mode", {"entity_id": GROUP_FAN, "preset_mode": "Quiet"}, blocking=True
     )
     await _settle(hass)
-    assert hass.states.get(LEVEL).state == "4"  # down one level per hold time
+    assert hass.states.get(LEVEL).state == "3"
     assert hass.states.get(LEVEL).attributes["sensor_level"] == 2  # moderate air
     assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
     assert hass.states.get(LEVEL).attributes["reason"].endswith(", moderate · Quiet")
@@ -630,7 +624,9 @@ async def test_member_highest_speed(
     _purifiers(hass)
     await _setup(hass)
     client = await hass_ws_client(hass)
-    group = await _save(client, members=MEMBERS, member_speeds={"fan.bedroom": {"highest": 2}})
+    group = await _save(
+        client, members=MEMBERS, aq_mode="fast", member_speeds={"fan.bedroom": {"highest": 2}}
+    )
     assert group["member_speeds"] == {"fan.bedroom": {"lowest": 1, "highest": 2}}
     await _settle(hass)
     calls.clear()
@@ -665,7 +661,7 @@ async def test_everest_turbo_is_the_top_speed(
     _everest(hass)
     await _setup(hass)
     client = await hass_ws_client(hass)
-    await _save(client, members=MEMBERS)
+    await _save(client, members=MEMBERS, aq_mode="fast")  # Fast runs up to the top
     msg = await _call(client, {"type": "room_climate/groups/list"})
     speeds = {p["entity_id"]: p["speeds"] for p in msg["result"]["purifiers"]}
     assert speeds == {"fan.bedroom": 4, "fan.living": 4}
@@ -702,7 +698,9 @@ async def test_everest_limited_below_turbo(
     _everest(hass)
     await _setup(hass)
     client = await hass_ws_client(hass)
-    await _save(client, members=MEMBERS, member_speeds={"fan.living": {"highest": 3}})
+    await _save(
+        client, members=MEMBERS, aq_mode="fast", member_speeds={"fan.living": {"highest": 3}}
+    )
     _pm(hass, 783)
     await _settle(hass)
     assert ("turn_on", "fan.living", {"percentage": 100}) in calls
@@ -720,6 +718,7 @@ async def test_off_and_sleep_as_lowest(
     await _save(
         client,
         members=MEMBERS,
+        aq_mode="fast",
         member_speeds={"fan.bedroom": {"lowest": "sleep"}, "fan.living": {"lowest": "off"}},
     )
     await _settle(hass)
@@ -799,10 +798,8 @@ async def test_apply_now(
     assert msg["result"]["level"] == 2
     await _settle(hass)
     assert hass.states.get(LEVEL).state == "2"
-    assert calls == [
-        ("turn_on", "fan.bedroom", {"percentage": 50}),
-        ("turn_on", "fan.living", {"percentage": 66}),
-    ]
+    # the bedroom back from its pause; living on 2 already (Normal's top on 3 speeds)
+    assert calls == [("turn_on", "fan.bedroom", {"percentage": 50})]
     assert hass.states.get(LEVEL).attributes["members_in_control"] == MEMBERS
 
     msg = await _call(client, {"type": "room_climate/groups/apply", "group_id": "nope"})

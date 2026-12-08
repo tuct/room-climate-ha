@@ -407,9 +407,13 @@ const AQ_MODES = [
   ["fast", "Fast"],
 ];
 const AQ_WORDS = { off: "Off", manual: "Manual", quiet: "Quiet", normal: "Normal", fast: "Fast" };
-// the room's level (1-5) for an air quality (0-4) in a profile (as rooms_logic.profile_level)
-const profileLevel = (quality, mode) =>
-  mode === "quiet" ? Math.max(1, quality) : mode === "fast" ? Math.min(MAX_LEVEL, quality + 2) : quality + 1;
+// how many speeds below a purifier's highest each profile tops out (as rooms_logic.PROFILE_DROP)
+const PROFILE_DROP = { quiet: 2, normal: 1 };
+const PROFILE_TOPS = {
+  quiet: "Up to two speeds below each purifier's highest, from Sleep",
+  normal: "Up to one speed below each purifier's highest",
+  fast: "Up to each purifier's highest",
+};
 const LEVELS_FROM = [
   ["thresholds", "Own thresholds"],
   ["aqi", "US AQI"],
@@ -449,12 +453,13 @@ const memberLadder = (p) => [
   ...Array.from({ length: Math.max(1, p?.speeds || 4) }, (_, i) => i + 1),
 ];
 // a device's lowest and highest step as the room uses them: Sleep without the
-// preset is speed 1, a speed above its fastest is its fastest; Quiet starts at
-// Sleep where the device has it
-const memberRange = (p, rng, { quiet = false } = {}) => {
+// preset is speed 1, a speed above its fastest is its fastest; a profile tops
+// out `drop` speeds lower (never below 1); Quiet starts at Sleep where the
+// device has it
+const memberRange = (p, rng, { quiet = false, drop = 0 } = {}) => {
   const ladder = memberLadder(p);
   const top = ladder[ladder.length - 1];
-  const high = Math.min(rng?.highest || top, top);
+  const high = Math.max(1, Math.min(rng?.highest || top, top) - drop);
   let low = rng?.lowest ?? 1;
   if (low === "sleep" && !p?.sleep) low = 1;
   if (quiet && p?.sleep && typeof low === "number") low = "sleep";
@@ -463,27 +468,32 @@ const memberRange = (p, rng, { quiet = false } = {}) => {
 };
 // a step's speed, doubled: Off 0, Sleep 1 (speed 0.5), speed n 2n
 const stepValue = (s) => (s === "off" ? 0 : s === "sleep" ? 1 : 2 * s);
-// a device's step for a level, lowest at 1 and highest at the last (as
-// rooms_logic.member_step): a room's level 1-5, a humidity level 1-4. A
-// purifier (topAlone) runs its highest at the last level only, the levels
-// below one step each; a humidifier's mist: up to as many steps as levels one
-// per level, the rest at the highest. More steps spread evenly by speed and
-// rounded up, bigger jumps on the left
-const memberStep = (level, p, rng, levels = MAX_LEVEL, { topAlone = true, quiet = false } = {}) => {
+// a humidifier's mist step for a humidity level 1-4 (as rooms_logic.member_step):
+// lowest at 1, highest at the last; up to as many steps as levels one per
+// level, the rest at the highest. More steps spread evenly by speed, rounded up
+const memberStep = (level, p, rng, levels) => {
   if (level <= 0) return null;
-  const { ladder, low, high } = memberRange(p, rng, { quiet });
+  const { ladder, low, high } = memberRange(p, rng);
   const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
   const i = Math.min(level, levels) - 1;
-  if (topAlone && steps.length > 1) {
-    if (i === levels - 1) return steps[steps.length - 1];
-    const below = steps.slice(0, -1);
-    if (below.length <= levels - 1) return below[Math.min(i, below.length - 1)];
-  } else if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
+  if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
   const v0 = stepValue(steps[0]);
   const gaps = levels - 1;
   const target = v0 * gaps + i * (stepValue(steps[steps.length - 1]) - v0);
-  const step = steps.find((s) => stepValue(s) * gaps >= target);
-  return topAlone && step === steps[steps.length - 1] && i < levels - 1 ? steps[steps.length - 2] : step;
+  return steps.find((s) => stepValue(s) * gaps >= target);
+};
+// a purifier's step for a room level 1-5 in a profile (as rooms_logic.purifier_step):
+// the lowest at level 1, the profile's top at 4 and 5 (bad and hazardous air),
+// level 2 at least one step above the lowest, 2 and 3 spread evenly between
+const purifierStep = (level, p, rng, mode) => {
+  if (level <= 0) return null;
+  const { ladder, low, high } = memberRange(p, rng, { quiet: mode === "quiet", drop: PROFILE_DROP[mode] || 0 });
+  const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
+  const i = Math.min(level, MAX_LEVEL) - 1;
+  const top = MAX_LEVEL - 2;
+  if (i === 0) return steps[0];
+  if (i >= top) return steps[steps.length - 1];
+  return steps[Math.min(steps.length - 1, Math.max(1, Math.round((i * (steps.length - 1)) / top)))];
 };
 // a data-value attribute: true / false, a number, or text
 const parseValue = (text) =>
@@ -2225,6 +2235,30 @@ class RoomClimatePanel extends HTMLElement {
     return `Mist ${Math.round((Number(st.attributes.percentage) || 0) / step)}`;
   }
 
+  // the purifiers' speeds as bars, of the one with the most speeds: the speed
+  // it runs at for the room's level filled (Sleep the first bar half), the
+  // ones its profile never reaches (Normal's highest, Quiet's two highest) light
+  _speedBars(purifiers, mode, level, ranges) {
+    const p = purifiers
+      .map((m) => this._purifier(m))
+      .filter(Boolean)
+      .sort((a, b) => (b.speeds || 4) - (a.speeds || 4))[0] || { speeds: 4 };
+    const rng = ranges?.[p.entity_id] || {};
+    const count = Math.max(1, p.speeds || 4);
+    const profile = PROFILE_TOPS[mode] ? mode : "fast";
+    const { high } = memberRange(p, rng, { drop: PROFILE_DROP[profile] || 0 });
+    const step = mode === "off" || !level ? null : purifierStep(level, p, rng, profile);
+    const speed = typeof step === "number" ? step : 0;
+    const bars = Array.from(
+      { length: count },
+      (_, i) =>
+        `<i${i < speed ? ' class="f"' : i === 0 && step === "sleep" ? ' class="half"' : i >= high ? ' class="cap"' : ""}></i>`,
+    ).join("");
+    const now = step == null ? "Not running" : step === "sleep" ? "Sleep" : step === "off" ? "Off" : `Speed ${speed} of ${count}`;
+    const top = high < count ? `, ${AQ_WORDS[profile]} up to ${high}` : "";
+    return `<span class="lvl" role="img" aria-label="${esc(now + top)}">${bars}</span>`;
+  }
+
   _levelBars(level, max, cls = "f") {
     const bars = Array.from({ length: max }, (_, i) => `<i${i < level ? ` class="${cls}"` : ""}></i>`).join("");
     return `<span class="lvl" role="img" aria-label="${level ? `Level ${level} of ${max}` : "Not running"}">${bars}</span>`;
@@ -2531,7 +2565,7 @@ class RoomClimatePanel extends HTMLElement {
             st.air_quality != null
               ? ` · <i class="gd-dot q${st.air_quality}"></i> ${esc(AIR_WORDS[st.air_quality])}`
               : ""
-          }</span>${this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL)}</div>
+          }</span>${this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds)}</div>
           ${this._aqSegs(r, true)}
         </div>`
       : "";
@@ -2755,7 +2789,7 @@ class RoomClimatePanel extends HTMLElement {
             "purifier",
             "air",
             r.purifiers.length > 1 ? "Purifiers" : "Purifier",
-            this._levelBars(r.enabled ? st.level || 0 : 0, MAX_LEVEL),
+            this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds),
             mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
           )
         : row("purifier", "air", "Sensors", "No purifier in this room");
@@ -3663,7 +3697,7 @@ class RoomClimatePanel extends HTMLElement {
         ? "Off: the purifiers are turned off"
         : mode === "manual"
           ? "Manual: each purifier runs as you set it"
-          : `${AQ_WORDS[mode]}: the sensors pick the level${mode === "normal" ? "" : `, one ${mode === "quiet" ? "lower" : "higher"}`}`;
+          : `${AQ_WORDS[mode]}: the sensors pick the level. ${PROFILE_TOPS[mode]}`;
     const head = `<div class="grp">
       <h2><span class="gi">${icon("purifier")}</span>Air purifiers</h2>
       <div class="grp-ctl"><span class="hint">${esc(hint)}</span>${this._edSegs("aq_mode", AQ_MODES, mode, "Air quality mode", "ed-aq")}</div>
@@ -3690,7 +3724,7 @@ class RoomClimatePanel extends HTMLElement {
           ${ROOM_LEVELS.map(
             (l) =>
               `<div class="${l === now ? "cur" : ""}">${
-                mode === "quiet" && l === MAX_LEVEL ? "—" : esc(this._stepLabel(p, memberStep(l, p, rng, MAX_LEVEL, { quiet: mode === "quiet" })))
+                esc(this._stepLabel(p, purifierStep(l, p, rng, mode)))
               }</div>`,
           ).join("")}`;
       })
@@ -3701,7 +3735,7 @@ class RoomClimatePanel extends HTMLElement {
       <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:${ROOM_LEVELS.length + 2}"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
         (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}</div>`,
       ).join("")}${mapRows}</div></div>
-      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed, for level ${MAX_LEVEL} only; the levels in between are spread below it. Which level runs for which air quality is up to the profile, below: Normal reaches level ${MAX_LEVEL} on hazardous air, Fast from bad air, Quiet never, and Quiet starts at Sleep.</div>
+      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed. The profile sets the top: Fast runs up to the highest, Normal one speed below, Quiet two below and from Sleep. Each reaches its top on bad air (level 4); the levels below are spread between. The table shows ${esc(AQ_WORDS[PROFILE_TOPS[mode] ? mode : "fast"])}.</div>
     </div>`;
 
     // When to step in: the room's thresholds or the AQI's, and the profiles
@@ -3734,12 +3768,13 @@ class RoomClimatePanel extends HTMLElement {
     const legend = AIR_QUALITIES.map((q) => `<span class="lg"><i class="q${q}"></i>${esc(AIR_WORDS[q])}</span>`).join("");
     // a purifier's own AQI level 1-4 (very good to poor) is air quality 0-3
     const aqiMap = [1, 2, 3, 4].map((l) => `<span class="lmap q${l - 1}">${l} → ${esc(AIR_WORDS[l - 1])}</span>`).join("");
+    const levelMap = AIR_QUALITIES.map(
+      (q) => `<span class="lmap q${q}" title="${esc(AIR_WORDS[q])}">${esc(AIR_WORDS[q])} → level ${q + 1}</span>`,
+    ).join("");
     const profiles = ["quiet", "normal", "fast"]
       .map(
         (p) =>
-          `<div class="pf-row${p === mode ? " cur" : ""}"><span class="pf-name">${AQ_WORDS[p]}</span>${AIR_QUALITIES.map(
-            (q) => `<span class="lmap q${q}" title="${esc(AIR_WORDS[q])}">${esc(AIR_WORDS[q])} → level ${profileLevel(q, p)}</span>`,
-          ).join("")}</div>`,
+          `<div class="pf-row${p === mode ? " cur" : ""}"><span class="pf-name">${AQ_WORDS[p]}</span><span class="hint">${esc(PROFILE_TOPS[p])}</span></div>`,
       )
       .join("");
     const stepIn = `<div class="card section">
@@ -3756,7 +3791,8 @@ class RoomClimatePanel extends HTMLElement {
       <div class="th-row"><div class="stype-label">${esc(SENSOR_TYPE_INFO.aqi.label)}<div class="hint">${esc(
         SENSOR_TYPE_INFO.aqi.unit,
       )}</div></div><div class="lmaps">${aqiMap}</div></div>
-      <div class="th-row"><div class="stype-label">Profiles<div class="hint">air quality → the purifiers' level</div></div><div class="pf-rows">${profiles}</div></div>
+      <div class="th-row"><div class="stype-label">Levels<div class="hint">air quality → the purifiers' level</div></div><div class="lmaps">${levelMap}</div></div>
+      <div class="th-row"><div class="stype-label">Profiles<div class="hint">the purifiers' top speed</div></div><div class="pf-rows">${profiles}</div></div>
       ${thError ? `<div class="err-line">${esc(thError)}</div>` : ""}
       <div class="rise">
         ${this._edSwitch("rise.enabled", "Rising fast rule")}
@@ -3841,7 +3877,7 @@ class RoomClimatePanel extends HTMLElement {
         }</span></div>
           <div><select class="inp sm" data-mist-lo="${esc(h)}" aria-label="Lowest mist of ${esc(p.title)}">${lows.join("")}</select></div>
           <div><select class="inp sm" data-mist-hi="${esc(h)}" aria-label="Highest mist of ${esc(p.title)}">${highs.join("")}</select></div>
-          ${HUM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng, HUM_LEVELS.length, { topAlone: false })))}</div>`).join("")}`;
+          ${HUM_LEVELS.map((l) => `<div class="${l === now ? "cur" : ""}">${esc(this._mistLabel(memberStep(l, p, rng, HUM_LEVELS.length)))}</div>`).join("")}`;
         if (!p.warm) return main;
         const warm = d.warm_levels?.[h] || DEFAULT_WARM;
         return `${main}<div class="gl wrow hint">Warm mist</div><div class="wrow"></div><div class="wrow"></div>${HUM_LEVELS.map(
@@ -3978,7 +4014,7 @@ class RoomClimatePanel extends HTMLElement {
           return `<div class="now-row"><span>${esc(pur?.title || m.entity_id)}</span><b>${esc(target)}</b></div>`;
         })
         .join("");
-      air = `<div class="now-title"><span>${esc(title)}</span>${this._levelBars(level, MAX_LEVEL)}</div>
+      air = `<div class="now-title"><span>${esc(title)}</span>${this._speedBars(purifiers, aqMode, level, d.member_speeds)}</div>
         <div class="now-reason">${esc(reason)}</div>
         ${p.air_quality != null ? `<div class="now-row"><span>Air quality</span><b><i class="gd-dot q${p.air_quality}"></i> ${esc(AIR_WORDS[p.air_quality])}</b></div>` : ""}
         ${p.aqi ? `<div class="now-row"><span>Room AQI</span><b>${esc(p.aqi.value)} · ${esc((AQI_CATEGORIES[p.aqi.category] || AQI_CATEGORIES.good).label)}</b></div>` : ""}
@@ -6797,6 +6833,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lvl i { width: 22px; height: 8px; border-radius: 2px; background: var(--divider-color); }
 .lvl i.f { background: var(--primary-color); }
 .lvl i.h { background: var(--lv-hum); }
+.lvl i.cap { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
+.lvl i.half { background: linear-gradient(90deg, var(--primary-color) 50%, var(--divider-color) 50%); }
 /* rooms */
 .rc-icon { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;
   justify-content: center; background: var(--lv-track); color: var(--secondary-text-color); }

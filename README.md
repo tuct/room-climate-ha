@@ -89,13 +89,12 @@ VOC. Rooms run inside the integration, so they keep working with the page
 closed and after a restart.
 
 - **Air quality:** the worst sensor type is the room's air quality, from 0
-  (very good) through good, moderate and bad to 4 (hazardous). *Quiet*,
-  *Normal* and *Fast* pick what the purifiers do about it: a level from 1 to
-  5, which each purifier spreads over its own speeds. Normal runs very good air
-  at level 1 and hazardous at 5, Quiet one level lower, Fast one higher. The
-  top speed is for level 5 only: hazardous air in Normal, bad and hazardous
-  in Fast, never in Quiet, which starts at Sleep. A fast rise in PM2.5 counts
-  as hazardous.
+  (very good) through good, moderate and bad to 4 (hazardous). The
+  purifiers run a level from 1 (very good air) to 5 (hazardous), each over
+  its own speeds. *Quiet*, *Normal* and *Fast* set how fast: Fast up to a
+  purifier's highest speed, Normal up to one below, Quiet up to two below and
+  from Sleep; each reaches its top on bad air. A fast rise in PM2.5 counts as
+  hazardous.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a
   Versatile or Better Thermostat, a valve) and its A/C units. The room
   shows whether it heats or cools, the reading and the target; the A/C

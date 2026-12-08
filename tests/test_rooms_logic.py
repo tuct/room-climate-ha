@@ -44,6 +44,7 @@ from custom_components.room_climate.rooms_logic import (
     RoomSensor,
     Smoother,
     Thermo,
+    air_level,
     air_quality,
     aqi_category,
     aqi_index,
@@ -53,7 +54,7 @@ from custom_components.room_climate.rooms_logic import (
     member_step,
     merge_sensors,
     parse_config,
-    profile_level,
+    purifier_step,
     room_aqi,
     room_heating,
     speed_count,
@@ -71,84 +72,73 @@ def _config(**changes):
     return parse_config({"id": "g1", "area_id": "living_room", "purifiers": MEMBERS, **changes})
 
 
-def _steps(speeds: int, sleep: bool, lowest=1, highest=None) -> list:
+def _steps(speeds: int, sleep: bool, lowest=1, highest=None, mode=AQ_FAST) -> list:
     rng = MemberSpeeds(lowest, highest)
-    return [member_step(level, speeds, sleep, rng) for level in (1, 2, 3, 4, 5)]
-
-
-@pytest.mark.parametrize(
-    ("speeds", "expected"),
-    [
-        (4, [1, 2, 3, 3, 4]),  # Core600S, Vital200S; Eleva 300X: 1, 2, 3, Turbo; Everest + Turbo
-        (3, [1, 2, 2, 2, 3]),  # Core200S, Core300S
-        (2, [1, 1, 1, 1, 2]),
-        (1, [1, 1, 1, 1, 1]),
-    ],
-)
-def test_member_step_default(speeds: int, expected: list[int]) -> None:
-    """Speed 1 to the fastest: the fastest only at level 5, the levels below one step each."""
-    assert _steps(speeds, True) == expected
-    assert member_step(0, speeds, True, MemberSpeeds()) is None  # level 0: let go
-
-
-def test_member_step_off_and_sleep() -> None:
-    """Off or Sleep as the lowest step: level 1 runs there."""
-    assert member_ladder(3, True) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
-    assert member_ladder(3, False) == [STEP_OFF, 1, 2, 3]
-    # more steps than levels: even by speed (Sleep 0.5), bigger jumps on the left
-    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
-    assert _steps(6, False, STEP_OFF) == [STEP_OFF, 2, 3, 5, 6]
-    assert _steps(6, True, STEP_SLEEP) == [STEP_SLEEP, 2, 4, 5, 6]
-    # as many steps as levels or fewer: one each, the highest at level 5 only
-    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 1, 2, 3, 4]
-    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 3, 4]
-    assert _steps(4, True, STEP_OFF, 3) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
-    assert _steps(3, True, STEP_SLEEP) == [STEP_SLEEP, 1, 2, 2, 3]
-    assert _steps(4, True, STEP_OFF, 2) == [STEP_OFF, STEP_SLEEP, 1, 1, 2]
-    assert _steps(3, True, STEP_SLEEP, 2) == [STEP_SLEEP, 1, 1, 1, 2]
-    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, 1]
-    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, STEP_SLEEP, STEP_SLEEP, 1]
-
-
-def test_member_step_over_humidity_levels() -> None:
-    """A humidifier's mist spreads the 4 humidity levels, not the room's 5."""
-    rng = MemberSpeeds()
-
-    def mist(level: int, speeds: int) -> object:
-        return member_step(level, speeds, False, rng, 4, top_alone=False)
-
-    assert [mist(level, 9) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
-    assert [mist(level, 3) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]  # the rest at the highest
-
-
-def test_member_step_narrowed() -> None:
-    """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
-    assert _steps(3, False, STEP_SLEEP) == [1, 2, 2, 2, 3]
-    assert _steps(3, True, 2, 6) == [2, 2, 2, 2, 3]
-    assert _steps(3, True, 4) == [3, 3, 3, 3, 3]
-    assert _steps(4, True, 2, 3) == [2, 2, 2, 2, 3]
+    return [purifier_step(level, speeds, sleep, rng, mode) for level in (1, 2, 3, 4, 5)]
 
 
 @pytest.mark.parametrize(
     ("speeds", "quiet", "normal", "fast"),
     [
-        # Core300S (3 speeds and Sleep): Quiet from Sleep, never 3
-        (3, [STEP_SLEEP, STEP_SLEEP, 1, 2, 2], [1, 2, 2, 2, 3], [2, 2, 2, 3, 3]),
-        # Core600S (4 speeds and Sleep)
-        (4, [STEP_SLEEP, STEP_SLEEP, 1, 2, 3], [1, 2, 3, 3, 4], [2, 3, 3, 4, 4]),
+        # Core200S, Core300S (Sleep and 3 speeds)
+        (3, [STEP_SLEEP, 1, 1, 1, 1], [1, 2, 2, 2, 2], [1, 2, 2, 3, 3]),
+        # Core400S, Core600S, Vital (Sleep and 4); Everest Air, Eleva: 4 is Turbo
+        (4, [STEP_SLEEP, 1, 1, 2, 2], [1, 2, 2, 3, 3], [1, 2, 3, 4, 4]),
         # 6 speeds: spread
-        (6, [STEP_SLEEP, STEP_SLEEP, 2, 4, 5], [1, 3, 4, 5, 6], [3, 4, 5, 6, 6]),
+        (6, [STEP_SLEEP, 1, 3, 4, 4], [1, 2, 4, 5, 5], [1, 3, 4, 6, 6]),
+        # too few speeds to step down: never below speed 1
+        (2, [STEP_SLEEP, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 2, 2, 2, 2]),
+        (1, [STEP_SLEEP, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1]),
     ],
 )
-def test_the_profiles_and_the_top_speed(speeds: int, quiet: list, normal: list, fast: list) -> None:
-    """Air quality 0-4: Quiet never runs the top speed, Normal for hazardous, Fast from bad."""
+def test_the_profiles_top_speed(speeds: int, quiet: list, normal: list, fast: list) -> None:
+    """Fast tops out at the highest speed, Normal one below, Quiet two below and from Sleep.
+
+    Very good air runs the lowest step, bad and hazardous the profile's top.
+    """
     rng = MemberSpeeds()
     for mode, expected in ((AQ_QUIET, quiet), (AQ_NORMAL, normal), (AQ_FAST, fast)):
-        steps = [
-            member_step(profile_level(q, mode), speeds, True, rng, quiet=mode == AQ_QUIET)
-            for q in range(5)
-        ]
+        steps = [purifier_step(air_level(q), speeds, True, rng, mode) for q in range(5)]
         assert steps == expected, mode
+    assert purifier_step(0, speeds, True, rng, AQ_NORMAL) is None  # level 0: let go
+    assert _steps(speeds, True, mode=AQ_MANUAL) == fast  # a speed set on the room's fan
+
+
+def test_purifier_step_off_and_sleep() -> None:
+    """Off or Sleep as the lowest step: level 1 runs there, level 2 one step above."""
+    assert member_ladder(3, True) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
+    assert member_ladder(3, False) == [STEP_OFF, 1, 2, 3]
+    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 1, 2, 4, 4]
+    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 1, 3, 4, 4]
+    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 1, 3, 4, 4]
+    assert _steps(4, True, STEP_SLEEP, mode=AQ_NORMAL) == [STEP_SLEEP, 1, 2, 3, 3]
+    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1, 1]
+    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, STEP_SLEEP, 1, 1]
+    # Quiet starts at Sleep below a lowest speed, not below Off
+    assert _steps(4, True, STEP_OFF, mode=AQ_QUIET) == [STEP_OFF, STEP_SLEEP, 1, 2, 2]
+    assert _steps(4, False, 1, mode=AQ_QUIET) == [1, 2, 2, 2, 2]
+
+
+def test_member_step_over_humidity_levels() -> None:
+    """A humidifier's mist spreads the 4 humidity levels, the rest at the highest."""
+    rng = MemberSpeeds()
+
+    def mist(level: int, speeds: int) -> object:
+        return member_step(level, speeds, False, rng, 4)
+
+    assert [mist(level, 9) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
+    assert [mist(level, 3) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]
+    assert mist(0, 3) is None
+
+
+def test_purifier_step_narrowed() -> None:
+    """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
+    assert _steps(3, False, STEP_SLEEP) == [1, 2, 2, 3, 3]
+    assert _steps(3, True, 2, 6) == [2, 3, 3, 3, 3]
+    assert _steps(3, True, 4) == [3, 3, 3, 3, 3]
+    # the room's highest is Fast's top; Normal one below, down to the lowest
+    assert _steps(4, True, 1, 3, AQ_NORMAL) == [1, 2, 2, 2, 2]
+    assert _steps(4, True, 3, 3, AQ_NORMAL) == [2, 2, 2, 2, 2]
 
 
 def test_speed_count() -> None:
@@ -482,32 +472,22 @@ def test_air_quality() -> None:
     assert air_quality(config, []).level is None
 
 
-@pytest.mark.parametrize(
-    ("mode", "levels"),
-    [
-        (AQ_QUIET, [0, 1, 1, 2, 3, 4]),
-        (AQ_NORMAL, [0, 1, 2, 3, 4, 5]),
-        (AQ_FAST, [0, 2, 3, 4, 5, 5]),
-        (AQ_MANUAL, [0, 1, 2, 3, 4, 5]),
-    ],
-)
-def test_profile_level(mode: str, levels: list[int]) -> None:
-    """Normal 1 (very good) to 5 (hazardous), Quiet one lower (never 5), Fast one higher."""
-    qualities = (None, 0, 1, 2, 3, 4)
-    assert [profile_level(quality, mode) for quality in qualities] == levels
+def test_air_level() -> None:
+    """Very good air is level 1, hazardous 5; none lets go."""
+    assert [air_level(quality) for quality in (None, 0, 1, 2, 3, 4)] == [0, 1, 2, 3, 4, 5]
 
 
-def test_profile_moves_the_target() -> None:
-    """The profile picks the level for the air; rising fast is 4 in Quiet, 5 in Fast."""
-    for mode, target in ((AQ_QUIET, 2), (AQ_NORMAL, 3), (AQ_FAST, 4)):
+def test_the_level_is_the_same_in_every_profile() -> None:
+    """The air picks the level, the profile only the purifiers' top; rising fast is 5."""
+    for mode in (AQ_QUIET, AQ_NORMAL, AQ_FAST):
         result = evaluate(_config(aq_mode=mode), _pm(40), History())
-        assert (result.sensor_level, result.target) == (2, target)  # moderate
+        assert (result.sensor_level, result.target) == (2, 3)  # moderate
     history = History()
     history.add(_pm(5), 0, 300)
-    for mode, target in ((AQ_QUIET, 4), (AQ_NORMAL, 5), (AQ_FAST, 5)):
+    for mode in (AQ_QUIET, AQ_NORMAL, AQ_FAST):
         result = evaluate(_config(aq_mode=mode), _pm(30), history)
         assert result.rising is not None
-        assert (result.sensor_level, result.target) == (4, target)
+        assert (result.sensor_level, result.target) == (4, 5)
 
 
 def test_levels_from_the_aqi() -> None:

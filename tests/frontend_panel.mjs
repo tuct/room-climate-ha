@@ -243,6 +243,31 @@ test("every view renders", () => {
   assert.match(rendered("/device/gone"), /No device gone found/);
 });
 
+test("a room's speed bars: the speed it runs, the ones its profile never reaches light", () => {
+  const [p, root] = renderer("/rooms/r1");
+  const bars = () => root.innerHTML.match(/Purifiers<span class="rt-sub">(<span class="lvl"[^>]*>(?:<i[^>]*><\/i>)*<\/span>)/)[1];
+  const room = p._rooms.rooms[0];
+  p._rooms.rooms = [{ ...room, aq_mode: "normal", state: { ...room.state, aq_mode: "normal", level: 5 } }];
+  p._render();
+  assert.equal(
+    bars(),
+    '<span class="lvl" role="img" aria-label="Speed 3 of 4, Normal up to 3"><i class="f"></i><i class="f"></i><i class="f"></i><i class="cap"></i></span>',
+  );
+  p._rooms.rooms = [{ ...room, aq_mode: "fast", state: { ...room.state, aq_mode: "fast", level: 3 } }];
+  p._render();
+  assert.equal(
+    bars(),
+    '<span class="lvl" role="img" aria-label="Speed 3 of 4"><i class="f"></i><i class="f"></i><i class="f"></i><i></i></span>',
+  );
+  // a highest set for the purifier counts too
+  p._rooms.rooms = [{ ...room, aq_mode: "fast", member_speeds: { "fan.bedroom": { lowest: 1, highest: 3 } }, state: { ...room.state, level: 1 } }];
+  p._render();
+  assert.equal(
+    bars(),
+    '<span class="lvl" role="img" aria-label="Speed 1 of 4, Fast up to 3"><i class="f"></i><i></i><i></i><i class="cap"></i></span>',
+  );
+});
+
 test("a room's card: values, both modes with Off, the target, its devices", () => {
   const html = rendered("");
   assert.match(html, /AQI <b>29<\/b> · Good/);
@@ -252,7 +277,8 @@ test("a room's card: values, both modes with Off, the target, its devices", () =
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
   assert.match(html, /Air quality · <i class="gd-dot q0"><\/i> Very good/);
-  assert.match(html, /aria-label="Level 1 of 5"/);
+  // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier in Sleep (half a bar), never above 2
+  assert.match(html, /aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
   // the modes and the level only: no line of what and why under them
   assert.doesNotMatch(html, /rc-why"><span class="pill/);
   assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
@@ -308,7 +334,7 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   // what the air is like, and apart from it what the purifiers do
   assert.match(html, /aria-label="Air quality Very good, 1 of 5"><i class="q0"><\/i><i class="q1 dim"><\/i>/);
   assert.match(html, /<span class="rt-word"><i class="gd-dot q0"><\/i>Very good<\/span>/);
-  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 1 of 5">/);
+  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
   assert.match(html, /data-action="room-aq" data-id="r1" data-value="fast"/);
   // the history in two charts, each with its readings; the target in Auto
   assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
@@ -369,9 +395,12 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /Air purifiers/);
   assert.match(html, /data-action="ed-aq" data-field="aq_mode" data-value="off"/);
   assert.match(html, /Air quality from/);
-  // each profile picks the purifiers' level for each air quality
-  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="lmap q0" title="Very good">Very good → level 1<\/span>/);
+  // the air picks the level, the same in every profile; the profile sets the top speed
+  assert.match(html, /<div class="lmaps"><span class="lmap q0" title="Very good">Very good → level 1<\/span>/);
   assert.match(html, /<span class="lmap q4" title="Hazardous">Hazardous → level 5<\/span><\/div>/);
+  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="hint">Up to two speeds below each purifier&#39;s highest, from Sleep<\/span>/);
+  // Quiet: up to two speeds below the highest, from Sleep; the top from bad air (level 4)
+  assert.match(html, /<div class="cur">Sleep<\/div><div class="">1<\/div><div class="">1<\/div><div class="">2<\/div><div class="">2<\/div><div class="gl"><span class="mem-name">Living purifier/);
   assert.match(html, /Now: level 1</);
   assert.match(html, /<div class="now-row"><span>Air quality<\/span><b><i class="gd-dot q0"><\/i> Very good<\/b>/);
   assert.match(html, /<span class="hint">→ very good<\/span>/);

@@ -39,28 +39,30 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
   the room's thresholds or on the US AQI (set in the editor); a purifier's own
   AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
   quality. It is the same in every mode, and with the room off.
-* **The level:** what the purifiers do about it, 1 to 5. The profile picks
-  one for each air quality:
+* **The level:** what the purifiers do about it, 1 to 5: 1 for very good
+  air up to 5 for hazardous, the same in every profile. It goes up at once
+  and down one step per hold time (2 minutes); a fast rise in PM2.5 counts
+  as hazardous.
+* **Each purifier its own range:** a lowest step (Off, Sleep or a speed) and
+  a highest speed. The profile sets how far up it goes: *Fast* to the
+  highest, *Normal* one speed below, *Quiet* two below (never below speed 1)
+  and from Sleep. Level 1 runs at the lowest, bad and hazardous air at the
+  profile's top, good air at least one step above the lowest. A Core600S
+  (Sleep and 4 speeds) runs:
 
   | Air quality | Very good | Good | Moderate | Bad | Hazardous |
   |---|---|---|---|---|---|
-  | Quiet | 1 | 1 | 2 | 3 | 4 |
-  | Normal | 1 | 2 | 3 | 4 | 5 |
-  | Fast | 2 | 3 | 4 | 5 | 5 |
+  | Quiet | Sleep | 1 | 1 | 2 | 2 |
+  | Normal | 1 | 2 | 2 | 3 | 3 |
+  | Fast | 1 | 2 | 3 | 4 | 4 |
 
-  The level goes up at once and down one step per hold time (2 minutes); a
-  fast rise in PM2.5 counts as hazardous.
-* **Each purifier its own range:** a lowest and a highest step (Off, Sleep or
-  a speed). Level 1 runs at the lowest, levels 2 to 4 in between, and only
-  level 5 at the highest. So the top speed is for hazardous air in Normal,
-  for bad and hazardous air in Fast, and never in Quiet. A Core300S (Sleep
-  and 3 speeds) runs:
+  and a Core300S (Sleep and 3 speeds):
 
   | Air quality | Very good | Good | Moderate | Bad | Hazardous |
   |---|---|---|---|---|---|
-  | Quiet | Sleep | Sleep | 1 | 2 | 2 |
-  | Normal | 1 | 2 | 2 | 2 | 3 |
-  | Fast | 2 | 2 | 2 | 3 | 3 |
+  | Quiet | Sleep | 1 | 1 | 1 | 1 |
+  | Normal | 1 | 2 | 2 | 2 | 2 |
+  | Fast | 1 | 2 | 2 | 3 | 3 |
 
   Quiet starts at Sleep on a purifier that has it, below a lowest speed. A
   purifier with a Sleep preset can use it as its lowest step in every
