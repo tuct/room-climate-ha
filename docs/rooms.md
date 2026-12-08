@@ -107,14 +107,15 @@ sensors.
   `opening` or `garage_door`. The room's window is open while any of them is.
 * **Presence:** binary sensors with the device class `occupancy`, `presence`
   or `motion`. The room is occupied while any of them is on. *Occupied for
-  … min after* keeps it occupied after the last one goes off (0 by default,
-  up to 240): a few minutes suit motion sensors, which go off between
+  … min after* keeps it occupied after the last one goes off (1 by default,
+  0 to 240): a few minutes suit motion sensors, which go off between
   movements.
 * **Auto-detect open windows:** an option of the room (in the editor,
-  under *Configuration*), off by default. A drop of the room's temperature
-  by 1 °C within 5 minutes counts as an open window. It stays open for 5
-  minutes (1 to 240, the one setting), then closes; the temperature has to
-  drop again to open it again. The room gets a *Window detected* binary
+  under *Configuration*), off by default, with nothing to set. A quick fall
+  of the room's temperature (1 °C within 5 minutes) is an open window. It
+  stays open while the temperature keeps falling, and closes once it rises
+  again (0.3 °C from its lowest) or is stable (not 0.1 °C lower for 5
+  minutes); a new quick fall opens it again. The room gets a *Window detected* binary
   sensor (with `since` and `drop`), listed with the room's window sensors
   in the editor's *Setup*, and its *Window* counts it as one of its windows
   (`detected` in `open`), also without a window sensor.

@@ -321,8 +321,8 @@ const ROOM_DEFAULTS = {
   hum_turn_on: true,
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
-  presence_hold_min: 0,
-  window_detect: { enabled: false, keep_min: 5 },
+  presence_hold_min: 1,
+  window_detect: { enabled: false },
   thermostat: null,
   ac_units: [],
 };
@@ -2662,7 +2662,7 @@ class RoomClimatePanel extends HTMLElement {
     const w = r.window_detect || {};
     const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} °C` : "Closed";
     return `<div class="st-row${d?.open == null ? " off" : ""}"><span>Temperature drop <span class="hint">${esc(
-      `1 °C within 5 min · open for ${w.keep_min ?? 5} min`,
+      "a fall of 1 °C within 5 min, until it is stable or rises",
     )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
   }
 
@@ -3779,29 +3779,19 @@ class RoomClimatePanel extends HTMLElement {
         : calc || index
           ? "The one source this room has."
           : "Needs a PM2.5 or PM10 sensor, or a purifier's AQI index.";
-    const wd = this._edit.draft.window_detect || ROOM_DEFAULTS.window_detect;
     const hasTemp = this._draftSensors().some((s) => s.type === "temperature");
     const detect = this._setting(
       "Auto-detect open windows",
       hasTemp
-        ? "A drop of the room's temperature by 1 °C within 5 minutes counts as an open window. The room gets a Window detected sensor, and its Window counts it."
+        ? "A quick fall of the room's temperature (1 °C within 5 minutes) is an open window, until the temperature is stable or rises again. The room gets a Window detected sensor, and its Window counts it."
         : "Needs a temperature sensor.",
       this._edSwitch("window_detect.enabled", "Auto-detect open windows"),
     );
-    const keep = wd.enabled
-      ? this._setting(
-          "Keep a detected window open for",
-          "Then it closes, until the temperature drops again",
-          `<span class="num-unit">${this._edNumber("window_detect.keep_min", "Minutes a detected window stays open", {
-            min: 1,
-          })}<span class="hint">min</span></span>`,
-        )
-      : "";
     return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting(
       "Room AQI from",
       hint,
       control,
-    )}${detect}${keep}</div>`;
+    )}${detect}</div>`;
   }
 
   // the room's own window detection, among the window's sensors in the editor
