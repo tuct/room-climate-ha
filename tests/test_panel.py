@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import re
 from typing import Any
 
 import pytest
@@ -55,6 +56,9 @@ async def test_panel(hass: HomeAssistant, frontend_loaded: UrlManager) -> None:
     custom = panel.config["_panel_custom"]
     assert custom["name"] == "room-climate-panel"
     assert custom["module_url"].startswith("/room_climate_static/room-climate-panel.js?v=")
+    # the file's hash: a new file gets a new URL, also within one version
+    assert re.fullmatch(r".*\?v=[^-]+-[0-9a-f]{10}", custom["module_url"])
+    assert re.fullmatch(r".*\?v=[^-]+-[0-9a-f]{10}", cards)
 
     # a reload keeps the same entry, also after the grace time
     assert await hass.config_entries.async_reload(entry.entry_id)
