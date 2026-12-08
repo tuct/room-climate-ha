@@ -2236,8 +2236,8 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   // the purifiers' speeds as bars, of the one with the most speeds: the speed
-  // it runs at for the room's level filled, the ones its profile never reaches
-  // (Normal's highest, Quiet's two highest) light
+  // it runs at for the room's level filled (Sleep the first bar half), the
+  // ones its profile never reaches (Normal's highest, Quiet's two highest) light
   _speedBars(purifiers, mode, level, ranges) {
     const p = purifiers
       .map((m) => this._purifier(m))
@@ -2251,7 +2251,8 @@ class RoomClimatePanel extends HTMLElement {
     const speed = typeof step === "number" ? step : 0;
     const bars = Array.from(
       { length: count },
-      (_, i) => `<i${i < speed ? ' class="f"' : i >= high ? ' class="cap"' : ""}></i>`,
+      (_, i) =>
+        `<i${i < speed ? ' class="f"' : i === 0 && step === "sleep" ? ' class="half"' : i >= high ? ' class="cap"' : ""}></i>`,
     ).join("");
     const now = step == null ? "Not running" : step === "sleep" ? "Sleep" : step === "off" ? "Off" : `Speed ${speed} of ${count}`;
     const top = high < count ? `, ${AQ_WORDS[profile]} up to ${high}` : "";
@@ -6833,6 +6834,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lvl i.f { background: var(--primary-color); }
 .lvl i.h { background: var(--lv-hum); }
 .lvl i.cap { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
+.lvl i.half { background: linear-gradient(90deg, var(--primary-color) 50%, var(--divider-color) 50%); }
 /* rooms */
 .rc-icon { width: 40px; height: 40px; border-radius: 10px; flex: none; display: inline-flex; align-items: center;
   justify-content: center; background: var(--lv-track); color: var(--secondary-text-color); }

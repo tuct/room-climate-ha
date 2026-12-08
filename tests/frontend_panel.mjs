@@ -277,8 +277,8 @@ test("a room's card: values, both modes with Off, the target, its devices", () =
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
   assert.match(html, /Air quality · <i class="gd-dot q0"><\/i> Very good/);
-  // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier in Sleep, never above 2
-  assert.match(html, /aria-label="Sleep, Quiet up to 2"><i><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
+  // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier in Sleep (half a bar), never above 2
+  assert.match(html, /aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
   // the modes and the level only: no line of what and why under them
   assert.doesNotMatch(html, /rc-why"><span class="pill/);
   assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
@@ -334,7 +334,7 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   // what the air is like, and apart from it what the purifiers do
   assert.match(html, /aria-label="Air quality Very good, 1 of 5"><i class="q0"><\/i><i class="q1 dim"><\/i>/);
   assert.match(html, /<span class="rt-word"><i class="gd-dot q0"><\/i>Very good<\/span>/);
-  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Sleep, Quiet up to 2"><i><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
+  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
   assert.match(html, /data-action="room-aq" data-id="r1" data-value="fast"/);
   // the history in two charts, each with its readings; the target in Auto
   assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
