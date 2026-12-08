@@ -661,6 +661,35 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.bath_temp|sensor\.attic_temp/);
 });
 
+test("Add sensor: a device's sensor added, its other ones of the card's types are offered", () => {
+  const [p, root] = renderer("/rooms/r1/edit");
+  const st = (id, state, attributes) => (p._hass.states[id] = { entity_id: id, state, attributes });
+  st("sensor.mista_pm1", "3", { device_class: "pm1", unit_of_measurement: "µg/m³", friendly_name: "Mista PM1" });
+  st("sensor.mista_pm10", "9", { device_class: "pm10", unit_of_measurement: "µg/m³", friendly_name: "Mista PM10" });
+  st("sensor.mista_co2", "640", { device_class: "carbon_dioxide", unit_of_measurement: "ppm", friendly_name: "Mista CO2" });
+  st("sensor.mista_pm4", "unavailable", { device_class: "pm25", friendly_name: "Mista PM2.5" });
+  st("sensor.mista_temp", "21", { device_class: "temperature", unit_of_measurement: "°C", friendly_name: "Mista temperature" });
+  p._hass.entities = Object.fromEntries(
+    ["sensor.mista_pm1", "sensor.mista_pm10", "sensor.mista_co2", "sensor.mista_pm4", "sensor.mista_temp"].map((id) => [id, { device_id: "m1" }]),
+  );
+  p._hass.devices = { m1: { name: "Mista wall" } };
+  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : {}) } });
+  click({ action: "ed-add-toggle", menu: "sensor", group: "air" });
+  click({ action: "ed-add-sensor", entity: "sensor.mista_pm1", type: "pm1" });
+  // the air ones with a value: not its temperature (the climate card's), not the offline one
+  assert.deepEqual(p._edit.offer.items.map((x) => x.entity_id), ["sensor.mista_pm10", "sensor.mista_co2"]);
+  assert.match(root.innerHTML, /<div class="sp-offer" role="status"><span class="sp-offer-t">Also from <b>Mista wall<\/b>: PM10, CO₂<\/span><button class="btn" data-action="ed-add-offer">Add all 2<\/button>/);
+  click({ action: "ed-add-offer" });
+  assert.deepEqual(p._edit.draft.sensors.slice(-3).map((x) => x.entity_id), ["sensor.mista_pm1", "sensor.mista_pm10", "sensor.mista_co2"]);
+  assert.equal(p._edit.offer, null);
+  assert.equal(p._edit.addOpen, "sensor");
+  // in the climate card: its temperature, nothing more to offer
+  click({ action: "ed-add-toggle", menu: "sensor", group: "climate" });
+  click({ action: "ed-add-sensor", entity: "sensor.mista_temp", type: "temperature" });
+  assert.equal(p._edit.offer, null);
+  assert.doesNotMatch(root.innerHTML, /class="sp-offer"/);
+});
+
 test("a list scrolled by hand stays where it was across a render", () => {
   const [p, root] = renderer("/rooms/r1/edit");
   const at = (className, scrollTop) => ({ className, scrollTop, scrollLeft: 0 });

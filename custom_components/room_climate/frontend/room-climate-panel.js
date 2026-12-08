@@ -1101,6 +1101,7 @@ class RoomClimatePanel extends HTMLElement {
         const group = target.dataset.group || "";
         const sameGroup = menu !== "sensor" || (e.sensorGroup || "") === group;
         e.addOpen = e.addOpen === menu && sameGroup ? null : menu;
+        e.offer = null;
         if (menu === "sensor") {
           if (!sameGroup) e.sensorType = "";
           e.sensorGroup = group;
@@ -1143,8 +1144,11 @@ class RoomClimatePanel extends HTMLElement {
       case "ed-add-sensor": {
         const d = this._edit.draft;
         const entity = target.dataset.entity;
-        // the picker stays open (its search and scroll too), for the next one
+        // the picker stays open (its search and scroll too), for the next one,
+        // and offers the device's other sensors of the card's types
         d.sensors = [...d.sensors, { entity_id: entity, type: target.dataset.type, source: "manual" }];
+        d.removed_sensors = d.removed_sensors.filter((e) => e !== entity);
+        this._edit.offer = this._siblingOffer(entity);
         this._setDraft("removed_sensors", d.removed_sensors.filter((e) => e !== entity));
         break;
       }
@@ -1157,10 +1161,26 @@ class RoomClimatePanel extends HTMLElement {
         break;
       }
       case "ed-restore-sensor":
-        this._setDraft(
-          "removed_sensors",
-          this._edit.draft.removed_sensors.filter((e) => e !== target.dataset.entity),
-        );
+        this._edit.draft.removed_sensors = this._edit.draft.removed_sensors.filter((e) => e !== target.dataset.entity);
+        this._edit.offer = this._siblingOffer(target.dataset.entity);
+        this._setDraft("removed_sensors", this._edit.draft.removed_sensors);
+        break;
+      case "ed-add-offer": {
+        // all of the offered ones: a room device's back, the others added
+        const d = this._edit.draft;
+        const items = this._edit.offer?.items || [];
+        const back = new Set(items.filter((x) => x.restore).map((x) => x.entity_id));
+        d.sensors = [
+          ...d.sensors,
+          ...items.filter((x) => !x.restore).map((x) => ({ entity_id: x.entity_id, type: x.type, source: "manual" })),
+        ];
+        this._edit.offer = null;
+        this._setDraft("removed_sensors", d.removed_sensors.filter((e) => !back.has(e)));
+        break;
+      }
+      case "ed-offer-dismiss":
+        this._edit.offer = null;
+        this._render();
         break;
       case "ed-remove-sensor": {
         const d = this._edit.draft;
@@ -3888,6 +3908,33 @@ class RoomClimatePanel extends HTMLElement {
     return { removed, area, others };
   }
 
+  // after adding a device's sensor: its other sensors of the card's types
+  // (with a value, not in the room yet), to add in one click
+  _siblingOffer(entityId) {
+    const devId = this._hass?.entities?.[entityId]?.device_id;
+    if (!devId) return null;
+    const e = this._edit;
+    const inGroup = SENSOR_GROUPS[e.sensorGroup] || ROOM_SENSOR_TYPES;
+    const pool = this._sensorPool();
+    const removed = new Set(pool.removed.map((x) => x.entity_id));
+    const seen = new Set([entityId]);
+    const items = [...pool.removed, ...pool.area, ...pool.others].filter((x) => {
+      if (seen.has(x.entity_id)) return false;
+      seen.add(x.entity_id);
+      return (
+        inGroup.includes(x.type) &&
+        this._hass.entities?.[x.entity_id]?.device_id === devId &&
+        this._usable(this._hass.states?.[x.entity_id])
+      );
+    });
+    if (!items.length) return null;
+    const dev = this._hass.devices?.[devId];
+    return {
+      device: dev?.name_by_user || dev?.name || "this device",
+      items: items.map((x) => ({ entity_id: x.entity_id, type: x.type, restore: removed.has(x.entity_id) })),
+    };
+  }
+
   // an entity's area: its own, else its device's
   _entityArea(entityId) {
     const ent = this._hass?.entities?.[entityId];
@@ -3913,8 +3960,22 @@ class RoomClimatePanel extends HTMLElement {
           .map((t) => chip(t, SENSOR_TYPE_INFO[t].label))
           .join("")}</div>
       </div>
+      ${this._offerRow()}
       <div class="sp-list" role="listbox" aria-label="Sensors">${this._sensorPickerList(pool)}</div>
     </div>`;
+  }
+
+  // "Also from Mista: PM2.5, PM10, CO2 · Add all 3"
+  _offerRow() {
+    const o = this._edit.offer;
+    if (!o?.items.length) return "";
+    const labels = [...new Set(o.items.map((x) => SENSOR_TYPE_INFO[x.type]?.label || x.type))];
+    const n = o.items.length;
+    return `<div class="sp-offer" role="status"><span class="sp-offer-t">Also from <b>${esc(o.device)}</b>: ${esc(
+      labels.join(", "),
+    )}</span><button class="btn" data-action="ed-add-offer">${n === 1 ? "Add it" : `Add all ${n}`}</button><button class="icon-btn" data-action="ed-offer-dismiss" aria-label="No, thanks">${icon(
+      "close",
+    )}</button></div>`;
   }
 
   // the picker's sensors that match the search and the type: the ones with a
@@ -7285,6 +7346,12 @@ details.section[open] > summary { padding-bottom: 8px; }
 /* Add sensor: a search, the types, the sensors with their value */
 .menu.picker { width: min(680px, calc(100% - 40px)); max-height: min(520px, 70vh); padding: 0; display: flex;
   flex-direction: column; overflow: hidden; }
+.sp-offer { display: flex; align-items: center; gap: 10px; margin: 8px 10px 0; padding: 6px 6px 6px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--primary-color) 9%, transparent); font-size: 13px; }
+.sp-offer-t { flex: 1; min-width: 0; }
+.sp-offer .btn { margin: 0; }
+.sp-offer .icon-btn { width: 32px; height: 32px; margin: 0; }
+.sp-offer .icon-btn svg { width: 16px; height: 16px; }
 .sp-top { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-bottom: 1px solid var(--divider-color); }
 .sp-search { width: 100%; }
 .sp-types { display: flex; flex-wrap: wrap; gap: 4px; }
