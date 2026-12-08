@@ -299,7 +299,7 @@ class RoomConfig:
     hum_respect_manual: bool = True
     hum_manual_pause_min: int = 30
     # presence: still occupied this long after the last sensor went off
-    presence_hold_min: int = 10
+    presence_hold_min: int = 0
     # an open window from a quick drop of the temperature
     window_detect: WindowDetect = WindowDetect()
     # heating, shown only: the main thermostat and the A/C units (device ids)
@@ -651,7 +651,7 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_turn_on=_bool(data, "hum_turn_on", True),
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
-        presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
+        presence_hold_min=_int(data, "presence_hold_min", 0, 0, PRESENCE_HOLD_MAX),
         window_detect=WindowDetect(
             enabled=_bool(detect, "enabled", False),
             # earlier settings (drop, window_min, max_min) are dropped

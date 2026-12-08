@@ -231,7 +231,7 @@ Two new sensor types in a room, next to temperature, humidity and the rest:
 | Type | Takes `binary_sensor` with device_class | The room's value |
 |---|---|---|
 | `window` | `window`, `door`, `opening`, `garage_door` | open while any of them is open |
-| `presence` | `occupancy`, `presence`, `motion` | occupied while any is on, and for `presence_hold_min` (10 min) after motion stops |
+| `presence` | `occupancy`, `presence`, `motion` | occupied while any is on, and for `presence_hold_min` (0 min by default) after motion stops |
 
 - **Suggested:** the area's sensors of these classes, picked already for a
   new room, and removable like the others. A room made before gets them in
@@ -267,7 +267,7 @@ Two new sensor types in a room, next to temperature, humidity and the rest:
 |---|---|---|
 | Heating | `thermostat` | one device id of type `heating`, or none |
 | A/C | `ac_units` | device ids of type `ac` |
-| Presence hold | `presence_hold_min` | 10 by default |
+| Presence hold | `presence_hold_min` | 0 by default |
 
 The window and presence sensors, and the thermostats' readings, go into
 `sensors` with their types. A sensor from an attribute saves `attribute`
