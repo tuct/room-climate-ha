@@ -93,9 +93,9 @@ test("a thermostat's card: what it reads, its target, what it is doing", () => {
   assert.match(html, /Office valve/);
   assert.match(html, /Acme TRV 1/);
   assert.match(html, /Heating/);
-  assert.match(html, /19\.5<\/div><div class="dc-label">Now °C/);
-  assert.match(html, /21<\/div><div class="dc-label">Target °C/);
-  assert.match(html, /42<\/div><div class="dc-label">Valve %/);
+  assert.match(html, /<b>19\.5<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Now</);
+  assert.match(html, /<b>21<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Target</);
+  assert.match(html, /<b>42<\/b><sup>%<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Valve</);
   assert.match(html, /title="Found by the Climate profile">Climate</);
   assert.match(html, /data-path="\/room-climate\/device\/office-valve"/);
   assert.match(html, /class="dcard thermo on"/);
@@ -106,7 +106,7 @@ test("a thermostat's card: what it reads, its target, what it is doing", () => {
 test("an A/C unit's card: its range in heat and cool, its drawing", () => {
   const html = panel([AC])._thermostatCard(AC);
   assert.match(html, /A\/C unit/);
-  assert.match(html, /20–25<\/div><div class="dc-label">Target °C/);
+  assert.match(html, /<b>20–25<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Target</);
   assert.match(html, /Idle/);
   assert.match(html, /<rect x="5" y="13" width="38"/);
 });

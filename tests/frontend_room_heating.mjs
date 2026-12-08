@@ -52,13 +52,11 @@ function panel(rooms = [ROOM]) {
   return p;
 }
 
-test("a room's card: its heating, and its thermostat and A/C among its devices", () => {
+test("a room's card: its heating", () => {
   const html = panel()._roomCard(ROOM);
   assert.match(html, /a thermostat · 1 A\/C unit/);
   assert.match(html, /<span>Heating<\/span><span class="accent">Heating<\/span>/);
   assert.match(html, /20\.5 °C now · set to 21 °C · changed by hand · A\/C idle · to 23 °C/);
-  assert.match(html, /data-path="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a><span class="accent">Heating · to 21 °C/);
-  assert.match(html, /Office AC<\/a><span class="muted">Idle · to 23 °C/);
 });
 
 test("a room's page: the heating in the temperature card, the A/C units' controls", () => {

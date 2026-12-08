@@ -62,13 +62,16 @@ test("no self clean switch, no section", () => {
   assert.equal(petPro({ "switch.display": ["on"] }, "VITAL200S")._selfCleanSection(), "");
 });
 
-test("TVOC shows with its level word", () => {
+test("TVOC shows with its level's dot; the AQI as its word and dot, never a number", () => {
   const hero = petPro({
     "sensor.pm25": ["3", { unit_of_measurement: "µg/m³" }],
+    "sensor.aqi": ["4"],
     "sensor.tvoc": ["120"],
     "sensor.tvoc_level": ["2"],
   })._hero();
-  assert.match(hero, /<div class="t-label">TVOC<\/div><div class="t-val">120<span class="aqi-badge q1">Good<\/span>/);
+  assert.match(hero, /<b>3<\/b><sup>µg\/m³<\/sup>/);
+  assert.match(hero, /<div class="stile word"><span class="stile-top">.*?<span class="stile-lbl">Air quality<\/span><\/span>\s*<span class="stile-nl"><i class="gd-dot q3" title="Bad"><\/i><b class="stile-word" title="Bad">Bad<\/b>/s);
+  assert.match(hero, /<b>120<\/b><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">TVOC<\/span><i class="gd-dot q1" title="Good">/);
 });
 
 // auto clean, run by the ESP: the mode, its time, and in Auto the % and the use so far

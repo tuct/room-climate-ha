@@ -36,7 +36,7 @@ test("the hero: power, modes and what it does, from the humidifier entity", () =
   assert.match(html, /data-domain="humidifier" data-service="turn_off" data-entity="humidifier.office"/);
   assert.match(html, /class="seg on"[^>]*data-service="set_mode"[^>]*mode&quot;:&quot;auto&quot;/);
   assert.match(html, /Running<\/span><span class="hs-sub">auto · to 55 % · mist 3</);
-  assert.match(html, /Humidity<\/div><div class="t-val">44<span class="unit">%/);
+  assert.match(html, /<b>44<\/b><sup>%<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Humidity</);
   const off = page("off", { ...ON })._hero();
   assert.match(off, /data-service="turn_on"/);
   assert.match(page("unavailable", {})._hero(), /Offline/);
@@ -63,7 +63,7 @@ test("a mapped humidifier's card: power, humidity and target from its entity", (
   const p = page("on", ON);
   const html = p._deviceCard({ ...p._page, title: "Office mist", online: true });
   assert.match(html, /data-domain="humidifier" data-service="turn_off" data-entity="humidifier.office"/);
-  assert.match(html, /<div class="dc-val">44<\/div><div class="dc-label">Humidity %/);
-  assert.match(html, /<div class="dc-val">55<\/div><div class="dc-label">Target/);
+  assert.match(html, /<b>44<\/b><sup>%<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Humidity</);
+  assert.match(html, /<b>55<\/b><sup>%<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Target</);
   assert.match(html, /<span>Humidifier<\/span>/);
 });

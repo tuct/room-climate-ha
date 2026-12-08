@@ -268,11 +268,13 @@ test("a room's speed bars: the speed it runs, the ones its profile never reaches
   );
 });
 
-test("a room's card: values, both modes with Off, the target, its devices", () => {
+test("a room's card: its tiles, both modes with Off, the target, no device list", () => {
   const html = rendered("");
-  assert.match(html, /AQI <b>29<\/b> · Good/);
-  assert.match(html, /21\.4<\/b><span>°C/);
-  assert.match(html, /<div class="rc-tl">Temperature · 20\.8–22\.1<\/div>/);
+  // the AQI pill: its dot and word, the number on hover
+  assert.match(html, /<span class="aqi-pill" title="AQI 29 · from PM2\.5, 10-minute average"><i style="background: [^"]+"><\/i>Good<\/span>/);
+  // three tiles: the value with its unit under it, the name, min · max
+  assert.match(html, /<b>21\.4<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Temperature<\/span><\/span><span class="stile-range">min 20\.8 · max 22\.1<\/span>/);
+  assert.equal((html.match(/class="stile"/g) || []).length, 3);
   for (const mode of ["off", "manual", "quiet", "normal", "fast"])
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
@@ -285,8 +287,8 @@ test("a room's card: values, both modes with Off, the target, its devices", () =
   assert.match(html, /Target 50 %/);
   assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
   assert.match(html, /aria-label="Level 3 of 4"/);
-  assert.match(html, /Office humidifier<\/a><span class="accent">Mist 7/);
-  assert.match(html, /Mist plug<\/span><span class="accent">On/);
+  assert.doesNotMatch(html, /gc-member/);
+  assert.match(html, /<div class="gc-foot"><button class="btn text" data-action="navigate" data-path="\/room-climate\/rooms\/r1\/edit">Edit<\/button>/);
 });
 
 test("suggested from the areas: a purifier in no room, in an area without a room", () => {
@@ -364,7 +366,7 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   // a tile per sensor type: the room's value, how it is combined, the spread
   assert.match(html, /<button class="st-tile" aria-expanded="false" data-action="sel-type" data-type="temperature">/);
   assert.match(html, /<span class="st-how">Average of 2<\/span><span class="st-range" title="min 20\.8 · avg 21\.4 · max 22\.1">min 20\.8 · avg 21\.4 · max 22\.1<\/span>/);
-  assert.match(html, /<span class="st-val"><b>21\.4<\/b><sup>°C<\/sup><\/span>/);
+  assert.match(html, /<span class="st-val below"><b>21\.4<\/b><sup>°C<\/sup><\/span>/);
   assert.doesNotMatch(html, /class="st-detail"/);
   // one opened lists its sensors
   click({ action: "sel-type", type: "temperature" });
