@@ -43,8 +43,8 @@ only it does: putting Levoit units on ESPHome and updating them.
     Smart Home rooms); a room shows what its heating does and controls its
     A/C units (power, mode, target). Windows and presence show on the room.
     See [Rooms](docs/rooms.md#heating).
-  - Air quality from 0 (very good) to 4 (hazardous); Quiet, Normal and Fast
-    turn it into a level from 1 to 5.
+  - One Room AQI, calculated or from the AQI index, shown as a word
+    everywhere; Quiet, Normal and Fast turn it into a level from 1 to 5.
 
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
@@ -88,20 +88,22 @@ can add any other: PM1, PM2.5, PM10, temperature, humidity, pressure, CO₂ or
 VOC. Rooms run inside the integration, so they keep working with the page
 closed and after a restart.
 
-- **Air quality:** the worst sensor type is the room's air quality, from 0
-  (very good) through good, moderate and bad to 4 (hazardous). The
-  purifiers run a level from 1 (very good air) to 5 (hazardous), each over
-  its own speeds. *Quiet*, *Normal* and *Fast* set how fast: Fast up to a
-  purifier's highest speed, Normal up to one below, Quiet up to two below and
-  from Sleep; each reaches its top on bad air. A fast rise in PM2.5 counts as
-  hazardous.
+- **One Room AQI:** what rates the room's air is your pick: its AQI
+  calculated from the particles (US EPA), or the AQI index of its
+  purifiers. The room shows it everywhere as one word with its dot, never a
+  number: *Good* to *Very unhealthy*, or *Very good* to *Poor*.
+- **Air quality:** the purifiers run on that AQI, a level from 1 (the best
+  air) to 5, each over its own speeds. *Quiet*, *Normal* and *Fast* set how
+  fast: Fast up to a purifier's highest speed, Normal up to one below, Quiet
+  up to two below and from Sleep. A fast rise in PM2.5 runs level 5.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a
   Versatile or Better Thermostat, a valve) and its A/C units. The room
   shows whether it heats or cools, the reading and the target; the A/C
   units can be turned on and off, and their mode and target set. The
   heating is shown only for now.
 - **Windows and presence:** an open window and whether someone is in, from
-  the area's sensors. Shown only for now.
+  the area's sensors, and an open window from a quick drop of the room's
+  temperature (an option, with its own sensor). Shown only for now.
 - **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
   start 2 % below the target and turn off at it; the further below, the
   higher the mist. A humidifier on a smart plug is switched on and off.
@@ -117,17 +119,23 @@ closed and after a restart.
 
 [More](docs/rooms.md)
 
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.2.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+
 ### Your devices at a glance
 
 **Room Climate** in the sidebar opens on your **rooms**: a card per room with
-its temperature, humidity and PM2.5, its AQI, the two modes and its devices.
+its Room AQI, its temperature, humidity and PM2.5 as tiles, the two modes and
+its heating.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.2.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+
 The **Devices** tab has every purifier and humidifier as a card:
 power, mode and speed, PM2.5, AQI and CADR or the humidity and target, an air
 quality dot, and the filter and timer left. A line on top counts the devices
 running, off and offline, and names the one with the worst air.
 [More](docs/pages.md#devices-tab)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.1.0" width="720" alt="The sidebar page: purifiers as cards, each with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.2.0" width="720" alt="The sidebar page: purifiers as cards, each with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
 
 ### A page per device
 
@@ -137,7 +145,7 @@ automatic, sleep, timer, display, filter, self clean. The humidifiers get one
 too: mist level, warm mist, drying, the night light with its colour, timer,
 tank and cleaning reminder. [More](docs/pages.md#device-page)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.1.0" width="720" alt="A purifier's page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.2.0" width="720" alt="A purifier's page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
 
 ### Dashboard cards
 
@@ -148,9 +156,12 @@ them as **Room**, **Purifier**, **Room air quality**, **Humidifier** and
 and small (6), compact (3 columns or 1 row).
 [More](docs/pages.md#dashboard-cards)
 
-**Room card:** a room's temperature, humidity, PM2.5 and AQI, its heating,
-an open window and presence, with its air quality and humidity modes, the
-humidity target and its A/C units.
+**Room card:** a room's Room AQI, its temperature, humidity and PM2.5 as
+tiles, an open window and presence, then a block each for its heating and
+A/C units, its humidifiers (with the target in Auto) and its purifiers: each
+with its level and what it does ("Quiet · level 2", "Auto · at target").
+At 6 columns a medium card (air, humidity, or both), at 1 row a one-line
+tile.
 
 ```yaml
 type: custom:room-climate-room-card
@@ -158,6 +169,8 @@ area: living_room   # the room's area
 show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
 controls: [air_quality, humidity, ac]
 ```
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.2.0" width="720" alt="The room card: large with the Room AQI, three tiles and the humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
 
 **Purifier card:** one purifier, with PM2.5, AQI and CADR, the speeds and the modes.
 
@@ -168,9 +181,9 @@ show: [pm25, aqi, cadr, filter, group]   # no key: all
 controls: [speed, mode]
 ```
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.1.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium; small with the speeds; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.2.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium; small with the speeds; compact with the state only">
 
-**Room air quality card:** a room's purifiers, with its level, its combined PM2.5 and AQI, the total CADR and a chip per purifier.
+**Room air quality card:** a room's purifiers, with its level, its combined PM2.5 and Room AQI, the total CADR and a chip per purifier.
 
 ```yaml
 type: custom:room-climate-group-card
@@ -188,7 +201,7 @@ show: [humidity, temperature, mist, water]
 controls: [target, mode, mist]
 ```
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.1.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.2.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
 
 **List card:** a row per room, purifier and humidifier, the purifiers under their room.
 
@@ -201,7 +214,7 @@ nest_members: true    # the purifiers under their room
 controls: [mode, speed, power]
 ```
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.1.0" width="720" alt="The list card: a group with its two purifiers under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.2.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
 
 ### Humidifiers as humidifiers
 
@@ -212,7 +225,7 @@ humidifying. A new target switches a running unit to the mode that follows it
 (Auto or Humidity), as the app does.
 [More](docs/entities.md#humidifier)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.1.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.2.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 ### Firmware updates
 

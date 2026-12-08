@@ -86,7 +86,6 @@ from homeassistant.util.percentage import ranged_value_to_percentage
 
 from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, KIND_THERMOSTAT, LEVOIT_DOMAIN
 from .rooms_logic import (
-    AIR_QUALITY_NAMES,
     AIR_TYPES,
     AQ_FAST,
     AQ_MANUAL,
@@ -102,6 +101,7 @@ from .rooms_logic import (
     HUM_MAX_LEVEL,
     HUM_START,
     HUMIDITY,
+    INDEX_NAMES,
     MAX_LEVEL,
     PM1,
     PM10,
@@ -141,6 +141,7 @@ from .rooms_logic import (
     merge_sensors,
     parse_config,
     purifier_step,
+    quality_name,
     room_aqi,
     room_heating,
     speed_count,
@@ -243,7 +244,7 @@ TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
 # the Levoit AQI level 1-4 is air quality 0-3
-AQI_WORDS = {n: AIR_QUALITY_NAMES[n - 1] for n in range(1, 5)}
+AQI_WORDS = {n: INDEX_NAMES[n - 1] for n in range(1, 5)}
 COMBINE_WORDS = {COMBINE_AVG: "average", COMBINE_MEDIAN: "median", COMBINE_MIN: "lowest"}
 
 STATUS_PAUSED = "paused"  # control switch off
@@ -1192,6 +1193,9 @@ class RoomManager:
         quality = air_quality(config, readings_of(self.hass, config))
         state["name"] = self.room_name(config)
         state["air_quality"] = quality.level
+        state["air_quality_word"] = quality_name(
+            quality.level, quality.worst.type if quality.worst else None
+        )
         state["air_quality_sensor"] = quality.worst.top if quality.worst else None
         state["air_quality_levels"] = quality.levels
         # the combined value per sensor type, and the purifiers' total CADR
@@ -1537,7 +1541,8 @@ def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None)
         source = _name(hass, worst.top)
     else:
         source = f"{COMBINE_WORDS.get(worst.how, 'highest')} of {len(worst.sensors)}"
-    quality = f", {AIR_QUALITY_NAMES[worst.level].lower()}" if worst.level is not None else ""
+    name = quality_name(worst.level, worst.type)
+    quality = f", {name.lower()}" if name else ""
     return f"{TYPE_LABELS[worst.type]} {value} ({source}){quality}{profile}"
 
 

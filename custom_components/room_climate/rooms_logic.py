@@ -149,7 +149,16 @@ type Step = int | str
 
 # the air quality, 0-4: what the air is like
 VERY_GOOD, GOOD, MODERATE, BAD, HAZARDOUS = range(5)
-AIR_QUALITY_NAMES = ("Very good", "Good", "Moderate", "Bad", "Hazardous")
+# its words follow the room's AQI source (Room AQI from): the calculated US
+# AQI's five categories, or the AQI index's four (its worst for 4)
+CALCULATED_NAMES = (
+    "Good",
+    "Moderate",
+    "Unhealthy for sensitive groups",
+    "Unhealthy",
+    "Very unhealthy",
+)
+INDEX_NAMES = ("Very good", "Good", "Moderate", "Poor")
 MAX_AIR_QUALITY = HAZARDOUS
 # the room's level, 1-5: what the purifiers do; 0 lets go
 MAX_LEVEL = 5
@@ -894,6 +903,14 @@ def _rated(config: RoomConfig, types: list[TypeValue]) -> list[TypeValue]:
     if config.aqi_from == AQI_FROM_INDEX:
         return index or calculated
     return calculated or index
+
+
+def quality_name(level: int | None, kind: str | None) -> str | None:
+    """An air quality (0-4) in the words of what rated it: the AQI index or the calculated AQI."""
+    if level is None:
+        return None
+    names = INDEX_NAMES if kind == AQI else CALCULATED_NAMES
+    return names[min(level, len(names) - 1)]
 
 
 def _worst(values: Iterable[TypeValue]) -> TypeValue | None:

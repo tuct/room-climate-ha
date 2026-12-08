@@ -25,10 +25,16 @@ restart. They replace the purifier groups of 0.1.0.
   median or lowest. CO₂ is shown with its band (very good below 800 ppm,
   good to 999, moderate to 1399, poor to 1999, unhealthy from 2000) and VOC
   with its value only; neither changes the air quality yet.
-* **Room AQI:** the US AQI (EPA 2024) of the room's PM2.5 and PM10, the
-  higher of the two, over 10 minutes. *Room AQI from* (in the editor) picks
-  what rates the room's air, where it has both: the particles (*Calculated*)
-  or the AQI index of its sensors. Without a value of it, the other one.
+* **Room AQI:** what rates the room's air. *Room AQI from* (in the editor)
+  picks it where the room has both: calculated from its particles
+  (*Calculated*) or the AQI index of its sensors; without a value of it, the
+  other one. It is the room's air quality, and it shows the same everywhere
+  (the room's card and page, its history, the editor and the dashboard
+  cards): a word with its dot, never a number. Calculated, the US AQI's
+  five: *Good*, *Moderate*, *Unhealthy for sensitive groups*, *Unhealthy*
+  and *Very unhealthy* (worse counts as very unhealthy). The AQI index, its
+  four: *Very good*, *Good*, *Moderate* and *Poor*. The purifiers run on it
+  too.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
 * **Windows and presence:** the area's window, door and presence sensors are
@@ -42,24 +48,24 @@ restart. They replace the purifier groups of 0.1.0.
 *Off* turns the room's purifiers off. *Manual* is hands off: each purifier runs
 as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
-* **The air quality:** what the air is like, and nothing else. 0 *Very good*,
-  1 *Good*, 2 *Moderate*, 3 *Bad*, 4 *Hazardous*. Each PM type gives one, on
-  the room's thresholds or on the US AQI (set in the editor); a purifier's own
+* **The air quality:** what the air is like, and nothing else, 0 to 4, named
+  as the [Room AQI](#devices-and-sensors) is. Each PM type gives one, on the
+  room's thresholds or on the US AQI (set in the editor); a purifier's own
   AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
   quality, of the room's AQI source only: the particles (PM2.5 and PM10 on
   the US AQI) or the AQI index. It is the same in every mode, and with the room off.
-* **The level:** what the purifiers do about it, 1 to 5: 1 for very good
-  air up to 5 for hazardous, the same in every profile. It goes up at once
+* **The level:** what the purifiers do about it, 1 to 5: the air quality
+  plus one, the same in every profile. It goes up at once
   and down one step per hold time (2 minutes); a fast rise in PM2.5 runs
   level 5.
 * **Each purifier its own range:** a lowest step (Off, Sleep or a speed) and
   a highest speed. The profile sets how far up it goes: *Fast* to the
   highest, *Normal* one speed below, *Quiet* two below (never below speed 1)
-  and from Sleep. Level 1 runs at the lowest, bad and hazardous air at the
-  profile's top, good air at least one step above the lowest. A Core600S
+  and from Sleep. Level 1 runs at the lowest, air quality 3 and 4 at the
+  profile's top, 1 at least one step above the lowest. A Core600S
   (Sleep and 4 speeds) runs:
 
-  | Air quality | Very good | Good | Moderate | Bad | Hazardous |
+  | Air quality | 0 | 1 | 2 | 3 | 4 |
   |---|---|---|---|---|---|
   | Quiet | Sleep | 1 | 1 | 2 | 2 |
   | Normal | 1 | 2 | 2 | 3 | 3 |
@@ -67,7 +73,7 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
   and a Core300S (Sleep and 3 speeds):
 
-  | Air quality | Very good | Good | Moderate | Bad | Hazardous |
+  | Air quality | 0 | 1 | 2 | 3 | 4 |
   |---|---|---|---|---|---|
   | Quiet | Sleep | 1 | 1 | 1 | 1 |
   | Normal | 1 | 2 | 2 | 2 | 2 |
@@ -143,18 +149,21 @@ editor), then the room takes it back.
 
 ## The page and the editor
 
-On the *Rooms* tab each room is a card: its AQI (the dot and category, the
-number on hover), three tiles (temperature, humidity, and PM2.5 or pressure,
-with min and max), its two modes and *Edit*. PM2.5's dot there uses fixed
-cut-offs, 12, 35 and 55 µg/m³.
+On the *Rooms* tab each room is a card: its Room AQI (the dot and word),
+three tiles (temperature, humidity, and PM2.5 or pressure, with min and
+max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
+35 and 55 µg/m³.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.2.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
 
 A room's page starts with three cards, each with its value large:
 
 * **Temperature:** with the heating's state, the main thermostat's target and
   the pressure, where the room has them.
 * **Humidity:** with the humidifiers' level, their mode and the target.
-* **Air quality:** its word on five segments, what rates it (*Room AQI 66 ·
-  Moderate* or *AQI index*), the purifiers' level and their mode.
+* **Air quality:** the Room AQI's word on its segments (five calculated,
+  four from the AQI index), what rates it (*Room AQI · calculated* or *AQI
+  index*), the purifiers' level and their mode.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
@@ -167,8 +176,11 @@ Last, folded at first:
   mist level, mode, and a humidifier's own target while it runs on it. A/C
   units have their controls; the main thermostat is shown only.
 * **Sensors:** a tile per type with the room's value, how it is combined and
-  the spread (min, average, max). A tile opens the list of its sensors, with
-  which of them count right now.
+  the spread (min, average, max). The Room AQI's comes first: the calculated
+  one, or the AQI index; the other one is not shown. A tile opens the list
+  of its sensors, with which of them count right now.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.2.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:
@@ -177,7 +189,10 @@ it on both tabs:
   thermostats; added from a menu, removed with ×) and the sensors in two
   cards, climate and air quality, each with its own *Add sensor*. Each type
   lists its sensors with their area and value, how they combine and the
-  room's value. Windows and presence have their own card.
+  room's value. Windows and presence have their own card, with *Detect
+  open windows*.
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.2.0" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
+
 * **Configuration:** the room's AQI source, the purifiers' profile settings
   and levels, the humidifiers' levels and warm mist, and the heating. The
   humidity target is set on the room's page, in Auto.
@@ -192,12 +207,12 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–5, the level the purifiers run at, with the reason; 0 while it lets go |
-| **Air quality** (sensor) | 0–4 (very good, good, moderate, bad, hazardous), the worst sensor type, with its word in `quality`; also in Manual or with the room off |
+| **Air quality** (sensor) | 0–4, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Very unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
 | **Window** (binary sensor) | On while any of its window and door sensors is open, or an open window is detected, with `open` (which ones) and `since`. Only with such a sensor or the detection |
 | **Window detected** (binary sensor) | On while the room's temperature dropped quickly, with `since` and `drop` (°C). Only with *Detect open windows* on |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
-| **AQI** (sensor) | The room's US AQI over 10 minutes |
+| **AQI** (sensor) | The room's US AQI over 10 minutes, the number (the page and cards show the Room AQI's word) |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
 | **CADR** (sensor) | The total CADR of its purifiers, m³/h |
 | **Heating** (sensor) | *heating*, *cooling*, *idle* or *off*, with the main thermostat's `target` (or `target_low` and `target_high`), `current`, `override` and `override_until`, and each of `ac_units` with its mode and target. Only with a thermostat or an A/C unit |

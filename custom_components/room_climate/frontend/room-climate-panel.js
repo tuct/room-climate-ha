@@ -3837,7 +3837,9 @@ class RoomClimatePanel extends HTMLElement {
       // air; PM and the AQI index with their air quality, CO2 with its band
       const x = BINARY_TYPES.includes(t) || !list.length ? null : this._roomValue(values, t);
       let now = "";
-      if (x) {
+      // the AQI index while the calculated AQI rates the room: not its value
+      if (x && t === "aqi" && aqiUsed === "calculated") now = `<span class="nv below word"><span class="nvv"><b class="hint">Not used</b></span></span>`;
+      else if (x) {
         const tv = values.state.values[t];
         let dot = "";
         let unit = x.unit;
@@ -3887,7 +3889,7 @@ class RoomClimatePanel extends HTMLElement {
     const detect = `<div class="stype wdet">${sensorIcon("window")}<div class="stype-label">Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature: a window counts as open once it falls this far within this time, and closed again once it warms up or after the longest time. The room gets a Window detected sensor, and its Window sensor counts it.">${icon(
       "info",
     )}</span><div class="hint">${
-      hasTemp ? "From a quick drop of the room's temperature" : "Needs a temperature sensor"
+      hasTemp ? "On a quick temperature drop" : "Needs a temperature sensor"
     }</div></div>
       <div class="stype-chips">${
         wd.enabled
@@ -4515,13 +4517,18 @@ class RoomClimatePanel extends HTMLElement {
     // one line per sensor type: how its sensors combine, its value; the
     // purifiers' AQI index with the air quality it makes
     const values = { state: { values: Object.fromEntries((p.types || []).map((t) => [t.type, t])) } };
+    const aqiFrom = this._aqiSource().used;
     const sensors = (p.types || [])
       .map((t) => {
         const n = t.sensors.length;
         const how = n > 1 ? `${COMBINE_WORDS[d.combine?.[t.type] || (AIR_TYPES.includes(t.type) ? "max" : "avg")]} of ${n}` : "1 sensor";
         const x = this._roomValue(values, t.type);
         const value = t.type === "aqi" ? formatNumber(t.value) : x ? `${x.value}${x.unit ? ` ${x.unit}` : ""}` : "—";
-        const lvl = t.type === "aqi" && t.level != null ? ` <span class="hint">→ ${esc(indexWord(t.level).toLowerCase())}</span>` : "";
+        // the AQI index: its word only where it rates the room
+        const lvl =
+          t.type === "aqi" && t.level != null
+            ? ` <span class="hint">→ ${esc(aqiFrom === "index" ? indexWord(t.level).toLowerCase() : "not used")}</span>`
+            : "";
         return `<div class="now-row"><span>${esc(SENSOR_TYPE_INFO[t.type]?.label || t.type)} · ${esc(how)}</span><span><b>${esc(
           value,
         )}</b>${lvl}</span></div>`;

@@ -10,8 +10,17 @@ pytest
 node --test tests/frontend_*.mjs
 ```
 
-The README screenshots are made with
-[Levoit ESPHome's `scripts/screenshots.py`](https://github.com/tuct/levoit-esphome-ha/blob/main/docs/development.md)
-for now, and kept in `images/`.
+The README's and the docs' screenshots come from a running Home Assistant
+with this version installed, and go to `images/`:
+
+```bash
+pip install playwright        # once; Windows uses the installed Edge
+HA_TOKEN=<long-lived token> python scripts/screenshots.py   # or the token in ha_token (git-ignored)
+python scripts/screenshots.py --only rooms cards-room       # some of them
+```
+
+It opens the pages without the sidebar, and puts the dashboard cards on a page
+as a sections view lays them out; nothing is changed in Home Assistant. See
+`--help` for the room, device and humidifier it shows, and `--dark`.
 
 [← Back to the README](../README.md)

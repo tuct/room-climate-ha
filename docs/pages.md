@@ -12,7 +12,7 @@ Every purifier as a card, for using them. A line on top counts the purifiers
 running, off and offline, and names the one with the worst air. Each card has a
 small photo of the model (from tuct/levoit; an outline drawing while it loads
 or where there is none), an air quality dot, power, the mode and the speed,
-PM2.5, the AQI (its word and dot, *Very good* to *Bad*, never the number) and
+PM2.5, the AQI (its word and dot, *Very good* to *Poor*, never the number) and
 the current CADR, the filter left, and the time left when a timer runs. Chips under
 the model show an update that is out (for our firmware it opens Levoit
 ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
@@ -33,7 +33,7 @@ Under the cards, *Map a device* opens the Mappings tab. A device mapped by
 hand or found by a profile has a notice on its page: *Edit the mapping*, or
 *Correct the mapping* and *Don't map this device*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.1.0" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.2.0" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
 
 ## Mappings tab
 
@@ -84,7 +84,7 @@ found by their entity names, as the tuct/levoit configs name them, or as the
 device's Device Builder config does when Levoit ESPHome is installed and has
 read it.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.1.0" width="720" alt="A device page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.2.0" width="720" alt="A device page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
 
 ### Humidifiers
 
@@ -154,7 +154,7 @@ entity, so its integration does the work.
   binary sensor and an install button do the same. A device that reports only
   its version shows it under *Info*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.1.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.2.0" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 
 ### Custom sections
@@ -185,20 +185,37 @@ show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: 
 controls: [air_quality, humidity, ac]      # default: all three
 ```
 
-The room's values as tiles (temperature with its min and max), its AQI, and
-its two modes: Off, Manual, Quiet, Normal and Fast for the air quality, Off,
-Manual and Auto with the target for the humidity. A room without purifiers
-or humidifiers leaves that row out. At 1 row: the values and modes in one
-line, and *Heating* or *Cooling* while it does.
+The card follows its size in a sections view:
 
-- **heating:** a line with heating, cooling, idle or off, the reading and
-  the target, from the room's `sensor.<room>_heating`. It opens the main
-  thermostat's dialog.
+- **Large** (12 columns): the Room AQI as a pill (its word and dot, in the
+  words of the room's source, see [Room AQI](rooms.md#devices-and-sensors);
+  never a number), the values as tiles (temperature and humidity with their
+  min and max, PM2.5 with a dot on fixed cut-offs, 12, 35 and 55 µg/m³),
+  then a block each, in this order: *Heating / AC*, *Humidifiers* and
+  *Purifiers*. Each block has its icon, its name with the level as bars, a
+  status line and its controls: Off, Manual and Auto for the humidity (the
+  target with − and + in Auto only), Off, Manual, Quiet, Normal and Fast for
+  the air.
+- **Medium** (6 columns): air only (PM2.5 large), humidity only (the
+  humidity large, with the target), or both, with two smaller switches, each
+  under its own header (*Purifier*, *Humidifier*). `controls` picks which.
+- **Small** (1 row): the name, temperature, humidity, the Room AQI's word
+  and the modes ("Quiet · Auto 45 %").
+
+The status lines: *Off*, *Manual · as set*, *Quiet · level 2* for the
+purifiers; *Off*, *Manual · as set*, *Auto · level 3* or *Auto · at target*
+for the humidifiers. A room without purifiers or humidifiers leaves that
+block out.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.2.0" width="720" alt="The room card: large with the Room AQI, three tiles and the humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
+
+- **heating:** the *Heating / AC* block's status: heating, cooling, idle or
+  off and the target, from the room's `sensor.<room>_heating`.
 - **window, presence:** chips under the name: *Window open* while one is,
   *Occupied* or *Empty*. Each opens its sensor's dialog.
-- **ac:** each A/C unit of the room with its state, a power button, its
-  modes and the target with − and +. The card controls the room's own A/C
-  units only.
+- **ac:** in the *Heating / AC* block, each A/C unit of the room with its
+  state, a power button, its modes and the target with − and +. The card
+  controls the room's own A/C units only.
 
 A room without a thermostat, A/C unit, window or presence sensor leaves
 those out.
@@ -224,7 +241,7 @@ shows as the top speed (the Everest Air's Turbo mode, the Eleva's level 4).
 In Sleep, Auto or Pet the speeds are dimmed and show what it runs at; picking
 one switches to Manual.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.1.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; small with the speeds; medium with PM2.5 large, the speeds and the modes; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.2.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; small with the speeds; medium with PM2.5 large, the speeds and the modes; compact with the state only">
 
 ### Room air quality card
 
@@ -239,16 +256,16 @@ grid_options:
 ```
 
 **Large** (12 × 5): the status with the level as 4 bars, PM2.5 (and how it is
-combined, "avg of 4"), the AQI index, the total CADR, a chip per purifier with
+combined, "avg of 4"), the Room AQI's word, the total CADR, a chip per purifier with
 what it runs at, Auto / Manual and the levels. **Medium** (6 × 4): PM2.5 large
-with the air quality, the purifiers and CADR, Auto / Manual and the levels.
+with the Room AQI, the purifiers and CADR, Auto / Manual and the levels.
 **Small** (6 × 2): Auto and the levels in one row. **Compact** (6 × 1 or
 3 × 1): "Auto · L4 · 360 µg/m³". The power button (on small cards the icon) is
 the group's control: off turns its purifiers off and greys out the controls.
-A level switches the group to Manual at that level. Without an AQI index the
-group shows its air quality (its own thresholds, 0 very good to 4 hazardous).
+A level switches the group to Manual at that level. The AQI is the room's,
+in the words of its source, as on the room card.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.1.0" width="720" alt="The group card in its sizes: large with the level bars, PM2.5, AQI index, CADR, its purifiers, Auto or Manual and the levels; medium; small with Auto and the levels in one row; compact">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.2.0" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, Auto or Manual and the levels; medium; small with Auto and the levels in one row; compact">
 
 ### Humidifier card
 
@@ -275,7 +292,7 @@ to the mode that follows it first, as the entity does (Auto on the OasisMist
 in Manual they show the level, in the other modes they are dimmed, and picking
 one switches to Manual.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.1.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.2.0" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
 
 ### List card
 
@@ -297,7 +314,7 @@ speed (for a group the level, for a humidifier the mist level) as lists, and
 power. With both kinds, purifiers (and their groups) and humidifiers each get
 a section. The name opens the dialog.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.1.0" width="720" alt="The list card: a group with its two purifiers under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power; narrow at 6 columns, the groups only, with the lists on a second line">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.2.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power; narrow at 6 columns, the rooms only, with the lists on a second line">
 
 ### Old card names
 
