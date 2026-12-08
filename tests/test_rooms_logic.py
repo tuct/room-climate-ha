@@ -761,16 +761,19 @@ def test_window_state() -> None:
 
 
 def test_window_detect_is_saved() -> None:
-    """Off by default; its drop, window and longest time are kept."""
+    """Off by default; how long it stays open is kept; earlier settings are dropped."""
     assert _config().window_detect == WindowDetect()
-    config = _config(window_detect={"enabled": True, "drop": 1.5, "window_min": 3, "max_min": 20})
-    assert config.window_detect == WindowDetect(True, 1.5, 3, 20)
+    assert WindowDetect().keep_min == 5
+    config = _config(window_detect={"enabled": True, "keep_min": 10})
+    assert config.window_detect == WindowDetect(True, 10)
     assert parse_config(config.as_dict()) == config
+    old = _config(window_detect={"enabled": True, "drop": 1.5, "window_min": 3, "max_min": 20})
+    assert old.window_detect == WindowDetect(True, 5)
 
 
 @pytest.mark.parametrize(
     "detect",
-    ["x", {"drop": 0.1}, {"drop": 9}, {"window_min": 0}, {"max_min": 1}, {"enabled": "yes"}],
+    ["x", {"keep_min": 0}, {"keep_min": 241}, {"enabled": "yes"}],
 )
 def test_window_detect_rejects(detect: object) -> None:
     with pytest.raises(RoomError) as err:
@@ -779,8 +782,8 @@ def test_window_detect_rejects(detect: object) -> None:
 
 
 def test_window_detector() -> None:
-    """Open on a quick drop; closed when it warms up again, or after the longest time."""
-    detect = WindowDetect(True, drop=1.0, window_min=5, max_min=30)
+    """Open on a drop of 1 °C within 5 minutes; closed after the time it is kept."""
+    detect = WindowDetect(True, keep_min=5)
     w = WindowDetector()
     assert w.state == DetectedWindow(None)
     assert w.step(None, 0, detect).open is None
@@ -794,17 +797,20 @@ def test_window_detector() -> None:
     state = w.step(18.0, now + 2 * MIN, detect)
     # from 19.5, the value when the window began
     assert state == DetectedWindow(True, now + 2 * MIN, 1.5)
-    # it stays open while it gets colder, and closes once it warms up 0.3
-    assert w.step(17.2, now + 6 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
-    assert w.step(17.4, now + 8 * MIN, detect).open is True
-    assert w.step(17.5, now + 9 * MIN, detect) == DetectedWindow(False)
+    # open for 5 minutes, also while it warms up; the drop counts to its lowest
+    assert w.step(17.2, now + 4 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
+    assert w.step(18.5, now + 6 * MIN, detect).open is True
+    assert w.step(18.5, now + 7 * MIN, detect) == DetectedWindow(False)
     # the drop has to happen again
-    assert w.step(17.5, now + 10 * MIN, detect).open is False
-    # and after the longest time, it is closed again
-    w.step(16.4, now + 11 * MIN, detect)
-    assert w.state.open is True
-    assert w.step(16.3, now + 11 * MIN + 29 * MIN, detect).open is True
-    assert w.step(16.3, now + 11 * MIN + 30 * MIN, detect).open is False
+    assert w.step(18.4, now + 8 * MIN, detect).open is False
+    assert w.step(17.4, now + 10 * MIN, detect).open is True
+    # kept longer when set so
+    w.reset()
+    longer = WindowDetect(True, keep_min=30)
+    w.step(21.0, 0, longer)
+    w.step(19.9, MIN, longer)
+    assert w.step(19.9, 30 * MIN, longer).open is True
+    assert w.step(19.9, 31 * MIN, longer).open is False
     w.reset()
     assert w.state == DetectedWindow(None)
 

@@ -87,9 +87,10 @@ def voc_by_name(device_class: str | None, *names: str | None) -> bool:
 
 
 PRESENCE_HOLD_MAX = 240  # minutes
-WINDOW_DROP = (0.3, 5.0)  # °C, the quick drop that is an open window
-# the temperature back up this far from its lowest: the window is closed again
-WINDOW_RECOVER = 0.3
+# an open window: the room's temperature this many °C lower within this many
+# minutes (fixed; only how long it stays open can be set)
+WINDOW_DROP = 1.0
+WINDOW_DROP_MIN = 5
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -229,14 +230,12 @@ class Rise:
 class WindowDetect:
     """An open window from a quick drop of the room's temperature.
 
-    Open once the temperature falls `drop` °C within `window_min` minutes;
-    closed again once it rises from its lowest, or after `max_min` minutes.
+    Open once the temperature falls WINDOW_DROP °C within WINDOW_DROP_MIN
+    minutes, for `keep_min` minutes.
     """
 
     enabled: bool = False
-    drop: float = 1.0
-    window_min: int = 5
-    max_min: int = 30
+    keep_min: int = 5
 
 
 @dataclass(frozen=True)
@@ -365,9 +364,7 @@ class RoomConfig:
             "presence_hold_min": self.presence_hold_min,
             "window_detect": {
                 "enabled": self.window_detect.enabled,
-                "drop": self.window_detect.drop,
-                "window_min": self.window_detect.window_min,
-                "max_min": self.window_detect.max_min,
+                "keep_min": self.window_detect.keep_min,
             },
             "thermostat": self.thermostat,
             "ac_units": list(self.ac_units),
@@ -615,9 +612,6 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
     detect = data.get("window_detect") or {}
     if not isinstance(detect, Mapping):
         raise RoomError(ERR_INVALID, "window_detect must be an object")
-    drop = _number(detect, "drop", WindowDetect.drop)
-    if not WINDOW_DROP[0] <= drop <= WINDOW_DROP[1]:
-        raise RoomError(ERR_INVALID, f"drop must be {WINDOW_DROP[0]} to {WINDOW_DROP[1]} °C")
     thermostat = data.get("thermostat") or None
     if thermostat is not None and not isinstance(thermostat, str):
         raise RoomError(ERR_INVALID, "thermostat must be a device id")
@@ -660,9 +654,8 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
         window_detect=WindowDetect(
             enabled=_bool(detect, "enabled", False),
-            drop=drop,
-            window_min=_int(detect, "window_min", WindowDetect.window_min, 1, 30),
-            max_min=_int(detect, "max_min", WindowDetect.max_min, 5, 240),
+            # earlier settings (drop, window_min, max_min) are dropped
+            keep_min=_int(detect, "keep_min", WindowDetect.keep_min, 1, 240),
         ),
         thermostat=thermostat,
         ac_units=tuple(a for a in _entity_ids(data.get("ac_units"), "ac_units") if a != thermostat),
@@ -1252,10 +1245,10 @@ class DetectedWindow:
 class WindowDetector:
     """An open window from a quick drop of the room's temperature.
 
-    The temperature over the last `window_min` minutes: once it is `drop`
-    below the highest of them, the window is open. It closes once the
-    temperature is back up WINDOW_RECOVER from its lowest since, or after
-    `max_min` minutes; the drop has to happen again to open it again.
+    The temperature over the last WINDOW_DROP_MIN minutes: once it is
+    WINDOW_DROP below the highest of them, the window is open. It stays open
+    `keep_min` minutes, then closes; the drop has to happen again to open it
+    again.
     """
 
     def __init__(self) -> None:
@@ -1277,19 +1270,16 @@ class WindowDetector:
         samples = self._samples
         if not samples or samples[-1][1] != temperature:
             samples.append((now, temperature))
-        start = now - detect.window_min * 60
+        start = now - WINDOW_DROP_MIN * 60
         while len(samples) > 1 and samples[1][0] <= start:
             samples.popleft()
         if self._since is None:
             peak = max(v for _, v in samples)
-            if peak - temperature >= detect.drop:
+            if peak - temperature >= WINDOW_DROP - 1e-9:
                 self._since, self._peak, self._lowest = now, peak, temperature
         else:
             self._lowest = min(self._lowest, temperature)
-            if (
-                temperature >= self._lowest + WINDOW_RECOVER
-                or now - self._since >= detect.max_min * 60
-            ):
+            if now - self._since >= detect.keep_min * 60:
                 # closed: the drop has to happen again
                 self._since = self._peak = self._lowest = None
                 samples.clear()

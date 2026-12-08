@@ -322,7 +322,7 @@ const ROOM_DEFAULTS = {
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
   presence_hold_min: 10,
-  window_detect: { enabled: false, drop: 1, window_min: 5, max_min: 30 },
+  window_detect: { enabled: false, keep_min: 5 },
   thermostat: null,
   ac_units: [],
 };
@@ -2662,7 +2662,7 @@ class RoomClimatePanel extends HTMLElement {
     const w = r.window_detect || {};
     const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} °C` : "Closed";
     return `<div class="st-row${d?.open == null ? " off" : ""}"><span>Temperature drop <span class="hint">${esc(
-      `${formatNumber(w.drop)} °C within ${w.window_min} min`,
+      `1 °C within 5 min · open for ${w.keep_min ?? 5} min`,
     )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
   }
 
@@ -3779,7 +3779,40 @@ class RoomClimatePanel extends HTMLElement {
         : calc || index
           ? "The one source this room has."
           : "Needs a PM2.5 or PM10 sensor, or a purifier's AQI index.";
-    return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting("Room AQI from", hint, control)}</div>`;
+    const wd = this._edit.draft.window_detect || ROOM_DEFAULTS.window_detect;
+    const hasTemp = this._draftSensors().some((s) => s.type === "temperature");
+    const detect = this._setting(
+      "Auto-detect open windows",
+      hasTemp
+        ? "A drop of the room's temperature by 1 °C within 5 minutes counts as an open window. The room gets a Window detected sensor, and its Window counts it."
+        : "Needs a temperature sensor.",
+      this._edSwitch("window_detect.enabled", "Auto-detect open windows"),
+    );
+    const keep = wd.enabled
+      ? this._setting(
+          "Keep a detected window open for",
+          "Then it closes, until the temperature drops again",
+          `<span class="num-unit">${this._edNumber("window_detect.keep_min", "Minutes a detected window stays open", {
+            min: 1,
+          })}<span class="hint">min</span></span>`,
+        )
+      : "";
+    return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting(
+      "Room AQI from",
+      hint,
+      control,
+    )}${detect}${keep}</div>`;
+  }
+
+  // the room's own window detection, among the window's sensors in the editor
+  _edDetectedChip() {
+    const d = this._edit.draft;
+    const saved = (this._rooms?.rooms || []).find((r) => r.id === d.id);
+    const det = saved?.window_detect?.enabled ? saved.state?.window?.detected : null;
+    const value = det?.open == null ? "—" : det.open ? "Open" : "Closed";
+    return `<span class="schip" title="From a quick drop of the temperature: set under Configuration"><span class="sn">Window detected</span><span class="src">Auto</span><b>${esc(
+      value,
+    )}</b></span>`;
   }
 
   // the editor's Heating / A/C: the room's thermostats, shown or set on its page
@@ -3827,7 +3860,7 @@ class RoomClimatePanel extends HTMLElement {
               info.label,
             )}">${icon("close")}</button></span>`,
         )
-        .join("");
+        .join("") + (t === "window" && d.window_detect?.enabled ? this._edDetectedChip() : "");
       const how = d.combine?.[t] || (AIR_TYPES.includes(t) ? "max" : "avg");
       const combine =
         t === "presence"
@@ -3892,31 +3925,6 @@ class RoomClimatePanel extends HTMLElement {
           areaBinary.length > 1 ? "them" : "it"
         }</button></div>`
       : "";
-    // an open window from a quick drop of the room's temperature
-    const wd = d.window_detect || ROOM_DEFAULTS.window_detect;
-    const hasTemp = shown.some((s) => s.type === "temperature");
-    const detect = `<div class="stype wdet">${sensorIcon("window")}<div class="stype-label">Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature: a window counts as open once it falls this far within this time, and closed again once it warms up or after the longest time. The room gets a Window detected sensor, and its Window sensor counts it.">${icon(
-      "info",
-    )}</span><div class="hint">${
-      hasTemp ? "On a quick temperature drop" : "Needs a temperature sensor"
-    }</div></div>
-      <div class="stype-chips">${
-        wd.enabled
-          ? `<span class="wd-set"><span class="num-unit">${this._edNumber("window_detect.drop", "Temperature drop in °C", {
-              min: 0.3,
-              step: "0.1",
-            })}<span class="hint">°C drop within</span></span><span class="num-unit">${this._edNumber(
-              "window_detect.window_min",
-              "Minutes the drop happens within",
-              { min: 1 },
-            )}<span class="hint">min · open for at most</span></span><span class="num-unit">${this._edNumber(
-              "window_detect.max_min",
-              "Longest minutes a detected window stays open",
-              { min: 5 },
-            )}<span class="hint">min</span></span></span>`
-          : `<span class="hint">Off</span>`
-      }</div>
-      <div class="stype-end">${this._edSwitch("window_detect.enabled", "Detect open windows")}</div></div>`;
     // each card its own Add sensor, of its types (no group: every type, in the first card)
     const open = e.addOpen === "sensor" ? e.sensorGroup || "climate" : null;
     const card = (group, title, hint, rows, extra = "") => `<div class="card section">
@@ -3945,7 +3953,7 @@ class RoomClimatePanel extends HTMLElement {
         "other",
         "Sensors · Windows and presence",
         "Shown on the room's card and page; nothing acts on them yet.",
-        SENSOR_GROUPS.other.map((t) => (t === "window" ? row(t) + detect : row(t))).join(""),
+        SENSOR_GROUPS.other.map((t) => row(t)).join(""),
         binaryHint,
       ),
     ].join("");
@@ -7651,7 +7659,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .st-val.below { flex-direction: column; align-items: flex-end; gap: 2px; }
 .st-val.below sup { margin-left: 0; font-size: 9px; }
 .st-val.word b { max-width: 120px; font-size: 15px; font-weight: 600; line-height: 1.2; white-space: normal; text-align: right; }
-.wd-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .info { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--secondary-text-color); cursor: help; }
 .info svg { width: 16px; height: 16px; fill: currentColor; }
 .st-tile.calc { cursor: default; background: color-mix(in srgb, var(--primary-color) 5%, transparent); }
