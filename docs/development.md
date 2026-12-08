@@ -17,6 +17,7 @@ with this version installed, and go to `images/`:
 pip install playwright        # once; Windows uses the installed Edge
 HA_TOKEN=<long-lived token> python scripts/screenshots.py   # or the token in ha_token (git-ignored)
 python scripts/screenshots.py --only rooms cards-room       # some of them
+python scripts/screenshots.py --rename "Anna=Bedroom"       # a name swapped in the pictures
 ```
 
 It opens the pages without the sidebar, and puts the dashboard cards on a page
