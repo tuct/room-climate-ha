@@ -649,6 +649,16 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   html = root.innerHTML;
   assert.match(html, /class="sp-type on" aria-pressed="true" data-action="sp-type" data-type="temperature"/);
   assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.kitchen_pm25/);
+  // adding keeps it open, for the next one: the added one leaves the list
+  const add = (entity, type) =>
+    p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-sensor", entity, type } } : {}) } });
+  add("sensor.bath_temp", "temperature");
+  add("sensor.attic_temp", "temperature");
+  assert.equal(p._edit.addOpen, "sensor");
+  assert.deepEqual(p._edit.draft.sensors.slice(-2).map((x) => x.entity_id), ["sensor.bath_temp", "sensor.attic_temp"]);
+  html = root.innerHTML;
+  assert.match(html, /class="menu picker"/);
+  assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.bath_temp|sensor\.attic_temp/);
 });
 
 test("a list scrolled by hand stays where it was across a render", () => {

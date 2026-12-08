@@ -1143,8 +1143,8 @@ class RoomClimatePanel extends HTMLElement {
       case "ed-add-sensor": {
         const d = this._edit.draft;
         const entity = target.dataset.entity;
+        // the picker stays open (its search and scroll too), for the next one
         d.sensors = [...d.sensors, { entity_id: entity, type: target.dataset.type, source: "manual" }];
-        this._edit.addOpen = null;
         this._setDraft("removed_sensors", d.removed_sensors.filter((e) => e !== entity));
         break;
       }
@@ -1157,7 +1157,6 @@ class RoomClimatePanel extends HTMLElement {
         break;
       }
       case "ed-restore-sensor":
-        this._edit.addOpen = null;
         this._setDraft(
           "removed_sensors",
           this._edit.draft.removed_sensors.filter((e) => e !== target.dataset.entity),
