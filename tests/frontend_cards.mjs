@@ -76,27 +76,84 @@ function card(kind, config, { room = ROOM, states = {} } = {}) {
   return { c, root, calls };
 }
 
-test("the room card: values with their range, the AQI, both modes and the target", () => {
+test("the room card: tiles with their range, the room's AQI as a word, the control blocks and the target", () => {
   const { root } = card("room", { area: "living_room" });
   const html = root.innerHTML;
   assert.match(html, /Living room/);
-  assert.match(html, /21\.4<small>°C<\/small><\/b><span class="trunc">Temperature · 20\.8–22\.1/);
-  assert.match(html, /44<small>%<\/small><\/b><span class="trunc">Humidity<\/span>/);
-  assert.match(html, /AQI <b>29<\/b> · Good/);
-  // the air quality, then the level the purifiers run at: never one word for both
-  assert.match(html, /Air quality · <span class="dot q1"><\/span> Good/);
-  assert.match(html, /Level 2 of 5/);
-  assert.doesNotMatch(html, /Level 2 · Good/);
+  assert.match(html, /1 purifier · 1 humidifier/);
+  // the tiles: the value with its unit under it, the name, min · max
+  assert.match(html, /<b>21\.4<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="t-nl"><span class="t-lbl">Temperature<\/span><\/span><span class="t-range">min 20\.8 · max 22\.1<\/span>/);
+  assert.match(html, /<b>44<\/b><sup>%<\/sup>/);
+  // PM2.5's dot on fixed cut-offs
+  assert.match(html, /<span class="t-lbl">PM2\.5<\/span><i class="dot q0" title="Under 12 µg\/m³"><\/i>/);
+  // the room's AQI: its air quality (1) in the calculated AQI's words, never a number
+  assert.match(html, /<button class="aqi" data-act="more" data-value="sensor\.living_room_air_quality" title="Room AQI, calculated from the particles"><i class="dot" style="background: #ffff00"><\/i>Moderate<\/button>/);
+  assert.doesNotMatch(html, /AQI <b>|29/);
+  // the blocks: humidifiers, then purifiers, each with its level bars and status
+  assert.ok(html.indexOf("Humidifier<span") < html.indexOf("Purifier<span"));
+  assert.match(html, /<span class="ctl-n">Purifier<span class="lv" aria-hidden="true"><i class="f"><\/i><i class="f"><\/i><i class=""><\/i>/);
+  assert.match(html, /<span class="ctl-s trunc">Quiet · level 2<\/span>/);
   assert.match(html, /class="on" aria-pressed="true" data-act="aq" data-value="Quiet"/);
-  assert.match(html, /Humidifying · level 3/);
+  assert.match(html, /<span class="ctl-s trunc">Auto · level 3<\/span>/);
   assert.match(html, /class="on" aria-pressed="true" data-act="hum" data-value="Auto"/);
   assert.match(html, /data-act="target" data-value="49"/);
   assert.match(html, /<span>50 %<\/span>/);
 });
 
+test("the room card's status: off, manual as set, at target; the target in Auto only", () => {
+  let html = card("room", { area: "living_room" }, {
+    states: { "fan.living_room": ["off", {}], "humidifier.living_room": ["on", { mode: "Manual", humidity: 50 }] },
+  }).root.innerHTML;
+  assert.match(html, /<span class="ctl-s trunc">Off<\/span>/);
+  assert.match(html, /<span class="ctl-s trunc">Manual · as set<\/span>/);
+  assert.doesNotMatch(html, /data-act="target"/);
+  html = card("room", { area: "living_room" }, {
+    states: { "fan.living_room": ["on", { preset_mode: "Manual" }], "humidifier.living_room": ["on", { mode: "Auto", humidity: 50, level: 0 }] },
+  }).root.innerHTML;
+  assert.match(html, /<span class="ctl-s trunc">Manual · as set<\/span>/);
+  assert.match(html, /<span class="ctl-s trunc">Auto · at target<\/span>/);
+});
+
+test("the room card's AQI follows Room AQI from: the AQI index's four words", () => {
+  const room = { ...ROOM, aqi_from: "index", entities: { ...ROOM.entities, aqi: "sensor.living_room_aqi_index" } };
+  const states = { "sensor.living_room_aqi_index": ["4"], "sensor.living_room_air_quality": ["4"] };
+  let html = card("room", { area: "living_room" }, { room, states }).root.innerHTML;
+  assert.match(html, /title="Room AQI, from the AQI index"><i class="dot" style="background: var\(--lv-q3\)"><\/i>Poor<\/button>/);
+  // without an index value: calculated, its worst for 4
+  html = card("room", { area: "living_room" }, { room, states: { ...states, "sensor.living_room_aqi_index": ["unavailable"] } }).root.innerHTML;
+  assert.match(html, /<i class="dot" style="background: #8f3f97"><\/i>Very unhealthy<\/button>/);
+});
+
+test("the room card, medium: air only, humidity only, or both with two smaller switches", () => {
+  const grid = { columns: 6, rows: 4 };
+  const fanOnly = { ...ROOM, entities: { ...ROOM.entities, humidifier: undefined } };
+  let html = card("room", { area: "living_room", grid_options: grid }, { room: fanOnly }).root.innerHTML;
+  assert.match(html, /<div class="big"><b>7<\/b><span class="muted">PM2\.5 µg\/m³<\/span><\/div>/);
+  assert.match(html, /<span class="aqw" title="Room AQI, calculated from the particles"><i class="dot" style="background: #ffff00"><\/i>Moderate<\/span>/);
+  assert.match(html, /21\.4 °C · 44 %/);
+  assert.match(html, /<span class="ctl-n">Purifier<\/span><span class="ctl-s trunc">Quiet · level 2<\/span>/);
+  assert.match(html, /aria-label="Manual" >Man\.<\/button>/);
+  assert.doesNotMatch(html, /Humidifier/);
+  const humOnly = { ...ROOM, entities: { ...ROOM.entities, fan: undefined } };
+  html = card("room", { area: "living_room", grid_options: grid }, { room: humOnly }).root.innerHTML;
+  assert.match(html, /<div class="big hum"><b>44<\/b><span class="muted">% · target 50<\/span><\/div>/);
+  assert.match(html, /<span class="ctl-n">Humidifier<\/span><span class="ctl-s trunc">Auto · level 3<\/span>/);
+  assert.match(html, /<div class="center"><div class="tgt">/);
+  html = card("room", { area: "living_room", grid_options: grid }).root.innerHTML;
+  assert.match(html, /<div class="mh"><span class="trunc nm" data-act="more">Living room<\/span><span class="aqw"/);
+  assert.match(html, /21\.4 °C · 44 % · PM2\.5 7 µg\/m³/);
+  assert.equal((html.match(/class="seg sm"/g) || []).length, 2);
+  assert.match(html, /Auto · level 3<\/span><\/span><div class="tgt"><button class="pwr sm xs"/);
+});
+
+test("the room card, small: the values, the AQI's word and the modes in one row", () => {
+  const html = card("room", { area: "living_room", grid_options: { columns: 12, rows: 1 } }).root.innerHTML;
+  assert.match(html, /<span class="trunc nm">Living room<\/span><span class="cv">21\.4 °C<\/span><span class="cv">44 %<\/span><span class="aqw"[^>]*><i class="dot" style="background: #ffff00"><\/i>Moderate<\/span><span class="mchip">Quiet · Auto 50 %<\/span>/);
+});
+
 test("the room card's show and controls, and its services", () => {
   const { c, root, calls } = card("room", { area: "living_room", show: ["pm25"], controls: ["humidity"] });
-  assert.doesNotMatch(root.innerHTML, /Temperature|AQI <b>|data-act="aq"/);
+  assert.doesNotMatch(root.innerHTML, /Temperature|class="aqi"|data-act="aq"/);
   assert.match(root.innerHTML, /PM2\.5/);
   const click = (act, value) => c._onClick({ target: { closest: () => ({ dataset: { act, value } }) } });
   click("hum", "off");
@@ -132,9 +189,9 @@ const OFFICE_STATES = {
 test("the room card: heating, the A/C units, an open window and presence", () => {
   const { c, root, calls } = card("room", { area: "living_room" }, { room: OFFICE, states: OFFICE_STATES });
   const html = root.innerHTML;
-  assert.match(html, /<span>Heating<\/span>/);
-  assert.match(html, /class="heat heating">Heating<\/span> · 20\.5 °C now · set to 21 °C/);
-  assert.match(html, /data-act="more" data-value="climate\.office_vt"/); // the heating opens the thermostat
+  // heating and A/C first, with the thermostat's state and target
+  assert.match(html, /<span class="ctl-n">Heating \/ AC<\/span><span class="ctl-s trunc">Heating · set to 21 °C<\/span>/);
+  assert.ok(html.indexOf("Heating / AC") < html.indexOf("Humidifier<span"));
   assert.match(html, /Window open/);
   assert.match(html, />Empty</);
   assert.match(html, /Office AC<\/span><span class="muted trunc">Cooling · 24 °C now/);
@@ -171,6 +228,9 @@ test("the room card: heating and the A/C units left out, or off", () => {
   assert.match(root.innerHTML, /Office AC<\/span><span class="muted trunc">Off</);
   ({ root } = card("room", { area: "living_room", show: ["temperature"], controls: [] }, { room: OFFICE, states: OFFICE_STATES }));
   assert.doesNotMatch(root.innerHTML, /Heating|Office AC|Window open|Empty/);
+  // the A/C units without the heating sensor shown: A/C
+  ({ root } = card("room", { area: "living_room", show: ["temperature"], controls: ["ac"] }, { room: { ...OFFICE, thermostat: null }, states: OFFICE_STATES }));
+  assert.match(root.innerHTML, /<span class="ctl-n">A\/C<\/span><span class="ctl-s trunc">1 unit<\/span>/);
 });
 
 test("the room card: an area without a room says so", () => {
@@ -184,4 +244,18 @@ test("the list card lists rooms, their purifiers under them", () => {
   c._render();
   assert.match(root.innerHTML, /Living room/);
   assert.match(root.innerHTML, /lrow sub[^]*Bedroom purifier/);
+});
+
+test("the list and group cards name a room's air in its AQI's words, as the room card", () => {
+  const { c, root } = card("list", { items: "all" });
+  c._size = () => ({ rows: 0, columns: 12 });
+  c._render();
+  // air quality 1, calculated: Moderate, in the US AQI's colour
+  assert.match(root.innerHTML, /<span class="dot" style="background: #ffff00"><\/span>PM2\.5 7 µg\/m³ · Moderate/);
+  const room = { ...ROOM, members: ROOM.purifiers };
+  const g = card("group", { group: "r1" });
+  g.c._snap.groups = [room];
+  g.c._render();
+  assert.match(g.root.innerHTML, /<span class="t-lbl">AQI<\/span><i class="dot" style="background: #ffff00" title="Room AQI, calculated from the particles"><\/i><\/span>\s*<span class="t-nl"><b class="t-word">Moderate<\/b>/);
+  assert.doesNotMatch(g.root.innerHTML, /Very good|Bad</);
 });

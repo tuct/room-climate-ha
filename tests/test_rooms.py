@@ -554,7 +554,11 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert hass.states.get(LEVEL).state == "3"
     assert hass.states.get(LEVEL).attributes["sensor_level"] == 2  # moderate air
     assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
-    assert hass.states.get(LEVEL).attributes["reason"].endswith(", moderate · Quiet")
+    assert (
+        hass.states.get(LEVEL)
+        .attributes["reason"]
+        .endswith(", unhealthy for sensitive groups · Quiet")
+    )
 
     await hass.services.async_call("fan", "turn_off", {"entity_id": GROUP_FAN}, blocking=True)
     await _settle(hass)
@@ -589,7 +593,7 @@ async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketG
     await _settle(hass)
     quality = hass.states.get(AIR_QUALITY)
     assert quality.state == "0"
-    assert quality.attributes["quality"] == "Very good"
+    assert quality.attributes["quality"] == "Good"  # the calculated AQI's words
     assert quality.attributes["sensor_levels"] == {
         "sensor.bedroom_pm25": 0,
         "sensor.living_pm25": 0,
@@ -599,7 +603,7 @@ async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketG
     await _settle(hass)
     quality = hass.states.get(AIR_QUALITY)
     assert quality.state == "2"
-    assert quality.attributes["quality"] == "Moderate"
+    assert quality.attributes["quality"] == "Unhealthy for sensitive groups"
     assert quality.attributes["worst_sensor"] == "sensor.living_pm25"
     assert hass.states.get(LEVEL).state == "0"  # Manual: hands off
 
@@ -607,7 +611,7 @@ async def test_group_air_quality(hass: HomeAssistant, hass_ws_client: WebSocketG
     _pm(hass, 160)
     await _settle(hass)
     assert hass.states.get(AIR_QUALITY).state == "4"
-    assert hass.states.get(AIR_QUALITY).attributes["quality"] == "Hazardous"
+    assert hass.states.get(AIR_QUALITY).attributes["quality"] == "Very unhealthy"
     assert hass.states.get(LEVEL).state == "0"
 
     hass.states.async_set("sensor.bedroom_pm25", "unavailable")
@@ -770,7 +774,10 @@ async def test_combined_sensors(hass: HomeAssistant, hass_ws_client: WebSocketGe
     assert level.state == "4"  # holds: down one level per hold time
     quality = hass.states.get(AIR_QUALITY)
     assert quality.state == "2"  # the average: 35, moderate
-    assert level.attributes["reason"] == "PM2.5 35 µg/m³ (average of 2), moderate"
+    assert (
+        level.attributes["reason"]
+        == "PM2.5 35 µg/m³ (average of 2), unhealthy for sensitive groups"
+    )
 
 
 async def test_apply_now(

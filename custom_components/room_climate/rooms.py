@@ -86,7 +86,6 @@ from homeassistant.util.percentage import ranged_value_to_percentage
 
 from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, KIND_THERMOSTAT, LEVOIT_DOMAIN
 from .rooms_logic import (
-    AIR_QUALITY_NAMES,
     AIR_TYPES,
     AQ_FAST,
     AQ_MANUAL,
@@ -102,6 +101,7 @@ from .rooms_logic import (
     HUM_MAX_LEVEL,
     HUM_START,
     HUMIDITY,
+    INDEX_NAMES,
     MAX_LEVEL,
     PM1,
     PM10,
@@ -115,6 +115,7 @@ from .rooms_logic import (
     VOC,
     WINDOW,
     Contact,
+    DetectedWindow,
     Evaluation,
     History,
     HumidityEvaluation,
@@ -131,6 +132,7 @@ from .rooms_logic import (
     Smoother,
     Step,
     Thermo,
+    WindowDetector,
     WindowState,
     air_quality,
     evaluate,
@@ -139,12 +141,14 @@ from .rooms_logic import (
     merge_sensors,
     parse_config,
     purifier_step,
+    quality_name,
     room_aqi,
     room_heating,
     speed_count,
     type_values,
     voc_by_name,
     window_state,
+    with_detected,
 )
 
 if TYPE_CHECKING:
@@ -240,7 +244,7 @@ TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
 # the Levoit AQI level 1-4 is air quality 0-3
-AQI_WORDS = {n: AIR_QUALITY_NAMES[n - 1] for n in range(1, 5)}
+AQI_WORDS = {n: INDEX_NAMES[n - 1] for n in range(1, 5)}
 COMBINE_WORDS = {COMBINE_AVG: "average", COMBINE_MEDIAN: "median", COMBINE_MIN: "lowest"}
 
 STATUS_PAUSED = "paused"  # control switch off
@@ -1189,6 +1193,9 @@ class RoomManager:
         quality = air_quality(config, readings_of(self.hass, config))
         state["name"] = self.room_name(config)
         state["air_quality"] = quality.level
+        state["air_quality_word"] = quality_name(
+            quality.level, quality.worst.type if quality.worst else None
+        )
         state["air_quality_sensor"] = quality.worst.top if quality.worst else None
         state["air_quality_levels"] = quality.levels
         # the combined value per sensor type, and the purifiers' total CADR
@@ -1215,8 +1222,14 @@ class RoomManager:
             if runner is not None
             else idle_humidity(config, humidity)
         )
-        # windows and presence, shown only
-        state["window"] = window_dict(window_state(contacts_of(self.hass, config, WINDOW)))
+        # windows and presence, shown only; an open window detected among the windows
+        detected = (
+            runner.window.state if runner is not None and config.window_detect.enabled else None
+        )
+        state["window"] = window_dict(
+            with_detected(window_state(contacts_of(self.hass, config, WINDOW)), detected)
+        )
+        state["window"]["detected"] = detected_dict(detected) if detected is not None else None
         presence = (
             runner.presence.state
             if runner is not None
@@ -1232,6 +1245,12 @@ class RoomManager:
         """Whether a room has a sensor of this type."""
         config = self.rooms.get(room_id)
         return config is not None and any(s.type == kind for s in config.sensors)
+
+    @callback
+    def detects_windows(self, room_id: str) -> bool:
+        """Whether a room detects open windows from its temperature."""
+        config = self.rooms.get(room_id)
+        return config is not None and config.window_detect.enabled
 
     @staticmethod
     def _idle_state(config: RoomConfig) -> dict[str, Any]:
@@ -1468,6 +1487,11 @@ def window_dict(window: WindowState) -> dict[str, Any]:
     return {"open": window.open, "sensors": list(window.sensors), "since": _iso(window.since)}
 
 
+def detected_dict(detected: DetectedWindow) -> dict[str, Any]:
+    """The room's own window detection for entities and the panel."""
+    return {"open": detected.open, "since": _iso(detected.since), "drop": detected.drop}
+
+
 def presence_dict(presence: PresenceState) -> dict[str, Any]:
     """The room's presence for entities and the panel."""
     return {
@@ -1517,7 +1541,8 @@ def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None)
         source = _name(hass, worst.top)
     else:
         source = f"{COMBINE_WORDS.get(worst.how, 'highest')} of {len(worst.sensors)}"
-    quality = f", {AIR_QUALITY_NAMES[worst.level].lower()}" if worst.level is not None else ""
+    name = quality_name(worst.level, worst.type)
+    quality = f", {name.lower()}" if name else ""
     return f"{TYPE_LABELS[worst.type]} {value} ({source}){quality}{profile}"
 
 
@@ -1544,6 +1569,7 @@ class RoomRunner:
         self._hum_targets: dict[str, Step | bool] = {}
         self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
         self.presence = PresenceKeeper()  # occupied, with its hold time
+        self.window = WindowDetector()  # an open window from a quick drop of the temperature
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
         self.thermo_entities: tuple[str, ...] = ()  # its thermostats', shown
         self._own: deque[str] = deque(maxlen=64)  # context ids of our calls
@@ -1835,6 +1861,10 @@ class RoomRunner:
             self.presence.step(
                 contacts_of(self.hass, config, PRESENCE), now, config.presence_hold_min * 60
             )
+            if config.window_detect.enabled:
+                self.window.step(values.get(TEMPERATURE), now, config.window_detect)
+            else:
+                self.window.reset()
             if not config.enabled or config.aq_mode == AQ_MANUAL:
                 self.keeper.release()
                 self.evaluation = None

@@ -118,6 +118,7 @@ async def test_the_cards_get_the_heating(
 
     msg = await _call(client, {"type": "room_climate/cards"})
     (card_room,) = msg["result"]["rooms"]
+    assert card_room["aqi_from"] == "calculated"
     assert card_room["thermostat"] == vt["climate"]
     assert card_room["ac_units"] == [
         {"entity_id": ac["climate"], "name": "Office AC", "target_step": None}

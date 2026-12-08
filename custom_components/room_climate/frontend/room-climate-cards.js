@@ -45,10 +45,6 @@ const esc = (value) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
 
-// the air quality, 0 (very good) to 4 (hazardous): what the air is like, and
-// nothing else (a room's level, 1-5, is what its purifiers do about it)
-const AIR_WORDS = ["Very good", "Good", "Moderate", "Bad", "Hazardous"];
-const airWord = (q) => (q == null ? "" : AIR_WORDS[q] || "");
 const usable = (st) => Boolean(st) && st.state !== "unavailable" && st.state !== "unknown";
 const numberOf = (st) => {
   if (!usable(st)) return null;
@@ -56,15 +52,102 @@ const numberOf = (st) => {
   return Number.isFinite(v) ? v : null;
 };
 const whole = (v) => (v == null ? "—" : String(Math.round(v)));
-// a purifier's AQI level, 1 (very good) to 4 (poor), as air quality 0-3
-const levelOf = (v) => {
-  const n = Math.round(Number(v));
-  return v != null && n >= 1 && n <= 4 ? n - 1 : null;
-};
 // a room's air quality, 0-4
 const qualityOf = (v) => {
   const n = Math.round(Number(v));
   return v != null && n >= 0 && n <= 4 ? n : null;
+};
+// a purifier's own AQI (its level 1-4, or an index 0-500) in four words,
+// never a number
+const INDEX_WORDS = ["Very good", "Good", "Moderate", "Poor"];
+const indexWord = (q) => (q == null ? "" : INDEX_WORDS[q] || "");
+const indexLevelOf = (v) => {
+  const n = Number(v);
+  if (v == null || !Number.isFinite(n)) return null;
+  if (Number.isInteger(n) && n >= 1 && n <= 4) return n - 1;
+  return n <= 50 ? 0 : n <= 100 ? 1 : n <= 150 ? 2 : 3;
+};
+// the calculated AQI (US EPA) in five levels: worse than very unhealthy shows as it
+const EPA = [
+  ["good", "Good", "#00e400"],
+  ["moderate", "Moderate", "#ffff00"],
+  ["unhealthy_sensitive", "Unhealthy for sensitive groups", "#ff7e00"],
+  ["unhealthy", "Unhealthy", "#ff0000"],
+  ["very_unhealthy", "Very unhealthy", "#8f3f97"],
+];
+const epaOf = (category, value) => {
+  const key = category === "hazardous" ? "very_unhealthy" : category;
+  const found = EPA.find(([k]) => k === key);
+  if (found) return found;
+  const v = Number(value);
+  return Number.isFinite(v) ? EPA[v <= 50 ? 0 : v <= 100 ? 1 : v <= 150 ? 2 : v <= 200 ? 3 : 4] : null;
+};
+// a room's air quality (0-4, what its purifiers run on) as its AQI source
+// (Room AQI from) names it: the calculated AQI's five levels, or the AQI
+// index's four (its worst for 4)
+const AQI_SCALES = {
+  calculated: { words: EPA.map(([, w]) => w), colors: EPA.map(([, , c]) => c) },
+  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${i})`) },
+};
+// a room's AQI: its air quality in the words and colour of its source (its
+// AQI index where it has a value and the room picks it, else calculated);
+// never a number. null without a value.
+const roomAqi = (hass, r) => {
+  const e = r?.entities || {};
+  const q = qualityOf(numberOf(hass.states[e.air_quality]));
+  if (q == null) return null;
+  const has = (key) => Boolean(e[key]) && numberOf(hass.states[e[key]]) != null;
+  const index = has("aqi");
+  const calc = ["pm1", "pm25", "pm10"].some(has);
+  const source = r.aqi_from === "index" ? (index || !calc ? "index" : "calculated") : calc || !index ? "calculated" : "index";
+  const scale = AQI_SCALES[source];
+  const level = Math.min(q, scale.words.length - 1);
+  return {
+    word: scale.words[level],
+    color: scale.colors[level],
+    title: source === "index" ? "Room AQI, from the AQI index" : "Room AQI, calculated from the particles",
+  };
+};
+// PM2.5's dot on the room cards: fixed cut-offs (12, 35, 55 µg/m³)
+const pm25Dot = (v) => (v == null ? null : v < 12 ? 0 : v < 35 ? 1 : v < 55 ? 2 : 3);
+
+// a reading as a small tile (as on the page): the type's tinted icon, the
+// value with its unit under it; below, the name with its dot and a last line.
+// A word (an AQI) takes the bottom line, the name goes up with its dot.
+const TILE_ICONS = {
+  temperature: ["M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z", "var(--lv-temp)"],
+  humidity: ["M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z", "var(--lv-hum)"],
+  target: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01", "var(--lv-hum)"],
+  pm25: ["M7 8h.01M12 6h.01M17 9h.01M9.5 12.5h.01M14.5 13.5h.01M7 17h.01M12 18h.01M17 17h.01", "var(--lv-accent)", 3.5],
+  aqi: ["M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4", "var(--lv-accent)"],
+  cadr: ["M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7", "var(--lv-accent)"],
+  mist: ["M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z", "var(--lv-hum)"],
+  purifier: ["M10 2.5h4a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3zM10 6.5h4M10 9h4M12 15.5h.01", "var(--lv-accent)"],
+};
+const tileIcon = (type) => {
+  const [path, color, width] = TILE_ICONS[type] || TILE_ICONS.aqi;
+  return `<span class="t-ico" style="--c: ${color}"><svg viewBox="0 0 24 24" aria-hidden="true"${
+    width ? ` style="stroke-width: ${width}"` : ""
+  }><path d="${path}"></path></svg></span>`;
+};
+// `dot`: an air quality class (q0-q4) or a colour; `more`: the entity it opens
+const stile = (type, value, unit, label, { dot = null, dotTitle = "", range = null, more = "" } = {}) => {
+  const word = typeof value === "string" && /[a-z]/i.test(value) && value !== "—";
+  const dotHtml =
+    dot == null
+      ? ""
+      : `<i class="dot${typeof dot === "number" ? ` q${dot}` : ""}"${typeof dot === "string" ? ` style="background: ${dot}"` : ""}${
+          dotTitle ? ` title="${esc(dotTitle)}"` : ""
+        }></i>`;
+  const last = range != null ? `<span class="t-range">${esc(range)}</span>` : "";
+  const attrs = more ? ` data-act="more" data-value="${esc(more)}"` : "";
+  if (word)
+    return `<div class="tile word"${attrs}><span class="t-top">${tileIcon(type)}<span class="t-lbl">${esc(label)}</span>${dotHtml}</span>
+      <span class="t-nl"><b class="t-word">${esc(value)}</b></span>${last}</div>`;
+  return `<div class="tile"${attrs}><span class="t-top">${tileIcon(type)}<span class="t-val"><b>${esc(value)}</b>${
+    unit ? `<sup>${esc(unit)}</sup>` : ""
+  }</span></span>
+    <span class="t-nl"><span class="t-lbl">${esc(label)}</span>${dotHtml}</span>${last}</div>`;
 };
 
 // room_climate/cards: which entities make up each purifier and group. One
@@ -134,7 +217,9 @@ const BASE_STYLE = `
 :host { display: block; height: 100%; }
 ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column;
   --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
-  --lv-track: var(--secondary-background-color, rgba(127, 127, 127, 0.12)); }
+  --lv-track: var(--secondary-background-color, rgba(127, 127, 127, 0.12));
+  --lv-temp: #d84315; --lv-hum: #0288d1;
+  --lv-accent: color-mix(in srgb, var(--primary-color) 72%, var(--primary-text-color)); }
 .i { width: 20px; height: 20px; fill: currentColor; flex: none; }
 .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .muted { color: var(--secondary-text-color); }
@@ -185,6 +270,24 @@ ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex;
 .fbar.low span { background: var(--warning-color, #ffa600); } .fbar.bad span { background: var(--error-color, #db4437); }
 .low-text { color: var(--warning-color, #ffa600); } .bad-text { color: var(--error-color, #db4437); }
 .msg { padding: 16px; color: var(--secondary-text-color); font-size: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 8px 10px; border: 1px solid var(--divider-color);
+  border-radius: 10px; background: var(--card-background-color, #fff); box-sizing: border-box; }
+.tile[data-act] { cursor: pointer; }
+.t-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; height: 26px; margin-bottom: 3px; }
+.t-ico { width: 26px; height: 26px; border-radius: 7px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--c) 14%, transparent); color: var(--c); }
+.t-ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.t-val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; line-height: 1; white-space: nowrap; }
+.t-val b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.t-val sup { font-size: 9px; color: var(--secondary-text-color); line-height: 1.2; }
+.t-nl { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; font-weight: 500; }
+.t-lbl { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-nl .dot { width: 7px; height: 7px; }
+.t-range { min-height: 12px; font-size: 10px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.tile.word .t-top { justify-content: flex-start; align-items: center; }
+.t-word { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
 
 class RoomClimateCardBase extends HTMLElement {
@@ -384,7 +487,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
     const v = fanView(st, p?.options?.top_speed_turbo);
     const name = c.name || p?.title || st.attributes.friendly_name || c.entity;
     const pm = show.has("pm25") && p?.pm25 ? numberOf(hass.states[p.pm25]) : null;
-    const aqi = show.has("aqi") && p?.aqi ? levelOf(numberOf(hass.states[p.aqi])) : null;
+    const aqi = show.has("aqi") && p?.aqi ? indexLevelOf(numberOf(hass.states[p.aqi])) : null;
     const cadr = show.has("cadr") && p?.cadr ? numberOf(hass.states[p.cadr]) : null;
     const filter = show.has("filter") && p?.filter ? numberOf(hass.states[p.filter]) : null;
     const group = show.has("group") && p?.group_id ? (this._snap?.groups || []).find((g) => g.id === p.group_id) : null;
@@ -471,7 +574,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
         ${
           pm != null || aqi != null
             ? `<div class="big">${pm != null ? `<b>${whole(pm)}</b><span class="muted">PM2.5 µg/m³</span>` : ""}${
-                aqi != null ? `<span class="lvl"><span class="dot q${aqi}"></span><span class="muted">${esc(airWord(aqi))}</span></span>` : ""
+                aqi != null ? `<span class="lvl"><span class="dot q${aqi}"></span><span class="muted">${esc(indexWord(aqi))}</span></span>` : ""
               }</div>`
             : ""
         }
@@ -481,16 +584,16 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
     }
     // large
     const stats = [
-      pm != null ? `<div class="stat"><b>${whole(pm)}</b><span>PM2.5 µg/m³</span></div>` : "",
-      aqi != null ? `<div class="stat"><b>${aqi + 1} <span class="dot q${aqi}"></span></b><span>AQI · ${esc(airWord(aqi))}</span></div>` : "",
-      cadr != null ? `<div class="stat"><b>${whole(cadr)}</b><span>CADR m³/h</span></div>` : "",
+      pm != null ? stile("pm25", whole(pm), "µg/m³", "PM2.5", { more: p.pm25 }) : "",
+      aqi != null ? stile("aqi", indexWord(aqi), "", "AQI", { dot: aqi, more: p.aqi }) : "",
+      cadr != null ? stile("cadr", whole(cadr), "m³/h", "CADR", { more: p.cadr }) : "",
     ].filter(Boolean);
     const status = [esc(v.state), groupChip, filterBar].filter(Boolean).join(`<span aria-hidden="true">·</span>`);
     return `<div class="large">
       <div class="head">${iconBtn("", "more", `Open ${name}`)}
         <div class="who"><div class="trunc nm lg">${esc(name)}</div><div class="status muted">${status}</div></div>
         ${offlinePill || power}</div>
-      ${stats.length ? `<div class="stats" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
+      ${stats.length ? `<div class="tiles" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
       <div class="ctl row">${speedSeg()}${modeSelect()}</div>
     </div>`;
   }
@@ -643,7 +746,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
   _watched() {
     const g = this._group;
     const e = g?.entities || {};
-    return [this._config?.entity, e.fan, e.level, e.air_quality, e.pm25, e.aqi, e.cadr, ...(g?.members || [])].filter(
+    return [this._config?.entity, e.fan, e.level, e.air_quality, e.pm1, e.pm25, e.pm10, e.aqi, e.cadr, ...(g?.members || [])].filter(
       Boolean,
     );
   }
@@ -692,10 +795,9 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     const e = g.entities || {};
     const name = c.name || g.name;
     const pm = show.has("pm25") && e.pm25 ? valueOf(hass, e.pm25) : null;
-    // the purifiers' AQI index combined, else the group's own air quality (its thresholds)
-    const aqiIndex = show.has("aqi") && e.aqi ? levelOf(numberOf(hass.states[e.aqi])) : null;
-    const aqi = aqiIndex ?? (show.has("aqi") ? v.quality : null);
-    const aqiName = aqiIndex != null ? "AQI index" : "Air quality";
+    // the room's AQI, as its source names it
+    const a = roomAqi(hass, g);
+    const aqi = show.has("aqi") ? a : null;
     const cadr = show.has("cadr") && e.cadr ? numberOf(hass.states[e.cadr]) : null;
     const purifiers = this._snap?.purifiers || [];
     const members = (g.members || []).map((id) => {
@@ -714,7 +816,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     const dis = v.offline || !v.on ? "disabled" : "";
     const { rows, columns } = this._size(5);
     const layout = rows <= 1 ? "compact" : rows <= 3 ? "small" : columns >= 9 ? "large" : "medium";
-    const word = airWord(v.quality);
+    const word = a?.word || "";
     // the air first, then what the purifiers do about it
     const status = v.offline ? "Unavailable" : !v.on ? "Off · purifiers off" : [word, v.state].filter(Boolean).join(" · ");
     const short = !v.on ? v.state : [v.mode, v.level ? `L${v.level}` : null].filter(Boolean).join(" · ");
@@ -788,14 +890,14 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
           )}</div></div>
           ${offlinePill || power}</div>
         ${
-          pm?.value != null || v.quality != null
+          pm?.value != null || a
             ? `<div class="big">${
                 pm?.value != null
                   ? `<b>${whole(pm.value)}</b><span class="muted">PM2.5${pm.count > 1 ? ` · ${esc(pm.how)}` : ""}</span>`
                   : ""
               }${
-                v.quality != null
-                  ? `<span class="lvl"><span class="dot q${v.quality}"></span><span class="muted">${esc(word)}</span></span>`
+                a
+                  ? `<span class="lvl"><span class="dot" style="background: ${a.color}"></span><span class="muted">${esc(word)}</span></span>`
                   : ""
               }</div>`
             : ""
@@ -807,14 +909,10 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
     // large
     const stats = [
       pm?.value != null
-        ? `<div class="stat"><b>${whole(pm.value)}</b><span>PM2.5${pm.count > 1 ? ` · ${esc(pm.how)} of ${pm.count}` : " µg/m³"}</span></div>`
+        ? stile("pm25", whole(pm.value), "µg/m³", "PM2.5", { range: pm.count > 1 ? `${pm.how} of ${pm.count}` : null, more: e.pm25 })
         : "",
-      aqi != null
-        ? `<div class="stat"><b>${aqiIndex != null ? aqi + 1 : aqi} <span class="dot q${aqi}"></span></b><span>${aqiName} · ${esc(
-            airWord(aqi),
-          )}</span></div>`
-        : "",
-      cadr != null ? `<div class="stat"><b>${whole(cadr)}</b><span>CADR m³/h · total</span></div>` : "",
+      aqi ? stile("aqi", aqi.word, "", "AQI", { dot: aqi.color, dotTitle: aqi.title, more: e.air_quality }) : "",
+      cadr != null ? stile("cadr", whole(cadr), "m³/h", "CADR", { range: "total", more: e.cadr }) : "",
     ].filter(Boolean);
     const bars = GROUP_LEVELS.map((n) => `<i class="${v.on && n <= v.level ? "f" : ""}"></i>`).join("");
     const chips = show.has("members")
@@ -834,7 +932,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
             v.on ? `<span class="lv" role="img" aria-label="Level ${v.level} of ${GROUP_LEVELS.length}">${bars}</span>` : ""
           }</div></div>
         ${offlinePill || power}</div>
-      ${stats.length ? `<div class="stats" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
+      ${stats.length ? `<div class="tiles" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
       ${chips ? `<div class="mchips">${chips}</div>` : ""}
       <div class="ctl row">${modeSeg}${levelSeg}</div>
     </div>`;
@@ -971,6 +1069,9 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       e.temperature,
       e.humidity,
       e.pm25,
+      e.pm1,
+      e.pm10,
+      e.aqi,
       e.room_aqi,
       e.pressure,
       e.heating,
@@ -1036,8 +1137,13 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const info = ROOM_VALUES[key];
     const round = (x) => (Math.round(x * 10 ** info.digits) / 10 ** info.digits).toFixed(info.digits);
     const a = st.attributes;
-    const range = (a.sensors || []).length > 1 && a.min != null && a.max != null && a.min !== a.max ? `${round(a.min)}–${round(a.max)}` : "";
+    const range = (a.sensors || []).length > 1 && a.min != null && a.max != null && a.min !== a.max ? `min ${round(a.min)} · max ${round(a.max)}` : "";
     return { key, value: round(v), unit: info.unit || a.unit_of_measurement || "", label: info.label, range };
+  }
+
+  // the room's AQI: its air quality in its source's words and colour, never a number
+  _aqi(r) {
+    return roomAqi(this._hass, r);
   }
 
   _body(r) {
@@ -1047,111 +1153,192 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const show = new Set(c.show || ROOM_SHOW);
     const controls = new Set(c.controls || ROOM_CONTROLS);
     const name = c.name || r.name;
-    const values = ["temperature", "humidity", "pm25"].filter((k) => show.has(k) && e[k]).map((k) => this._value(k)).filter(Boolean);
-    const aqiSt = show.has("aqi") && e.room_aqi ? hass.states[e.room_aqi] : null;
-    const aqiValue = numberOf(aqiSt);
-    const [aqiWord, aqiColor] = AQI_CATEGORIES[aqiSt?.attributes?.category] || AQI_CATEGORIES.good;
-    const aqi =
-      aqiValue != null
-        ? `<button class="aqi" data-act="more" data-value="${esc(e.room_aqi)}" title="Room AQI, 10-minute average"><i style="background: ${aqiColor}"></i>AQI <b>${Math.round(
-            aqiValue,
-          )}</b> · ${esc(aqiWord)}</button>`
-        : "";
+    const values = Object.fromEntries(
+      ["temperature", "humidity", "pm25"]
+        .filter((k) => show.has(k) && e[k])
+        .map((k) => [k, this._value(k)])
+        .filter(([, v]) => v),
+    );
+    const a = show.has("aqi") ? this._aqi(r) : null;
+    const aqiDot = a ? `<i class="dot" style="background: ${a.color}"></i>` : "";
+    const aqiWord = a ? `<span class="aqw" title="${esc(a.title)}">${aqiDot}${esc(a.word)}</span>` : "";
 
     // air quality: the room's fan
     const fan = e.fan ? hass.states[e.fan] : null;
     const aqOn = fan?.state === "on";
     const aqMode = aqOn ? fan.attributes.preset_mode || "Normal" : "off";
     const level = aqOn ? Math.round((Number(fan.attributes.percentage) || 0) / LEVEL_PCT) : 0;
-    const quality = qualityOf(numberOf(hass.states[e.air_quality]));
+    const aqStatus = !usable(fan)
+      ? "Offline"
+      : !aqOn
+        ? "Off"
+        : aqMode === "Manual"
+          ? "Manual · as set"
+          : level
+            ? `${aqMode} · level ${level}`
+            : `${aqMode} · no air value`;
     // humidity: the room's humidifier
     const hum = e.humidifier ? hass.states[e.humidifier] : null;
     const humOn = hum?.state === "on";
     const humMode = humOn ? hum.attributes.mode || "Auto" : "off";
-    const humLevel = humOn ? Number(hum.attributes.level) || 0 : 0;
+    const humLevel = humOn && humMode === "Auto" ? Number(hum.attributes.level) || 0 : 0;
+    const humStatus = !usable(hum)
+      ? "Offline"
+      : !humOn
+        ? "Off"
+        : humMode === "Manual"
+          ? "Manual · as set"
+          : humLevel
+            ? `Auto · level ${humLevel}`
+            : "Auto · at target";
     const target = Number(hum?.attributes?.humidity);
+    const air = controls.has("air_quality") && fan;
+    const humidity = controls.has("humidity") && hum;
 
     const bars = (n, cls, max = 4) =>
-      `<span class="lv">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ""}"></i>`).join("")}</span>`;
-    const seg = (act, items, current, offline, label) =>
-      `<div class="seg" role="group" aria-label="${esc(label)}">${items
+      `<span class="lv" aria-hidden="true">${Array.from({ length: max }, (_, i) => `<i class="${i < n ? cls : ""}"></i>`).join("")}</span>`;
+    const seg = (act, items, current, offline, label, cls = "") =>
+      `<div class="seg${cls}" role="group" aria-label="${esc(label)}">${items
         .map(
-          ([value, text]) =>
-            `<button class="${value === current ? "on" : ""}" aria-pressed="${value === current}" data-act="${act}" data-value="${value}" ${
-              offline ? "disabled" : ""
-            }>${text}</button>`,
+          ([value, text, short]) =>
+            `<button class="${value === current ? "on" : ""}" aria-pressed="${value === current}" data-act="${act}" data-value="${value}"${
+              short ? ` aria-label="${esc(text)}"` : ""
+            } ${offline ? "disabled" : ""}>${esc(short || text)}</button>`,
         )
         .join("")}</div>`;
-    const { rows } = this._size(0);
+    const short = (items) => items.map(([v, t]) => [v, t, { Manual: "Man.", Normal: "Norm." }[t]]);
+    const stepper = (cls = "") => {
+      const step = (delta, text, label) => {
+        const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
+        return `<button class="pwr sm${cls}" aria-label="${label}" data-act="target" data-value="${next}" ${
+          next === target || !Number.isFinite(target) ? "disabled" : ""
+        }>${icon(text)}</button>`;
+      };
+      return `<div class="tgt">${step(-1, "minus", "Lower the target")}<span>${Number.isFinite(target) ? `${target} %` : "—"}</span>${step(
+        1,
+        "plus",
+        "Raise the target",
+      )}</div>`;
+    };
+    // a control's header: its tinted icon, its name with its level bars, its status
+    const ctlHead = (type, title, lv, status, end = "") =>
+      `<div class="ctlh">${tileIcon(type)}<span class="ctl-t"><span class="ctl-n">${esc(title)}${lv}</span><span class="ctl-s trunc">${esc(
+        status,
+      )}</span></span>${end}</div>`;
+    const plural = (list, one, many) => ((list || []).length > 1 ? many : one);
+    const { rows, columns } = this._size(0);
     const unit = hass.config?.unit_system?.temperature || "°C";
     const heatSt = show.has("heating") && e.heating ? hass.states[e.heating] : null;
-    const heatOn = ["heating", "cooling"].includes(heatSt?.state);
+    const valueText = (k) => (values[k] ? `${values[k].value} ${values[k].unit}`.trim() : null);
 
+    // small (one row): the name, the values, the AQI and the modes
     if (rows === 1) {
-      const text = [
-        ...values.map((v) => `${v.value} ${v.unit}`.trim()),
-        aqOn && level ? `${aqMode} · L${level}` : null,
-        heatOn ? HEAT_WORDS[heatSt.state] : null,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      const modes = [
+        air && aqOn ? aqMode : null,
+        humidity && humOn ? (humMode === "Auto" && Number.isFinite(target) ? `Auto ${target} %` : humMode) : null,
+      ].filter(Boolean);
       return `<div class="compact" data-act="more" role="button" tabindex="0" aria-label="${esc(name)}">
-        <span class="icn sm${aqOn || humOn ? " on" : ""}" aria-hidden="true">${icon("home")}</span>
-        <div class="who"><div class="trunc nm">${esc(name)}</div><div class="trunc muted st">${esc(text)}</div></div>
+        <span class="trunc nm">${esc(name)}</span>${["temperature", "humidity"]
+          .map((k) => (values[k] ? `<span class="cv">${esc(valueText(k))}</span>` : ""))
+          .join("")}${aqiWord}${modes.length ? `<span class="mchip">${esc(modes.join(" · "))}</span>` : ""}
       </div>`;
     }
 
-    const tiles = values.length
-      ? `<div class="stats" style="--n:${values.length}">${values
-          .map(
-            (v) =>
-              `<div class="stat" data-act="more" data-value="${esc(e[v.key])}"><b>${esc(v.value)}<small>${esc(v.unit)}</small></b><span class="trunc">${esc(
-                v.label,
-              )}${v.range ? ` · ${esc(v.range)}` : ""}</span></div>`,
-          )
+    // medium (6 columns or fewer): air only, humidity only, or both
+    if (columns <= 6) {
+      const both = Boolean(air && humidity);
+      const aqSeg = air ? seg("aq", short(AQ_SEGS), aqMode, !usable(fan), `Air quality mode for ${name}`, both ? " sm" : "") : "";
+      const humSeg = humidity ? seg("hum", HUM_SEGS, humMode, !usable(hum), `Humidity mode for ${name}`, both ? " sm" : "") : "";
+      const line = (keys) =>
+        keys
+          .map((k) => (k === "pm25" && values.pm25 ? `PM2.5 ${valueText(k)}` : valueText(k)))
+          .filter(Boolean)
+          .join(" · ");
+      if (both)
+        return `<div class="mid">
+          <div class="mh"><span class="trunc nm" data-act="more">${esc(name)}</span>${aqiWord}</div>
+          <div class="muted sm-line">${esc(line(["temperature", "humidity", "pm25"]))}</div>
+          <div class="grow"></div>
+          ${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}
+          ${ctlHead("humidity", "Humidifier", "", humStatus, humMode === "Auto" ? stepper(" xs") : "")}${humSeg}
+        </div>`;
+      const big = air ? values.pm25 : values.humidity;
+      const bigText = air
+        ? "PM2.5 µg/m³"
+        : `%${humMode === "Auto" && Number.isFinite(target) ? ` · target ${target}` : ""}`;
+      return `<div class="mid">
+        <span class="trunc nm" data-act="more">${esc(name)}</span>
+        ${big ? `<div class="big${air ? "" : " hum"}"><b>${esc(big.value)}</b><span class="muted">${esc(bigText)}</span></div>` : ""}
+        ${aqiWord ? `<div>${aqiWord}</div>` : ""}
+        <div class="muted sm-line">${esc(line(air ? ["temperature", "humidity"] : ["temperature"]))}</div>
+        <div class="grow"></div>
+        ${air ? `${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}` : ""}
+        ${humidity ? `${ctlHead("humidity", "Humidifier", "", humStatus)}${humSeg}${humMode === "Auto" ? `<div class="center">${stepper()}</div>` : ""}` : ""}
+      </div>`;
+    }
+
+    // large: the values as tiles, then heating / A/C, humidifiers and purifiers
+    const tiles = Object.values(values).length
+      ? `<div class="tiles" style="--n:${Object.values(values).length}">${Object.values(values)
+          .map((v) => {
+            const pm = v.key === "pm25" ? pm25Dot(Number(v.value)) : null;
+            return stile(v.key, v.value, v.unit, v.label, {
+              range: v.range,
+              dot: pm,
+              dotTitle: pm != null ? ["Under 12 µg/m³", "12 to 35 µg/m³", "35 to 55 µg/m³", "55 µg/m³ or more"][pm] : "",
+              more: e[v.key],
+            });
+          })
           .join("")}</div>`
       : "";
-    const air =
-      controls.has("air_quality") && fan
-        ? `<div class="rsec">
-            <div class="rsh"><span>Air quality${
-              quality != null ? ` · <span class="dot q${quality}"></span> ${esc(AIR_WORDS[quality])}` : ""
-            }</span><span class="muted">${esc(
-              !aqOn ? "Off" : aqMode === "Manual" ? "Hands off" : level ? `Level ${level} of ${GROUP_LEVELS.length}` : "Watching",
-            )}</span>${bars(level, "f", GROUP_LEVELS.length)}</div>
-            ${seg("aq", AQ_SEGS, aqMode, !usable(fan), `Air quality mode for ${name}`)}
-          </div>`
+    const acs = controls.has("ac") ? r.ac_units || [] : [];
+    const heatName = r.thermostat && acs.length ? "Heating / AC" : acs.length && !heatSt ? "A/C" : "Heating";
+    const heating =
+      heatSt || acs.length
+        ? `<div class="cblk">${ctlHead("temperature", heatName, "", heatSt ? this._heatStatus(heatSt, unit) : `${acs.length} unit${acs.length > 1 ? "s" : ""}`)}${acs
+            .map((u) => this._acRow(u, unit))
+            .join("")}</div>`
         : "";
-    const step = (delta, text, label) => {
-      const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
-      return `<button class="pwr sm" aria-label="${label}" data-act="target" data-value="${next}" ${
-        next === target || !Number.isFinite(target) ? "disabled" : ""
-      }>${icon(text)}</button>`;
-    };
-    const humidity =
-      controls.has("humidity") && hum
-        ? `<div class="rsec">
-            <div class="rsh"><span>Humidity</span><span class="muted">${esc(
-              !humOn ? "Off" : humMode === "Manual" ? "Hands off" : humLevel ? `Humidifying · level ${humLevel}` : "Target reached",
-            )}</span>${bars(humLevel, "h")}</div>
-            <div class="rrow">${seg("hum", HUM_SEGS, humMode, !usable(hum), `Humidity mode for ${name}`)}${
-              humMode === "Auto"
-                ? `<div class="tgt">${step(-1, "minus", "Lower the target")}<span>${Number.isFinite(target) ? `${target} %` : "—"}</span>${step(
-                    1,
-                    "plus",
-                    "Raise the target",
-                  )}</div>`
-                : ""
-            }</div>
-          </div>`
-        : "";
-    const heating = heatSt ? this._heating(heatSt, r, unit) : "";
-    const acs = controls.has("ac") ? (r.ac_units || []).map((u) => this._acRow(u, unit)).join("") : "";
+    const humBlock = humidity
+      ? `<div class="cblk">${ctlHead("humidity", plural(r.humidifiers, "Humidifier", "Humidifiers"), bars(humLevel, "h"), humStatus)}
+          <div class="rrow">${seg("hum", HUM_SEGS, humMode, !usable(hum), `Humidity mode for ${name}`)}${humMode === "Auto" ? stepper() : ""}</div></div>`
+      : "";
+    const airBlock = air
+      ? `<div class="cblk">${ctlHead("purifier", plural(r.purifiers, "Purifier", "Purifiers"), bars(level, "f", GROUP_LEVELS.length), aqStatus)}
+          ${seg("aq", AQ_SEGS, aqMode, !usable(fan), `Air quality mode for ${name}`)}</div>`
+      : "";
+    const count = [
+      r.purifiers?.length ? `${r.purifiers.length} purifier${r.purifiers.length > 1 ? "s" : ""}` : "",
+      r.humidifiers?.length ? `${r.humidifiers.length} humidifier${r.humidifiers.length > 1 ? "s" : ""}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const pill = a
+      ? `<button class="aqi" data-act="more" data-value="${esc(e.air_quality)}" title="${esc(a.title)}">${aqiDot}${esc(a.word)}</button>`
+      : "";
     return `<div class="large room">
       <div class="head"><span class="icn${aqOn || humOn ? " on" : ""}" aria-hidden="true">${icon("home")}</span>
-        <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div>${this._flags(show)}</div>${aqi}</div>
-      ${tiles}${air}${humidity}${heating}${acs}
+        <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div>${
+          count ? `<div class="trunc muted sub">${esc(count)}</div>` : ""
+        }${this._flags(show)}</div>${pill}</div>
+      ${tiles}${heating}${humBlock}${airBlock}
     </div>`;
+  }
+
+  // the heating's status: heating, cooling, idle or off, and its target
+  _heatStatus(st, unit) {
+    const a = st.attributes || {};
+    if (!usable(st)) return "No reading";
+    const parts = [HEAT_WORDS[st.state] || st.state];
+    if (st.state !== "off") {
+      const target =
+        a.target_low != null && a.target_high != null
+          ? `${Math.round(a.target_low * 10) / 10}–${degrees(a.target_high, unit)}`
+          : degrees(a.target, unit);
+      if (target) parts.push(`set to ${target}`);
+    }
+    if (a.override) parts.push("changed by hand");
+    return parts.join(" · ");
   }
 
   // an open window and presence, as chips under the room's name
@@ -1168,29 +1355,6 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         : "",
     ].filter(Boolean);
     return chips.length ? `<div class="flags">${chips.join("")}</div>` : "";
-  }
-
-  // the room's heating: heating, cooling, idle or off; its reading and target
-  _heating(st, r, unit) {
-    const a = st.attributes || {};
-    const parts = [];
-    if (a.current != null) parts.push(`${degrees(a.current, unit)} now`);
-    if (st.state !== "off") {
-      const target =
-        a.target_low != null && a.target_high != null
-          ? `${Math.round(a.target_low * 10) / 10}–${degrees(a.target_high, unit)}`
-          : degrees(a.target, unit);
-      if (target) parts.push(`set to ${target}`);
-    }
-    if (a.override) parts.push("changed by hand");
-    const word = usable(st) ? HEAT_WORDS[st.state] || st.state : "No reading";
-    return `<div class="rsec">
-      <div class="rsh" data-act="more" data-value="${esc(r.thermostat || this._room.entities.heating)}" role="button" tabindex="0">
-        <span>Heating</span><span class="muted trunc"><span class="heat ${esc(st.state)}">${esc(word)}</span>${esc(
-          parts.map((p) => ` · ${p}`).join(""),
-        )}</span>
-      </div>
-    </div>`;
   }
 
   // an A/C unit: its name and state, power, its modes and the target
@@ -1249,6 +1413,32 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
 
 const ROOM_STYLE = `
 .room { height: auto; }
+.sub { font-size: 12px; margin-top: 2px; }
+.aqw { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; min-width: 0; }
+.cblk { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
+.cblk .rsec { padding-left: 36px; }
+.ctlh { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ctlh .t-ico { width: 28px; height: 28px; }
+.ctlh .t-ico svg { width: 16px; height: 16px; }
+.ctl-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ctl-n { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
+.ctl-s { font-size: 11px; color: var(--secondary-text-color); }
+.mid { display: flex; flex-direction: column; gap: 8px; height: 100%; padding: 12px; box-sizing: border-box; }
+.mid .nm { font-size: 14px; font-weight: 500; }
+.mh { display: flex; align-items: center; gap: 8px; } .mh .nm { flex: 1; }
+.mid .grow { flex: 1; min-height: 0; }
+.mid .seg button { padding: 0 4px; }
+.seg.sm button { height: 30px; }
+.big { display: flex; align-items: baseline; gap: 6px; }
+.big b { font-size: 34px; font-weight: 500; line-height: 1; }
+.big.hum b { color: var(--lv-hum); }
+.big span, .sm-line { font-size: 12px; }
+.center { display: flex; justify-content: center; }
+.pwr.xs { width: 28px; height: 28px; } .pwr.xs .i { width: 14px; height: 14px; }
+.compact .cv { font-size: 13px; white-space: nowrap; }
+.compact .nm { flex: 1; }
+.compact .aqw { font-size: 13px; font-weight: 400; }
+.mchip { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: var(--lv-track); color: var(--secondary-text-color); white-space: nowrap; }
 .aqi { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 13px;
   background: var(--lv-track); color: var(--primary-text-color); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; flex: none; }
 .aqi i { width: 9px; height: 9px; border-radius: 50%; }
@@ -1586,18 +1776,23 @@ class RoomClimateHumidifierCard extends RoomClimateCardBase {
         <div class="ctl">${slider()}${modeSeg()}</div>
       </div>`;
     // large
+    const tempValue = usable(temp) ? numberOf(temp) : null;
     const stats = [
-      current != null ? `<div class="stat"><b>${whole(current)} %</b><span>Humidity</span></div>` : "",
-      v.target != null ? `<div class="stat"><b>${whole(v.target)} %</b><span>Target</span></div>` : "",
-      tempText ? `<div class="stat"><b>${esc(tempText)}</b><span>Temperature</span></div>` : "",
-      mistNow != null ? `<div class="stat"><b>${whole(mistNow)}</b><span>Mist now</span></div>` : "",
+      current != null ? stile("humidity", whole(current), "%", "Humidity", { more: h?.humidity || "" }) : "",
+      v.target != null ? stile("target", whole(v.target), "%", "Target") : "",
+      tempValue != null
+        ? stile("temperature", String(Math.round(tempValue * 10) / 10), temp.attributes.unit_of_measurement || "°C", "Temperature", {
+            more: h.temperature,
+          })
+        : "",
+      mistNow != null ? stile("mist", whole(mistNow), "", "Mist now", { more: h.mist_level }) : "",
     ].filter(Boolean);
     const status = [esc(v.state), alertPill].filter(Boolean).join(`<span aria-hidden="true">·</span>`);
     return `<div class="large">
       <div class="head">${iconBtn("", "more", `Open ${name}`)}
         <div class="who"><div class="trunc nm lg">${esc(name)}</div><div class="status muted">${status}</div></div>
         ${offlinePill || power}</div>
-      ${stats.length ? `<div class="stats" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
+      ${stats.length ? `<div class="tiles" style="--n:${stats.length}">${stats.join("")}</div>` : ""}
       ${slider()}
       <div class="ctl row">${mistSeg()}${modeSelect()}</div>
     </div>`;
@@ -1727,7 +1922,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
     return this._rows()
       .flatMap((r) =>
         r.g
-          ? [r.g.entities.fan, r.g.entities.air_quality, r.g.entities.pm25]
+          ? [r.g.entities.fan, r.g.entities.air_quality, r.g.entities.pm1, r.g.entities.pm25, r.g.entities.pm10, r.g.entities.aqi]
           : r.h
             ? [r.h.entity_id, r.h.fan, r.h.target_reached, r.h.tank_empty, r.h.tank_removed, r.h.cleaning_due]
             : [r.p.entity_id, r.p.pm25, r.p.aqi],
@@ -1773,7 +1968,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
         name: r.g.name,
         offline: v.offline,
         on: v.on,
-        quality: v.quality,
+        aqi: roomAqi(hass, r.g),
         pm: pmId ? numberOf(hass.states[pmId]) : null,
         hasPm: Boolean(pmId),
         modes: ROOM_MODES,
@@ -1794,7 +1989,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
       name: p.title,
       offline: v.offline,
       on: v.on,
-      quality: p.aqi ? levelOf(numberOf(hass.states[p.aqi])) : null,
+      quality: p.aqi ? indexLevelOf(numberOf(hass.states[p.aqi])) : null,
       pm: p.pm25 ? numberOf(hass.states[p.pm25]) : null,
       hasPm: Boolean(p.pm25),
       modes: v.modes,
@@ -1884,14 +2079,16 @@ class RoomClimateListCard extends RoomClimateCardBase {
         .map((o) => `<option value="${esc(o.value)}"${o.value === value ? " selected" : ""}>${esc(o.label)}</option>`)
         .join("")}</select>${icon("chevron")}</span>`;
     const row = (v) => {
+      // a room's AQI in its source's words; a purifier's own AQI in the index's four
+      const aq = v.aqi || (v.quality != null ? { word: indexWord(v.quality), color: `var(--lv-q${v.quality})` } : null);
       const air = v.offline
         ? "Unavailable"
         : v.humidifier
           ? v.alert || v.air || "No humidity sensor"
           : v.pm != null
-            ? `PM2.5 ${whole(v.pm)} µg/m³${v.quality != null ? ` · ${airWord(v.quality)}` : ""}`
-            : v.quality != null
-              ? airWord(v.quality)
+            ? `PM2.5 ${whole(v.pm)} µg/m³${aq ? ` · ${aq.word}` : ""}`
+            : aq
+              ? aq.word
               : v.hasPm
                 ? "PM2.5 —"
                 : "No air sensor";
@@ -1900,7 +2097,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
       )}${photoImg(v.photo)}</span>
         <div class="who" data-act="more" data-id="${esc(v.id)}"><div class="trunc nm${v.group ? " grp" : ""}">${esc(v.name)}</div>
           <div class="trunc air${v.offline ? " bad-text" : v.alert ? " low-text" : " muted"}">${
-            v.humidifier ? icon("drop", "air-i") : `<span class="dot${v.quality != null ? ` q${v.quality}` : ""}"></span>`
+            v.humidifier ? icon("drop", "air-i") : `<span class="dot"${aq ? ` style="background: ${aq.color}"` : ""}></span>`
           }${esc(air)}</div></div>`;
       // no modes (offline, or a purifier without any): an empty slot keeps the columns
       const mode = !controls.has("mode")

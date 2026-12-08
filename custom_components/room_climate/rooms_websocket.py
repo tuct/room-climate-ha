@@ -75,6 +75,7 @@ ROOM_ENTITIES = {
     "control": "switch",
     "active": "binary_sensor",
     WINDOW: "binary_sensor",
+    "window_detected": "binary_sensor",
     PRESENCE: "binary_sensor",
     "level": "sensor",
     "air_quality": "sensor",
@@ -481,6 +482,8 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
             "id": room_id,
             "name": manager.room_name(config),
             "area_id": config.area_id,
+            # where the room's AQI comes from: "calculated" or "index"
+            "aqi_from": config.aqi_from,
             "purifiers": list(config.purifiers),
             "humidifiers": list(config.humidifiers),
             "entities": room_entities(manager.hass, room_id),

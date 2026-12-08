@@ -32,7 +32,6 @@ from homeassistant.core import HomeAssistant
 from .room_entity import RoomEntity, async_sync_per_room, has_purifier
 from .rooms import CADR, ROOM_AQI
 from .rooms_logic import (
-    AIR_QUALITY_NAMES,
     AQI,
     CO2,
     HEATING_STATES,
@@ -233,7 +232,7 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
         state = self.room_state
         level = state["air_quality"]
         return {
-            "quality": AIR_QUALITY_NAMES[level] if level is not None else None,
+            "quality": state.get("air_quality_word") if level is not None else None,
             "worst_sensor": state["air_quality_sensor"],
             "sensor_levels": state["air_quality_levels"],
         }
