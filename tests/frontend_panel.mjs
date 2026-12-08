@@ -780,7 +780,7 @@ function withDetection(path) {
   const room = p._rooms.rooms[0];
   p._rooms.rooms = [{
     ...room,
-    window_detect: { enabled: true, drop: 1, window_min: 5, max_min: 30 },
+    window_detect: { enabled: true, keep_min: 5 },
     state: {
       ...room.state,
       window: { open: true, sensors: ["detected"], since, detected: { open: true, since, drop: 1.4 } },
@@ -800,18 +800,24 @@ test("open windows detected from a quick drop of the temperature: the room's win
   p._render();
   let html = root.innerHTML;
   assert.match(html, /data-type="window">[\s\S]*?temperature drop[\s\S]*?<b>Open<\/b>/);
-  assert.match(html, /Temperature drop <span class="hint">1 °C within 5 min<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
-  // the editor: off by default, its settings once on
+  assert.match(html, /Temperature drop <span class="hint">1 °C within 5 min · open for 5 min<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
+  // Setup: the detected window among the window's sensors, while it is on
   [p, root] = withDetection("/rooms/r1/edit");
-  p._edit.draft.window_detect = { enabled: false, drop: 1, window_min: 5, max_min: 30 };
+  html = root.innerHTML;
+  assert.match(html, /<span class="sn">Window detected<\/span><span class="src">Auto<\/span><b>Open<\/b>/);
+  assert.doesNotMatch(html, /data-field="window_detect\.enabled"/); // the option is under Configuration
+  p._setDraft("window_detect.enabled", false);
+  assert.doesNotMatch(root.innerHTML, /Window detected/);
+  // Configuration: the option, and how long it stays open once on
+  p._edit.tab = "config";
   p._render();
   html = root.innerHTML;
-  assert.match(html, /Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature/);
+  assert.match(html, /Auto-detect open windows[\s\S]*?1 °C within 5 minutes/);
   assert.match(html, /data-action="ed-set" data-field="window_detect\.enabled" data-value="true"/);
-  assert.doesNotMatch(html, /data-ed-field="window_detect\.drop"/);
+  assert.doesNotMatch(html, /data-ed-field="window_detect\.keep_min"/);
   p._setDraft("window_detect.enabled", true);
   html = root.innerHTML;
-  assert.match(html, /step="0\.1" value="1" data-ed-field="window_detect\.drop"/);
-  assert.match(html, /data-ed-field="window_detect\.window_min"/);
-  assert.match(html, /data-ed-field="window_detect\.max_min"/);
+  assert.match(html, /Keep a detected window open for/);
+  assert.match(html, /value="5" data-ed-field="window_detect\.keep_min"/);
+  assert.doesNotMatch(html, /window_detect\.(drop|window_min|max_min)/);
 });

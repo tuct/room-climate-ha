@@ -363,7 +363,7 @@ async def test_window_detected(
         area_id=area.id,
         purifiers=["fan.living"],
         sensors=temperature,
-        window_detect={"enabled": True, "drop": 1.0, "window_min": 5, "max_min": 30},
+        window_detect={"enabled": True, "keep_min": 5},
     )
     await _settle(hass)
     detected = hass.states.get("binary_sensor.living_room_window_detected")
@@ -386,9 +386,13 @@ async def test_window_detected(
     assert listed["state"]["window"]["detected"]["open"] is True
     assert listed["entities"]["window_detected"] == "binary_sensor.living_room_window_detected"
 
-    # warmer again: closed
+    # still open while it warms up, closed after 5 minutes
     await _later(hass, freezer, 3)
     hass.states.async_set("sensor.living_temperature", "20.6", TEMPERATURE)
+    await _settle(hass)
+    assert hass.states.get("binary_sensor.living_room_window_detected").state == "on"
+    await _later(hass, freezer, 2)
+    hass.states.async_set("sensor.living_temperature", "20.7", TEMPERATURE)
     await _settle(hass)
     assert hass.states.get("binary_sensor.living_room_window_detected").state == "off"
     assert hass.states.get("binary_sensor.living_room_window").state == "off"
