@@ -343,11 +343,18 @@ const SENSOR_LOOK = {
   aqi: { color: "var(--lv-accent-text)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
   temperature: { color: "var(--lv-temp)", icon: "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z" },
   humidity: { color: "var(--lv-hum)", icon: "M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z" },
-  pressure: { color: "var(--secondary-text-color)", icon: "M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4" },
+  pressure: { color: "var(--secondary-text-color)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
   co2: { color: "var(--lv-co2)", icon: "M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 0 9z" },
   voc: { color: "var(--lv-voc)", icon: "M4 9c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5M4 15c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5" },
   window: { color: "var(--secondary-text-color)", icon: "M5 4h14v16H5zM12 4v16M5 12h14" },
   presence: { color: "var(--secondary-text-color)", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0" },
+  // the devices' own readings
+  cadr: { color: "var(--lv-accent-text)", icon: "M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7" },
+  filter: { color: "var(--secondary-text-color)", icon: "M3 5h18l-7 8v6l-4 2v-8z" },
+  tank: { color: "var(--lv-hum)", icon: "M6 4h12v16H6zM6 13h12" },
+  target: { color: "var(--lv-hum)", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01" },
+  mist: { color: "var(--lv-hum)", icon: "M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z" },
+  valve: { color: "var(--lv-temp)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
 };
 // a sensor type's icon in its colour
 const sensorIcon = (type) => {
@@ -553,6 +560,21 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+
+// a reading as a small tile: its type's icon, the value with its unit under
+// it; below, its name with its air quality's dot (`dot`, 0-4) and an optional
+// last line (`range`). A word (an AQI) is shown smaller, never a number.
+const stile = (type, value, unit, label, { dot = null, range = null, title = "", off = false } = {}) => {
+  const word = typeof value === "string" && /[a-z]/i.test(value) && value !== "—";
+  return `<div class="stile${off ? " off" : ""}"${title ? ` title="${esc(title)}"` : ""}><span class="stile-top">${sensorIcon(
+    type,
+  )}<span class="stile-val${word ? " word" : ""}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span></span>
+    <span class="stile-nl"><span class="stile-lbl">${esc(label)}</span>${
+      dot != null ? `<i class="gd-dot q${dot}" title="${esc(airWord(dot))}"></i>` : ""
+    }</span>${range != null ? `<span class="stile-range">${esc(range)}</span>` : ""}</div>`;
+};
+// PM2.5's dot on the room cards: fixed cut-offs (12, 35, 55 µg/m³), not the room's own
+const pm25Dot = (v) => (v == null ? null : v < 12 ? 0 : v < 35 ? 1 : v < 55 ? 2 : 3);
 
 const icon = (name) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
@@ -1882,37 +1904,34 @@ class RoomClimatePanel extends HTMLElement {
       : this._usable(indexSt)
         ? aqiIndexLevel(indexSt.state)
         : null;
-    const stat = (key, label, dot) => {
+    const stat = (key, label, type, dot) => {
       const st = this._dstate(d, key);
       if (!st) return "";
       const ok = this._usable(st) && !offline;
-      const value = ok ? formatNumber(Math.round(parseFloat(st.state))) : "—";
-      const unit = ok ? st.attributes.unit_of_measurement || "" : "";
-      // the unit goes with the label, so the number always fits the tile
-      return `<div class="dc-stat"><div class="dc-val">${esc(value)}${
-        dot != null && ok ? `<span class="aqi-dot q${dot}" title="${esc(airWord(dot))}"></span>` : ""
-      }</div><div class="dc-label">${esc(label)}${unit ? ` ${esc(unit)}` : ""}</div></div>`;
+      // the AQI as its word and dot, never a number
+      const aqi = type === "aqi";
+      const value = !ok ? "—" : aqi ? airWord(dot) || "—" : formatNumber(Math.round(parseFloat(st.state)));
+      const unit = aqi ? "" : st.attributes.unit_of_measurement || "";
+      return stile(type, value, unit, label, { dot: ok && aqi ? dot : null, off: !ok });
     };
     const aqiKey = levelSt || d.controls?.["sensor.aqi"] ? "sensor.aqi" : "sensor.aqi_index";
     const stats = [
-      stat("sensor.pm25", "PM2.5"),
-      stat(aqiKey, "AQI", dotLevel),
-      stat("sensor.current_cadr", "CADR"),
-      stat("sensor.humidity", "Humidity"),
-      stat("number.humidity_target", "Target"),
+      stat("sensor.pm25", "PM2.5", "pm25"),
+      stat(aqiKey, "AQI", "aqi", dotLevel),
+      stat("sensor.current_cadr", "CADR", "cadr"),
+      stat("sensor.humidity", "Humidity", "humidity"),
+      stat("number.humidity_target", "Target", "target"),
     ];
     // a humidifier entity's own humidity and target, where no sensor or number has them
-    const humStat = (attr, label, unit) => {
+    const humStat = (attr, label, type) => {
       const value = Number(hum?.attributes?.[attr]);
       return Number.isFinite(value)
-        ? `<div class="dc-stat"><div class="dc-val">${esc(offline ? "—" : formatNumber(Math.round(value)))}</div><div class="dc-label">${esc(
-            label,
-          )}${unit}</div></div>`
+        ? stile(type, offline ? "—" : formatNumber(Math.round(value)), "%", label, { off: offline })
         : "";
     };
     if (hum) {
-      if (!stats[3]) stats[3] = humStat("current_humidity", "Humidity", " %");
-      if (!stats[4]) stats[4] = humStat("humidity", "Target", "");
+      if (!stats[3]) stats[3] = humStat("current_humidity", "Humidity", "humidity");
+      if (!stats[4]) stats[4] = humStat("humidity", "Target", "target");
     }
     const statsHtml = stats.join("");
     const powered = fan || hum;
@@ -1973,7 +1992,7 @@ class RoomClimatePanel extends HTMLElement {
         </div>
         ${power}
       </div>
-      ${statsHtml && !inRoom ? `<div class="dc-stats">${statsHtml}</div>` : ""}
+      ${statsHtml && !inRoom ? `<div class="stiles">${statsHtml}</div>` : ""}
       ${controls}
     </div>`;
   }
@@ -2066,17 +2085,15 @@ class RoomClimatePanel extends HTMLElement {
     const offline = this._thermoOffline(d, t);
     const status = this._thermoStatus(t, offline);
     const active = !offline && ["heating", "preheating", "cooling", "drying"].includes(t.action);
-    const stat = (value, label) =>
-      value == null || value === ""
-        ? ""
-        : `<div class="dc-stat"><div class="dc-val">${esc(offline ? "—" : value)}</div><div class="dc-label">${esc(label)}</div></div>`;
+    const stat = (value, label, type, unit) =>
+      value == null || value === "" ? "" : stile(type, offline ? "—" : value, unit, label, { off: offline });
     const deg = (v) => (v == null ? null : formatNumber(Math.round(v * 10) / 10));
     const valve = this._dstate(d, "sensor.valve_position");
     const stats = [
-      stat(deg(t.current), `Now ${t.unit}`),
-      stat(this._thermoTarget(t).replace(` ${t.unit}`, ""), `Target ${t.unit}`),
-      stat(t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "Humidity %"),
-      this._usable(valve) ? stat(formatNumber(Math.round(parseFloat(valve.state))), "Valve %") : "",
+      stat(deg(t.current), "Now", "temperature", t.unit),
+      stat(this._thermoTarget(t).replace(` ${t.unit}`, ""), "Target", "target", t.unit),
+      stat(t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "Humidity", "humidity", "%"),
+      this._usable(valve) ? stat(formatNumber(Math.round(parseFloat(valve.state))), "Valve", "valve", "%") : "",
     ].join("");
     const flags = [
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
@@ -2102,7 +2119,7 @@ class RoomClimatePanel extends HTMLElement {
           ${flags ? `<div class="dc-flags">${flags}</div>` : ""}
         </div>
       </div>
-      ${stats && !inRoom ? `<div class="dc-stats">${stats}</div>` : ""}
+      ${stats && !inRoom ? `<div class="stiles">${stats}</div>` : ""}
       ${extra ? `<div class="dc-controls">${extra}</div>` : ""}
     </div>`;
   }
@@ -2540,7 +2557,9 @@ class RoomClimatePanel extends HTMLElement {
         ? ""
         : this._hass?.states?.[v.sensors[0]]?.attributes?.unit_of_measurement || SENSOR_TYPE_INFO[type].unit;
     const range = v.sensors.length > 1 && v.min != null && v.max != null && v.min !== v.max ? `${round(v.min)}–${round(v.max)}` : "";
-    return { value: type === "aqi" && v.level != null ? airWord(v.level) : round(v.value), unit, range, v };
+    const min = v.min != null ? round(v.min) : "";
+    const max = v.max != null ? round(v.max) : "";
+    return { value: type === "aqi" && v.level != null ? airWord(v.level) : round(v.value), unit, range, min, max, v };
   }
 
   // how long ago: 12 min, 1 h 5 min
@@ -2613,9 +2632,9 @@ class RoomClimatePanel extends HTMLElement {
   _aqiBadge(aqi) {
     if (!aqi) return "";
     const cat = AQI_CATEGORIES[aqi.category] || AQI_CATEGORIES.good;
-    return `<span class="aqi-pill" title="Room AQI from ${esc(POLLUTANTS[aqi.main_pollutant] || "PM2.5")}, 10-minute average"><i style="background: ${
-      cat.color
-    }"></i>AQI <b>${esc(aqi.value)}</b> · ${esc(cat.label)}</span>`;
+    return `<span class="aqi-pill" title="AQI ${esc(aqi.value)} · from ${esc(
+      POLLUTANTS[aqi.main_pollutant] || "PM2.5",
+    )}, 10-minute average"><i style="background: ${cat.color}"></i>${esc(cat.label)}</span>`;
   }
 
   _roomCard(r) {
@@ -2635,9 +2654,11 @@ class RoomClimatePanel extends HTMLElement {
       .map((t) => [t, this._roomValue(r, t)])
       .filter(([, x]) => x)
       .slice(0, 3)
-      .map(
-        ([t, x]) => `<div class="rc-tile"><div class="gd-tv"><b>${esc(x.value)}</b><span>${esc(x.unit)}</span></div>
-          <div class="rc-tl">${esc([SENSOR_TYPE_INFO[t].label, x.range].filter(Boolean).join(" · "))}</div></div>`,
+      .map(([t, x]) =>
+        stile(t, x.value, x.unit, SENSOR_TYPE_INFO[t].label, {
+          dot: t === "pm25" ? pm25Dot(x.v.value) : null,
+          range: x.v.min != null && x.v.max != null && x.v.min !== x.v.max ? `min ${x.min} · max ${x.max}` : "",
+        }),
       )
       .join("");
     const air = r.purifiers.length
@@ -2668,27 +2689,6 @@ class RoomClimatePanel extends HTMLElement {
           <div class="rc-why"><span>${esc(this._heatLine(heat))}</span></div>
         </div>`
       : "";
-    const devices = [
-      ...(st.members || r.purifiers.map((m) => ({ entity_id: m }))).map((m) => {
-        const p = this._purifier(m.entity_id);
-        return [p?.title || this._friendly(m.entity_id), this._memberState(m.entity_id, m), m.in_control && r.enabled, p?.name];
-      }),
-      ...(hum.units || humidifiers.map((h) => ({ entity_id: h }))).map((u) => {
-        const info = this._humidifierInfo(u.entity_id);
-        return [info?.title || this._friendly(u.entity_id), this._unitState(u.entity_id, u), u.in_control && r.hum_enabled, info?.name];
-      }),
-      ...this._thermoMembers(r),
-    ]
-      .map(
-        ([name, state, active, device]) => `<div class="gc-member">${
-          device
-            ? `<a class="gc-mname" href="${esc(this._devicePath(device))}" data-action="navigate" data-path="${esc(
-                this._devicePath(device),
-              )}">${esc(name)}</a>`
-            : `<span class="gc-mname">${esc(name)}</span>`
-        }<span class="${active ? "accent" : "muted"}">${esc(state)}</span></div>`,
-      )
-      .join("");
     const noArea = r.area_id ? "" : `<span class="tag err">No area: pick one in the editor</span>`;
     return `<div class="card gcard">
       <div class="gc-head">
@@ -2701,9 +2701,8 @@ class RoomClimatePanel extends HTMLElement {
       </div>
       ${noArea}
       ${this._roomFlags(r)}
-      ${tiles ? `<div class="rc-tiles">${tiles}</div>` : ""}
+      ${tiles ? `<div class="stiles">${tiles}</div>` : ""}
       ${air}${humidity}${heating}
-      ${devices ? `<div class="gc-members">${devices}</div>` : ""}
       <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
         this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
       )}">Edit</button></div>
@@ -3073,7 +3072,7 @@ class RoomClimatePanel extends HTMLElement {
           }><path d="${look.icon}"></path></svg></span>
           <span class="st-name"><span class="st-nl"><span class="st-lbl">${esc(SENSOR_TYPE_INFO[t].label)}</span>${dot}</span>
             <span class="st-how">${esc(how)}</span><span class="st-range"${range ? ` title="${esc(range)}"` : ""}>${esc(range)}</span></span>
-          <span class="st-val${t === "temperature" || t === "humidity" ? "" : " below"}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
+          <span class="st-val below"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
         </button>`;
       })
       .join("");
@@ -3748,7 +3747,7 @@ class RoomClimatePanel extends HTMLElement {
           dot = `<i class="gd-dot q${q}" title="${esc(word)}"></i>`;
           unit = `${unit} · ${word}`;
         }
-        now = `<span class="nv${SENSOR_GROUPS.climate.includes(t) ? "" : " below"}"><span class="nvv">${dot}<b>${esc(
+        now = `<span class="nv below"><span class="nvv">${dot}<b>${esc(
           x.value,
         )}</b></span>${unit ? `<span class="nu">${esc(unit)}</span>` : ""}</span>`;
       }
@@ -4499,19 +4498,23 @@ class RoomClimatePanel extends HTMLElement {
     return this._setting(label, "", `<span class="readout">${esc(value)}</span>`);
   }
 
-  // a reading: whole numbers (a sensor's "783.0" is 783); `level`: the 1-4
-  // air quality level, shown as a word beside it
-  _tile(key, label, { level } = {}) {
+  // a reading as a tile: whole numbers (a sensor's "783.0" is 783), with the
+  // dot of its air quality (`level`, 0-4); `word`: the level's word in place
+  // of the number (an AQI)
+  _tile(key, label, type, { level, word = false } = {}) {
     const st = this._state(key);
     if (!st) return "";
     const ok = this._usable(st);
     const number = parseFloat(st.state);
-    const value = !ok ? "—" : Number.isFinite(number) ? formatNumber(Math.round(number)) : st.state;
-    const unit = ok ? st.attributes.unit_of_measurement || "" : "";
-    const badge = ok && level != null ? `<span class="aqi-badge q${level}">${esc(airWord(level))}</span>` : "";
-    return `<div class="tile"><div class="t-label">${esc(label)}</div><div class="t-val">${esc(value)}${
-      unit ? `<span class="unit">${esc(unit)}</span>` : ""
-    }${badge}</div></div>`;
+    const value = !ok
+      ? "—"
+      : word && level != null
+        ? airWord(level)
+        : Number.isFinite(number)
+          ? formatNumber(Math.round(number))
+          : st.state;
+    const unit = word ? "" : st.attributes.unit_of_measurement || "";
+    return stile(type, value, unit, label, { dot: ok ? (level ?? null) : null, off: !ok });
   }
 
   // `action`: a button on the right of the heading (the timer's Cancel)
@@ -4640,17 +4643,13 @@ class RoomClimatePanel extends HTMLElement {
           t.preset || "",
         ].filter(Boolean);
     const deg = (v) => formatNumber(Math.round(v * 10) / 10);
-    const tile = (label, value, unit) =>
-      value == null
-        ? ""
-        : `<div class="tile"><div class="t-label">${esc(label)}</div><div class="t-val">${esc(
-            offline ? "—" : value,
-          )}${unit && !offline ? `<span class="unit">${esc(unit)}</span>` : ""}</div></div>`;
+    const tile = (label, value, unit, type) =>
+      value == null ? "" : stile(type, offline ? "—" : value, unit, label, { off: offline });
     const tiles = [
-      tile("Temperature", t.current == null ? null : deg(t.current), t.unit),
-      tile("Target", target ? target.replace(` ${t.unit}`, "") : null, t.unit),
-      tile("Humidity", t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "%"),
-      this._tile("sensor.valve_position", "Valve"),
+      tile("Temperature", t.current == null ? null : deg(t.current), t.unit, "temperature"),
+      tile("Target", target ? target.replace(` ${t.unit}`, "") : null, t.unit, "target"),
+      tile("Humidity", t.humidity == null ? null : formatNumber(Math.round(t.humidity)), "%", "humidity"),
+      this._tile("sensor.valve_position", "Valve", "valve"),
     ].join("");
     return `<div class="card hero">
       <div class="hero-main">
@@ -5400,9 +5399,7 @@ class RoomClimatePanel extends HTMLElement {
     const hum = this._state("humidifier.humidifier");
     const value = Number(hum?.attributes?.current_humidity);
     if (!hum || !Number.isFinite(value)) return "";
-    return `<div class="tile"><div class="t-label">Humidity</div><div class="t-val">${esc(
-      formatNumber(Math.round(value)),
-    )}<span class="unit">%</span></div></div>`;
+    return stile("humidity", formatNumber(Math.round(value)), "%", "Humidity");
   }
 
   // the hero's controls from a humidifier entity (a mapped humidifier with no fan
@@ -5518,21 +5515,23 @@ class RoomClimatePanel extends HTMLElement {
     const level = this._usable(levelSt) ? aqiLevel(levelSt.state) : null;
     const tvocLevelSt = this._state("sensor.tvoc_level");
     const tvocLevel = this._usable(tvocLevelSt) ? aqiLevel(tvocLevelSt.state) : null;
+    const indexSt = this._state("sensor.aqi_index");
+    const indexLevel = this._usable(indexSt) ? aqiIndexLevel(indexSt.state) : null;
     const tiles = [
-      this._tile("sensor.pm25", "PM2.5"),
-      this._tile("sensor.pm1_0", "PM1.0"),
-      this._tile("sensor.pm10", "PM10"),
-      // the 1-4 level on every model, with its word; the Eleva also has its 0-500 index
-      this._tile("sensor.aqi", "AQI", { level }),
-      this._tile("sensor.aqi_index", "AQI index"),
+      this._tile("sensor.pm25", "PM2.5", "pm25"),
+      this._tile("sensor.pm1_0", "PM1.0", "pm1"),
+      this._tile("sensor.pm10", "PM10", "pm10"),
+      // the 1-4 level on every model, as its word and dot; the Eleva also has its 0-500 index
+      this._tile("sensor.aqi", "Air quality", "aqi", { level, word: true }),
+      this._tile("sensor.aqi_index", "AQI index", "aqi", { level: indexLevel, word: true }),
       // the Vital Pet Pro's TVOC, 1-500 without a unit, with its 1-4 level
-      this._tile("sensor.tvoc", "TVOC", { level: tvocLevel }),
-      this._tile("sensor.current_cadr", "CADR now"),
-      this._tile("sensor.humidity", "Humidity"),
+      this._tile("sensor.tvoc", "TVOC", "voc", { level: tvocLevel }),
+      this._tile("sensor.current_cadr", "CADR now", "cadr"),
+      this._tile("sensor.humidity", "Humidity", "humidity"),
       // a mapped humidifier without a humidity sensor: its humidifier entity's
       this._state("sensor.humidity") ? "" : this._humidityTile(),
-      this._tile("sensor.temperature", "Temperature"),
-      this._tile("sensor.mist_level", "Mist now"),
+      this._tile("sensor.temperature", "Temperature", "temperature"),
+      this._tile("sensor.mist_level", "Mist now", "mist"),
     ].join("");
     let controls = "";
     if (fan) {
@@ -6856,23 +6855,10 @@ select:disabled { opacity: 0.6; }
 .mode-select { margin-left: auto; height: 36px; min-width: 100px; padding: 0 10px 0 14px; border-radius: 18px;
   font-weight: 500; font-size: 13px; background: var(--card-background-color, #fff); cursor: pointer; }
 .mode-select:hover:not(:disabled) { border-color: var(--primary-color); }
-.dc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.dc-stat { padding: 10px 12px; border-radius: 10px; background: var(--lv-tile); min-width: 0; }
-.dc-val { display: flex; align-items: center; gap: 6px; font-size: 20px; font-weight: 500;
-  font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
-.dcard.offline .dc-val { color: var(--secondary-text-color); }
-.dc-label { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aqi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .aqi-dot.q0 { background: var(--lv-q0); } .aqi-dot.q1 { background: var(--lv-q1); }
 .aqi-dot.q2 { background: var(--lv-q2); } .aqi-dot.q3 { background: var(--lv-q3); }
 .aqi-dot.q4 { background: var(--lv-q4); }
-.aqi-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-left: 8px;
-  border-radius: 11px; font-size: 12px; font-weight: 500; vertical-align: middle; }
-.aqi-badge.q0 { background: var(--lv-q0-bg); color: var(--lv-q0-fg); }
-.aqi-badge.q1 { background: var(--lv-q1-bg); color: var(--lv-q1-fg); }
-.aqi-badge.q2 { background: var(--lv-q2-bg); color: var(--lv-q2-fg); }
-.aqi-badge.q3 { background: var(--lv-q3-bg); color: var(--lv-q3-fg); }
-.aqi-badge.q4 { background: var(--lv-q4-bg); color: var(--lv-q4-fg); }
 
 /* --- device page --- */
 .toolbar .back { margin-left: -8px; }
@@ -6901,10 +6887,6 @@ select:disabled { opacity: 0.6; }
 .power.small.on { box-shadow: none; }
 .power:disabled { opacity: 0.45; cursor: default; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; flex: 1 1 420px; }
-.tile { padding: 12px 14px; border-radius: 10px; background: var(--lv-tile); min-width: 0; }
-.t-val { font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
-.t-val .unit { font-size: 13px; font-weight: 400; color: var(--secondary-text-color); margin-left: 4px; }
-.t-label { font-size: 12px; color: var(--secondary-text-color); }
 .hero .setting { padding: 16px 0 0; margin-top: 16px; border-top: 1px solid var(--divider-color); }
 
 /* segmented buttons: a track with the picked one raised */
@@ -7106,14 +7088,25 @@ details.section[open] > summary { padding-bottom: 8px; }
 .aqi-pill i.q0 { background: var(--lv-q0); } .aqi-pill i.q1 { background: var(--lv-q1); }
 .aqi-pill i.q2 { background: var(--lv-q2); } .aqi-pill i.q3 { background: var(--lv-q3); }
 .aqi-pill i.q4 { background: var(--lv-q4); }
-.rc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 9px 10px; border: 1px solid var(--divider-color);
+  border-radius: 10px; background: var(--card-background-color); }
+.stile-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; height: 26px; margin-bottom: 3px; }
+.stile .st-ico { width: 26px; height: 26px; }
+.stile-val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; line-height: 1; white-space: nowrap; }
+.stile-val b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stile-val.word b { padding-top: 4px; font-size: 15px; font-weight: 600; }
+.stile-val sup { font-size: 9px; color: var(--secondary-text-color); line-height: 1.2; }
+.stile.off .stile-val b { color: var(--disabled-text-color, var(--secondary-text-color)); }
+.stile-nl { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; font-weight: 500; }
+.stile-lbl { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stile-nl .gd-dot { width: 7px; height: 7px; }
+.stile-range { min-height: 12px; font-size: 10px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .rc-flags { display: flex; flex-wrap: wrap; gap: 6px; }
 .rc-flags .chip { padding: 2px 10px; }
-.rc-tile { background: var(--lv-track); border-radius: 10px; padding: 9px 12px; min-width: 0; }
-.rc-tile .gd-tv b { font-size: 20px; }
 .gcard > .tag { align-self: flex-start; }
 .groups.rooms { align-items: start; }
-.rc-tl { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-sec { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .rc-sec.rc-line { padding-top: 12px; border-top: 1px solid var(--divider-color); }
 .rc-sh { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch;
@@ -7142,10 +7135,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .now-title.now-sep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--divider-color); }
 .gc-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .gc-mode .hint { margin: 0; }
-.gc-member { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0;
-  border-top: 1px solid var(--divider-color); font-size: 14px; }
-.gc-mname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gc-member > span:last-child { white-space: nowrap; }
 .accent { color: var(--lv-accent-text); font-weight: 500; }
 .gc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gc-foot .btn { margin-left: auto; }

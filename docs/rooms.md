@@ -135,6 +135,11 @@ editor), then the room takes it back.
 
 ## The page and the editor
 
+On the *Rooms* tab each room is a card: its AQI (the dot and category, the
+number on hover), three tiles (temperature, humidity, and PM2.5 or pressure,
+with min and max), its two modes and *Edit*. PM2.5's dot there uses fixed
+cut-offs, 12, 35 and 55 µg/m³.
+
 A room's page starts with three cards, each with its value large:
 
 * **Temperature:** with the heating's state, the main thermostat's target and

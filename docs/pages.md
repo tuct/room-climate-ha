@@ -12,8 +12,8 @@ Every purifier as a card, for using them. A line on top counts the purifiers
 running, off and offline, and names the one with the worst air. Each card has a
 small photo of the model (from tuct/levoit; an outline drawing while it loads
 or where there is none), an air quality dot, power, the mode and the speed,
-PM2.5, AQI (the level 1–4 and its word, *1 Very good* to *4 Bad*) and the
-current CADR, the filter left, and the time left when a timer runs. Chips under
+PM2.5, the AQI (its word and dot, *Very good* to *Bad*, never the number) and
+the current CADR, the filter left, and the time left when a timer runs. Chips under
 the model show an update that is out (for our firmware it opens Levoit
 ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
 where a device comes from when it is not ours (*VeSync*, *Xiaomi*, or
@@ -57,9 +57,11 @@ See [Other devices](mapping.md).
 
 ## Device page
 
-On top, power, mode and speed with PM2.5, AQI and CADR (the Eleva 300X also
-shows its AQI index, 0–500; the Vital Pet Pro its TVOC, 1–500 without a unit,
-with its level 1–4). Below, the **history** of the last 12 hours, 24
+On top, power, mode and speed with PM2.5, the air quality (its word and
+dot) and CADR (the Eleva 300X also its AQI index, as a word; the Vital Pet
+Pro its TVOC, 1–500 without a unit, with its level's dot). Every reading is
+a small tile, here and on the cards: the type's icon, the value with its
+unit under it, the name with its dot. Below, the **history** of the last 12 hours, 24
 hours, 7 days or 30 days from Home Assistant's statistics, in one chart: PM2.5 as an area
 (left axis), CADR as a dashed line (right axis) and the air quality level as a
 coloured band under it; the legend chips switch each one on and off. A
