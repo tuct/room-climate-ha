@@ -7069,6 +7069,12 @@ select:disabled { opacity: 0.6; }
 .mode-select { margin-left: auto; height: 36px; min-width: 100px; padding: 0 10px 0 14px; border-radius: 18px;
   font-weight: 500; font-size: 13px; background: var(--card-background-color, #fff); cursor: pointer; }
 .mode-select:hover:not(:disabled) { border-color: var(--primary-color); }
+/* a device card's controls: a size below the page's */
+.dc-controls .segs { padding: 2px; }
+.dc-controls .seg.sm { height: 28px; font-size: 12px; padding: 0 9px; min-width: 28px; border-radius: 14px; }
+.dc-controls .mode-select { height: 32px; min-width: 92px; padding: 0 8px 0 12px; font-size: 12px; border-radius: 16px; }
+.dcard .power.small { width: 40px; height: 40px; }
+.dcard .power.small svg { width: 20px; height: 20px; }
 .aqi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .aqi-dot.q0 { background: var(--lv-q0); } .aqi-dot.q1 { background: var(--lv-q1); }
 .aqi-dot.q2 { background: var(--lv-q2); } .aqi-dot.q3 { background: var(--lv-q3); }
