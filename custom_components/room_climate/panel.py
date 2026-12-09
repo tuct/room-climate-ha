@@ -51,8 +51,8 @@ async def _async_serve_frontend(hass: HomeAssistant) -> None:
     hass.data[_STATIC_REGISTERED] = True
 
 
-async def _async_file_url(hass: HomeAssistant, name: str) -> str:
-    """A frontend file's URL, new whenever the file is.
+async def _async_file_version(hass: HomeAssistant, name: str) -> str:
+    """A frontend file's build: the version and its content's hash.
 
     The version alone stays the same between builds of one version (a branch
     installed again, a beta), and browsers keep the old file; its content's
@@ -60,7 +60,12 @@ async def _async_file_url(hass: HomeAssistant, name: str) -> str:
     """
     version = (await async_get_integration(hass, DOMAIN)).version
     data = await hass.async_add_executor_job((FRONTEND_DIR / name).read_bytes)
-    return f"{STATIC_URL}/{name}?v={version}-{hashlib.sha256(data).hexdigest()[:10]}"
+    return f"{version}-{hashlib.sha256(data).hexdigest()[:10]}"
+
+
+async def _async_file_url(hass: HomeAssistant, name: str) -> str:
+    """A frontend file's URL, new whenever the file is."""
+    return f"{STATIC_URL}/{name}?v={await _async_file_version(hass, name)}"
 
 
 async def async_register_cards(hass: HomeAssistant) -> None:
@@ -88,16 +93,17 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     if frontend.async_panel_exists(hass, PANEL_URL_PATH):
         return
     await _async_serve_frontend(hass)
-    version = (await async_get_integration(hass, DOMAIN)).version
+    # the build the page should run, as in its URL: an older one offers a reload
+    version = await _async_file_version(hass, PANEL_FILE)
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_URL_PATH,
         webcomponent_name=PANEL_COMPONENT,
         sidebar_title="Room Climate",
         sidebar_icon="mdi:air-purifier",
-        module_url=await _async_file_url(hass, PANEL_FILE),
+        module_url=f"{STATIC_URL}/{PANEL_FILE}?v={version}",
         require_admin=True,
-        config={"version": str(version)},
+        config={"version": version},
     )
 
 

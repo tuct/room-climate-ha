@@ -7,6 +7,13 @@
 // defines the page element once per session, so after an update the old code
 // keeps running until the page is reloaded; the page then says so.
 const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null;
+// the page runs an older build: the versions, without their hash (0.3.0-1a2b3c4d5e)
+const updatedText = (now, loaded) => {
+  const base = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+  return base(now) === base(loaded)
+    ? `Room Climate was updated; this page still runs the earlier build of ${base(loaded)}.`
+    : `Room Climate was updated to ${base(now)}; this page still runs ${base(loaded)}.`;
+};
 
 
 const ICONS = {
@@ -1786,9 +1793,7 @@ class RoomClimatePanel extends HTMLElement {
       <div class="content">
         ${
           version && LOADED_VERSION && version !== LOADED_VERSION
-            ? `<div class="notice">Room Climate was updated to ${esc(version)}; this page still runs ${esc(
-                LOADED_VERSION,
-              )}. <button class="btn primary" data-action="reload">Reload this page</button></div>`
+            ? `<div class="notice">${esc(updatedText(version, LOADED_VERSION))} <button class="btn primary" data-action="reload">Reload this page</button></div>`
             : ""
         }
         ${tabs}
