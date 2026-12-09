@@ -165,7 +165,15 @@ A room's page starts with three cards, each with its value large:
 * **Humidity:** with the humidifiers' level, their mode and the target.
 * **Air quality:** the Room AQI's word on its segments (five calculated,
   four from the AQI index), what rates it (*Room AQI · calculated* or *AQI
-  index*), the purifiers' level and their mode.
+  index*), the purifiers' level and their mode, and beside them the room's
+  PM2.5 if it has a PM2.5 sensor.
+
+While a value changes fast, an arrow up or down shows it, and hovering it gives
+the change (*Rising fast: +0.8 °C in 15 min*): under the unit for the
+temperature (0.5 °C within 15 minutes) and the humidity (5 % within 15
+minutes), and before the AQI's word for PM2.5 (a quarter of its value and at
+least 5 µg/m³ within 10 minutes; red rising, green falling). It goes once the
+change is more than those minutes ago.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the

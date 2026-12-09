@@ -48,6 +48,7 @@ from custom_components.room_climate.rooms_logic import (
     RoomSensor,
     Smoother,
     Thermo,
+    TrendTracker,
     WindowDetect,
     WindowDetector,
     WindowState,
@@ -949,3 +950,38 @@ def test_room_heating() -> None:
 def test_voc_by_name(device_class, names, voc):
     """A VOC index without a VOC device class, by its names; not a level made from it."""
     assert voc_by_name(device_class, *names) is voc
+
+
+def test_trend_rises_and_settles():
+    """0.5 °C up within 15 min rises fast, until the low is out of those minutes."""
+    t = TrendTracker()
+    assert t.step({"temperature": 21.0}, 0) == {}
+    assert t.step({"temperature": 21.4}, 300) == {}
+    up = t.step({"temperature": 21.8}, 600)["temperature"]
+    assert (up.change, up.minutes) == (0.8, 10)
+    # steady: still within 15 min of the low
+    assert t.step({"temperature": 21.8}, 840)["temperature"].change == 0.8
+    # the low out of the 15 minutes: the value at their start is 21.4
+    assert t.step({"temperature": 21.8}, 1260) == {}
+
+
+def test_trend_falls_and_needs_both_for_pm25():
+    """Humidity falls fast; PM2.5 needs 5 µg/m³ and a quarter of its value."""
+    t = TrendTracker()
+    t.step({"humidity": 60.0, "pm25": 40.0}, 0)
+    trends = t.step({"humidity": 54.0, "pm25": 46.0}, 120)
+    assert (trends["humidity"].change, trends["humidity"].minutes) == (-6.0, 2)
+    assert "pm25" not in trends  # +6 is less than a quarter of 40
+    assert t.step({"humidity": 54.0, "pm25": 52.0}, 180)["pm25"].change == 12.0
+    t2 = TrendTracker()
+    t2.step({"pm25": 4.0}, 0)
+    assert t2.step({"pm25": 8.0}, 60) == {}  # +4: twice its value, but under 5
+    assert t2.step({"pm25": 9.0}, 120)["pm25"].change == 5.0
+
+
+def test_trend_forgets_a_missing_value():
+    """Without a value its minutes start over."""
+    t = TrendTracker()
+    t.step({"temperature": 20.0}, 0)
+    t.step({}, 60)
+    assert t.step({"temperature": 21.0}, 120) == {}

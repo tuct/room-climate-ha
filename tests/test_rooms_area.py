@@ -384,6 +384,8 @@ async def test_window_detected(
     msg = await _call(client, {"type": "room_climate/rooms/list"})
     (listed,) = msg["result"]["rooms"]
     assert listed["state"]["window"]["detected"]["open"] is True
+    # the room page's arrow: the temperature falling fast
+    assert listed["state"]["values"]["temperature"]["trend"]["change"] == -1.2
     assert listed["entities"]["window_detected"] == "binary_sensor.living_room_window_detected"
 
     # colder still: open; warmer again: closed

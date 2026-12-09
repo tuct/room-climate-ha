@@ -10,6 +10,9 @@ const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null
 
 
 const ICONS = {
+  // mdi:arrow-up, mdi:arrow-down: a value changing fast
+  arrowUp: "M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z",
+  arrowDown: "M11,4H13V16L18.5,10.5L19.92,11.92L12,19.84L4.08,11.92L5.5,10.5L11,16V4Z",
   list: "M5,9.5L7.5,14H2.5L5,9.5M3,4H7V8H3V4M5,20A2,2 0 0,0 7,18A2,2 0 0,0 5,16A2,2 0 0,0 3,18A2,2 0 0,0 5,20M9,5V7H21V5H9M9,19H21V17H9V19M9,14H21V12H9V14Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
   // mdi:information-outline
@@ -2681,6 +2684,21 @@ class RoomClimatePanel extends HTMLElement {
     return chips.length ? `<div class="rc-flags">${chips.join("")}</div>` : "";
   }
 
+  // a value changing fast, on the room's page only: an arrow up or down, the
+  // change on hover (Rising fast: +0.8 °C in 15 min)
+  _trendArrow(r, type) {
+    const t = r.state?.values?.[type]?.trend;
+    if (!t?.change) return "";
+    const up = t.change > 0;
+    const unit = type === "pm25" ? "µg/m³" : this._roomValue(r, type)?.unit || SENSOR_TYPE_INFO[type].unit;
+    const text = `${up ? "Rising" : "Falling"} fast: ${type === "pm25" ? "PM2.5 " : ""}${up ? "+" : "−"}${formatNumber(
+      Math.abs(t.change),
+    )} ${unit} in ${t.minutes} min`;
+    return `<span class="rt-trend t-${type} ${up ? "up" : "down"}" role="img" aria-label="${esc(text)}" title="${esc(
+      text,
+    )}">${icon(up ? "arrowUp" : "arrowDown")}</span>`;
+  }
+
   // where the room's AQI comes from (Room AQI from): calculated from its
   // particles or its AQI index; the other one while it has no value of that
   _aqiSourceOf(r) {
@@ -2840,8 +2858,11 @@ class RoomClimatePanel extends HTMLElement {
   _roomTop(r) {
     const st = r.state || {};
     const humidifiers = r.humidifiers || [];
-    const big = (x) =>
-      `<span class="rt-val"><b>${esc(x ? x.value : "—")}</b>${x?.unit ? `<span>${esc(x.unit)}</span>` : ""}</span>`;
+    // the value, with its unit and under it an arrow while it changes fast
+    const big = (x, trend = "") =>
+      `<span class="rt-val"><b>${esc(x ? x.value : "—")}</b>${
+        x?.unit || trend ? `<span class="rt-unit">${x?.unit ? `<span>${esc(x.unit)}</span>` : ""}${trend}</span>` : ""
+      }</span>`;
     // where a value comes from: 21.9–24 · 2 sensors, or the one sensor's device
     const from = (type) => {
       const v = st.values?.[type];
@@ -2851,10 +2872,10 @@ class RoomClimatePanel extends HTMLElement {
         .filter(Boolean)
         .join(" · ");
     };
-    const row = (ico, color, title, sub, why = "") =>
+    const row = (ico, color, title, sub, why = "", end = "") =>
       `<div class="rt-row"><span class="rt-ico c-${color}" aria-hidden="true">${icon(ico)}</span><span class="rt-state"${
         why ? ` title="${esc(why)}"` : ""
-      }>${esc(title)}<span class="rt-sub">${sub}</span></span></div>`;
+      }>${esc(title)}<span class="rt-sub">${sub}</span></span>${end}</div>`;
     const card = (label, value, body, ctl) => `<section class="card rt-card" aria-label="${esc(label)}">
         <h2>${esc(label)}</h2>${value}
         ${body}
@@ -2908,7 +2929,7 @@ class RoomClimatePanel extends HTMLElement {
             this._heatLine(heat),
           )
         : row("thermometer", "temp", "Sensors", esc(from("temperature")));
-      cards.push(card("Temperature", big(temp), body, ctl.join("")));
+      cards.push(card("Temperature", big(temp, this._trendArrow(r, "temperature")), body, ctl.join("")));
     }
 
     const humidity = this._roomValue(r, "humidity");
@@ -2927,7 +2948,7 @@ class RoomClimatePanel extends HTMLElement {
       const ctl = humidifiers.length
         ? `${this._humSegs(r, true)}${mode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""}`
         : "";
-      cards.push(card("Humidity", big(humidity), body, ctl));
+      cards.push(card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl));
     }
 
     const quality = st.air_quality;
@@ -2942,9 +2963,17 @@ class RoomClimatePanel extends HTMLElement {
       const word = a ? a.word : "No air value";
       const value = `<span class="rt-aq"><span class="rt-segs" role="img" aria-label="${esc(
         a ? `Room AQI ${word}, ${a.level + 1} of ${colors.length}` : word,
-      )}">${segs}</span><span class="rt-word">${
-        a ? `<i class="gd-dot" style="background: ${a.color}"></i>` : ""
-      }${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
+      )}" title="${esc(a ? `${a.title} (Room AQI from, in the editor)` : word)}">${segs}</span><span class="rt-word">${this._trendArrow(
+        r,
+        "pm25",
+      )}${a ? `<i class="gd-dot" style="background: ${a.color}"></i>` : ""}${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
+      // the room's PM2.5 beside its purifiers, like a sensor tile without its icon
+      const pm = this._roomValue(r, "pm25");
+      const pmBox = r.sensors.some((x) => x.type === "pm25")
+        ? `<span class="rt-pm" title="${esc(`The room's PM2.5 · ${from("pm25")}`)}"><span class="rt-pm-l">PM2.5</span><span class="rt-pm-v"><b>${esc(
+            pm ? pm.value : "—",
+          )}</b><small>${esc(pm?.unit || SENSOR_TYPE_INFO.pm25.unit)}</small></span></span>`
+        : "";
       const mode = this._aqMode(r);
       const body = r.purifiers.length
         ? row(
@@ -2953,8 +2982,9 @@ class RoomClimatePanel extends HTMLElement {
             r.purifiers.length > 1 ? "Purifiers" : "Purifier",
             this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds),
             mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
+            pmBox,
           )
-        : row("purifier", "air", "Sensors", "No purifier in this room");
+        : row("purifier", "air", "Sensors", "No purifier in this room", "", pmBox);
       cards.push(card("Air quality", value, body, r.purifiers.length ? this._aqSegs(r, true) : ""));
     }
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
@@ -7583,7 +7613,18 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rt-card h2 { font-size: 14px; line-height: 20px; }
 .rt-val { position: absolute; top: 14px; right: 20px; display: flex; align-items: flex-start; gap: 3px; line-height: 1; }
 .rt-val b { font-size: 46px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.rt-val span { font-size: 18px; font-weight: 500; color: var(--secondary-text-color); margin-top: 5px; }
+.rt-unit { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 5px; }
+.rt-unit > span { font-size: 18px; font-weight: 500; color: var(--secondary-text-color); }
+.rt-trend { display: inline-flex; flex: none; }
+.rt-trend svg { width: 20px; height: 20px; }
+.rt-word .rt-trend svg { width: 16px; height: 16px; }
+.rt-trend.t-temperature { color: var(--lv-temp); } .rt-trend.t-humidity { color: var(--lv-hum); }
+.rt-trend.t-pm25.up { color: var(--lv-q3); } .rt-trend.t-pm25.down { color: var(--lv-q0); }
+.rt-pm { margin-left: auto; align-self: flex-start; display: flex; align-items: flex-start; gap: 10px; line-height: 1; }
+.rt-pm-l { font-size: 12px; color: var(--secondary-text-color); padding-top: 2px; }
+.rt-pm-v { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; white-space: nowrap; }
+.rt-pm-v b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rt-pm-v small { font-size: 10px; color: var(--secondary-text-color); }
 .rt-aq { position: absolute; top: 16px; right: 20px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .rt-segs { display: flex; gap: 3px; }
 .rt-segs i { width: 18px; height: 6px; border-radius: 2px; }

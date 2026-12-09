@@ -96,6 +96,13 @@ WINDOW_DROP_MIN = 5
 WINDOW_RISE = 0.3
 WINDOW_FALL = 0.1
 WINDOW_STABLE_MIN = 5
+# a value changing fast, shown on the room's page: per type the minutes it
+# looks back, the change it takes, and for PM2.5 also a share of its value
+TRENDS: dict[str, tuple[int, float, float]] = {
+    TEMPERATURE: (15, 0.5, 0.0),
+    HUMIDITY: (15, 5.0, 0.0),
+    PM25: (10, 5.0, 0.25),
+}
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -1307,6 +1314,57 @@ def with_detected(window: WindowState, detected: DetectedWindow | None) -> Windo
         return window if window.open is not None else WindowState(False)
     since = min(s for s in (window.since, detected.since) if s is not None)
     return WindowState(True, (*window.sensors, DETECTED), since)
+
+
+# ---- a value changing fast (shown only) ----
+
+
+@dataclass(frozen=True)
+class Trend:
+    """A value changing fast: by how much, over how many minutes."""
+
+    change: float  # up from its lowest (> 0) or down from its highest (< 0)
+    minutes: int
+
+
+class TrendTracker:
+    """The room's values that change fast (TRENDS), from their last minutes.
+
+    A value rises fast once it is the change above its lowest of its last
+    minutes (and for PM2.5 also the share of that lowest), and falls fast once
+    it is that far below its highest. It settles once that is out of the
+    minutes it looks back.
+    """
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._samples: dict[str, deque[tuple[float, float]]] = {t: deque() for t in TRENDS}
+
+    def step(self, values: Mapping[str, float | None], now: float) -> dict[str, Trend]:
+        """The values changing fast now, with the room's values."""
+        trends: dict[str, Trend] = {}
+        for kind, (minutes, change, share) in TRENDS.items():
+            samples = self._samples[kind]
+            value = values.get(kind)
+            if value is None:
+                samples.clear()
+                continue
+            if not samples or samples[-1][1] != value:
+                samples.append((now, value))
+            start = now - minutes * 60
+            # the one before the start holds the value at the start
+            while len(samples) > 1 and samples[1][0] <= start:
+                samples.popleft()
+            low = min(samples, key=lambda s: s[1])
+            high = max(samples, key=lambda s: s[1])
+            rise, fall = value - low[1], high[1] - value
+            up = rise >= fall
+            amount, base, at = (rise, low[1], low[0]) if up else (fall, high[1], high[0])
+            if amount < change - 1e-9 or amount < share * base - 1e-9:
+                continue
+            ago = min(minutes, max(1, math.ceil((now - max(at, start)) / 60)))
+            trends[kind] = Trend(round(amount if up else -amount, 1), ago)
+        return trends
 
 
 # ---- heating (shown only) ----
