@@ -2813,9 +2813,11 @@ class RoomClimatePanel extends HTMLElement {
       .join("");
   }
 
-  // the words for the room's window detection: "temperature drop + CO₂ drop"
+  // the words for the room's window detection: "temperature drop", "CO₂ drop"
+  // or "temperature + CO₂ drop"
   _detectWords(r) {
-    return DETECT_SOURCES.filter((src) => detectOn(r.window_detect, src)).map((src) => src.word);
+    const on = DETECT_SOURCES.filter((src) => detectOn(r.window_detect, src));
+    return on.length > 1 ? ["temperature + CO₂ drop"] : on.map((src) => src.word);
   }
 
   // the room card's chips: an open window, an open door, and presence
@@ -4127,7 +4129,10 @@ class RoomClimatePanel extends HTMLElement {
     // them in one click; its doors are offered, to add as a door or a window
     const areaAll = this._sensorPool().area.filter((s) => BINARY_TYPES.includes(s.type));
     const areaBinary = areaAll.filter((s) => s.picked !== false);
-    const areaDoors = areaAll.filter((s) => s.picked === false);
+    // its doors (not any other opening, such as a device's lid)
+    const areaDoors = areaAll.filter(
+      (s) => s.picked === false && this._hass?.states?.[s.entity_id]?.attributes?.device_class !== "opening",
+    );
     const where = esc(this._areaName(d.area_id) || "the area");
     const binaryHint =
       (areaBinary.length

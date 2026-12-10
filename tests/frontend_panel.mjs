@@ -632,7 +632,9 @@ test("windows, doors and presence in the editor: their rows, the hold, the area'
   p._edit.suggested = [
     { entity_id: "binary_sensor.living_window", type: "window", picked: true },
     { entity_id: "binary_sensor.balcony_door", type: "door", picked: false },
+    { entity_id: "binary_sensor.purifier_lid", type: "door", picked: false },
   ];
+  p._hass.states["binary_sensor.purifier_lid"] = { entity_id: "binary_sensor.purifier_lid", state: "off", attributes: { device_class: "opening", friendly_name: "Purifier lid" } };
   p._hass.states["binary_sensor.living_window"] = { entity_id: "binary_sensor.living_window", state: "off", attributes: { device_class: "window", friendly_name: "Living window" } };
   p._hass.states["binary_sensor.balcony_door"] = { entity_id: "binary_sensor.balcony_door", state: "off", attributes: { device_class: "door", friendly_name: "Balcony door" } };
   p._render();
@@ -643,6 +645,7 @@ test("windows, doors and presence in the editor: their rows, the hold, the area'
   assert.match(html, /data-ed-field="presence_hold_min"/);
   assert.doesNotMatch(html, /data-combine="window"/);
   assert.match(html, /In Living room: Living window <button class="btn text" data-action="ed-add-area-binary">Add it</);
+  // its doors, not another opening (a device's lid): that one is in Add sensor only
   assert.match(html, /Also in Living room: Balcony door\. Not added by itself: add it under Add sensor, as a door or a window\./);
   p._schedulePreview = () => {};
   await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-area-binary" } } : null) } });
