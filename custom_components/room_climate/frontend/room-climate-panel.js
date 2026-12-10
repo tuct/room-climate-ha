@@ -149,6 +149,34 @@ const HVAC_ACTIONS = {
 };
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
+// the room chart's heating strip: what the main thermostat did
+const HEAT_BANDS = ["heating", "preheating", "idle", "cooling", "off"];
+// a climate entity's attribute over time, from its state history: held from
+// one change to the next and read at every step, as the statistics are; nothing
+// while it is unavailable (a gap), its hvac action "off" while it is off
+const attrHistory = (rows, attr, start, end, step) => {
+  const changes = (rows || [])
+    .map((row) => {
+      // the compressed rows: seconds in lu; else an ISO time
+      const at = row.lu != null ? row.lu * 1000 : Date.parse(row.last_updated);
+      const state = row.s ?? row.state;
+      const a = row.a ?? row.attributes ?? {};
+      let v = a[attr];
+      if (state === "unavailable" || state === "unknown") v = null;
+      else if (attr === "hvac_action" && state === "off") v = "off";
+      return [at, v ?? null];
+    })
+    .filter(([t]) => Number.isFinite(t))
+    .sort((x, y) => x[0] - y[0]);
+  const points = [];
+  let i = -1;
+  for (let t = Math.ceil(start / step) * step; t <= end; t += step) {
+    while (i + 1 < changes.length && changes[i + 1][0] <= t) i++;
+    const v = i >= 0 ? changes[i][1] : null;
+    if (v != null && v !== "") points.push([t, v]);
+  }
+  return points;
+};
 // a thermostat's drawing: an A/C unit or a valve
 const thermoShape = (d) => (d?.options?.type === "ac" || d?.type === "ac" ? "ac" : "thermostat");
 // whether a climate entity reports what was sent
@@ -6524,6 +6552,16 @@ class RoomClimatePanel extends HTMLElement {
       // the target as it is now: a target has no history of its own
       if (entities.humidity && (r.humidifiers || []).length && this._humMode(r) === "auto")
         series.push({ key: "target", title: "Target", color: "hum", axis: "right", group: "climate", constant: r.hum_target, unit: "%" });
+      // the main thermostat: its target with the temperature, and a strip of
+      // whether it heated, from its own history (its attributes have no statistics)
+      const climate = this._thermoInfo(r?.thermostat)?.climate;
+      if (climate && entities.temperature)
+        series.push(
+          { key: "heat_target", title: "Heating target", color: "temp", axis: "left", dashed: true, group: "climate",
+            entity: climate, attr: "temperature", data: `${climate}|temperature` },
+          { key: "heat_action", title: "Heating", band: true, heat: true, group: "climate",
+            entity: climate, attr: "hvac_action", data: `${climate}|hvac_action` },
+        );
       return series;
     }
     const controls = this._page?.controls || {};
@@ -6540,6 +6578,7 @@ class RoomClimatePanel extends HTMLElement {
   // the band's level of a reading: the room's air quality (0-4; 0-3 in the
   // AQI index's words), a purifier's 1-4 level or its 0-500 index's (0-3)
   _bandLevel(s, value) {
+    if (s.heat) return HEAT_BANDS.includes(value) ? value : null;
     if (s.quality) {
       const q = Math.round(Number(value));
       if (!Number.isFinite(q) || q < 0 || q > 4) return null;
@@ -6551,6 +6590,7 @@ class RoomClimatePanel extends HTMLElement {
   // a band level's word: the air quality's, the calculated AQI's or the index's
   _bandWord(s, level) {
     if (level == null) return "";
+    if (s.heat) return hvacAction(level);
     if (s.scale === "epa") return AQI_SCALES.calculated.words[level] || "";
     if (s.quality && s.scale !== "index") return airWord(level);
     return indexWord(level);
@@ -6567,7 +6607,10 @@ class RoomClimatePanel extends HTMLElement {
     const ok = this._usable(st);
     let now = "—";
     if (s.constant != null) now = `${formatNumber(s.constant)} ${s.unit || ""}`.trim();
-    else if (ok && s.band) {
+    else if (ok && s.attr) {
+      const v = st.attributes[s.attr];
+      now = s.band ? this._bandWord(s, this._bandLevel(s, v)) || "—" : v == null ? "—" : this._degrees(v);
+    } else if (ok && s.band) {
       // its word, never a number
       now = this._bandWord(s, this._bandLevel(s, st.state)) || "—";
     } else if (ok) {
@@ -6576,7 +6619,7 @@ class RoomClimatePanel extends HTMLElement {
     }
     const shown = !this._histHidden.has(s.key);
     const swatch = s.band
-      ? `<span class="sw band"></span>`
+      ? `<span class="sw band${s.heat ? " heat" : ""}"></span>`
       : `<span class="sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
     return `<button class="lg${shown ? "" : " off"}" data-action="toggle-series" data-key="${esc(s.key)}" aria-pressed="${shown}" title="${
       shown ? "Hide" : "Show"
@@ -6593,20 +6636,36 @@ class RoomClimatePanel extends HTMLElement {
     const start = end - range.ms;
     this._historyLoading = true;
     try {
-      const result = await this._hass.callWS({
-        type: "recorder/statistics_during_period",
-        start_time: new Date(start).toISOString(),
-        end_time: new Date(end).toISOString(),
-        statistic_ids: [...new Set(series.flatMap((s) => [s.entity, s.index].filter(Boolean)))],
-        period: range.period,
-        types: ["mean"],
-      });
+      const statIds = [...new Set(series.filter((s) => !s.attr).flatMap((s) => [s.entity, s.index].filter(Boolean)))];
+      const attrs = series.filter((s) => s.attr);
+      const [result, states] = await Promise.all([
+        this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: new Date(start).toISOString(),
+          end_time: new Date(end).toISOString(),
+          statistic_ids: statIds,
+          period: range.period,
+          types: ["mean"],
+        }),
+        attrs.length
+          ? this._hass.callWS({
+              type: "history/history_during_period",
+              start_time: new Date(start).toISOString(),
+              end_time: new Date(end).toISOString(),
+              entity_ids: [...new Set(attrs.map((s) => s.entity))],
+              minimal_response: false,
+              no_attributes: false,
+              significant_changes_only: false,
+            })
+          : null,
+      ]);
       if (name !== this._historyKey() || rangeKey !== this._historyRange) return;
       const data = {};
-      for (const id of new Set(series.flatMap((s) => [s.entity, s.index].filter(Boolean))))
+      for (const id of statIds)
         data[id] = (result?.[id] || [])
           .map((p) => [typeof p.start === "number" ? p.start : Date.parse(p.start), p.mean])
           .filter(([t, v]) => Number.isFinite(t) && v !== null && v !== undefined);
+      for (const s of attrs) data[s.data] = attrHistory(states?.[s.entity], s.attr, start, end, range.step);
       this._history = { name, range: rangeKey, start, end, at: Date.now(), data };
       this._historyError = null;
     } catch (err) {
@@ -6697,7 +6756,7 @@ class RoomClimatePanel extends HTMLElement {
 
   // the air quality over time: a strip coloured by it (words in the tooltip)
   _bandStrip(s, h) {
-    const points = h.data[s.entity] || [];
+    const points = h.data[s.data || s.entity] || [];
     // one block per run of the same level (adjoining pieces would show seams);
     // a gap of more than two periods (offline) ends a run
     const step = HISTORY_RANGES[h.range].step;
@@ -6713,7 +6772,7 @@ class RoomClimatePanel extends HTMLElement {
       .map(({ lvl, start, end }) => {
         const x = this._x(start, h);
         const w = Math.max(0.5, this._x(Math.min(end, h.end), h) - x);
-        return `<rect class="${s.scale === "epa" ? "e" : "q"}${lvl}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
+        return `<rect class="${s.heat ? "h-" : s.scale === "epa" ? "e" : "q"}${lvl}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
       })
       .join("");
     return `<svg class="hist-band" viewBox="0 0 ${CHART.width} 10" preserveAspectRatio="none" role="img" aria-label="${esc(
@@ -6747,7 +6806,7 @@ class RoomClimatePanel extends HTMLElement {
     // or around the readings for a series with a span (the temperature)
     const seen = {};
     for (const s of series) {
-      const values = [...(h.data[s.entity] || []).map(([, v]) => v), ...(s.constant != null ? [s.constant] : [])];
+      const values = [...(h.data[s.data || s.entity] || []).map(([, v]) => v), ...(s.constant != null ? [s.constant] : [])];
       if (!values.length) continue;
       const a = (seen[s.axis] ||= { min: Infinity, max: -Infinity, span: 0 });
       a.min = Math.min(a.min, ...values);
@@ -6765,7 +6824,7 @@ class RoomClimatePanel extends HTMLElement {
       scales[axis] = [lo, Math.max(lo + 1, Math.ceil(a.max + pad))];
     }
     for (const s of series) {
-      const points = h.data[s.entity] || [];
+      const points = h.data[s.data || s.entity] || [];
       const scale = scales[s.axis];
       if (!scale) continue;
       const yOf = y(scale);
@@ -6920,8 +6979,10 @@ class RoomClimatePanel extends HTMLElement {
     tip.appendChild(time);
     const tolerance = HISTORY_RANGES[h.range].step / 2;
     for (const s of this._shownSeries()) {
-      const hit = (h.data[s.entity] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance);
-      const unit = this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || "";
+      const hit = (h.data[s.data || s.entity] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance);
+      const unit = s.attr
+        ? this._hass?.config?.unit_system?.temperature || "°C"
+        : this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || "";
       const row = document.createElement("div");
       row.className = "tip-row";
       const value = document.createElement("strong");
@@ -7352,6 +7413,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lg.off .sw { background: none !important; box-shadow: inset 0 0 0 1.5px var(--secondary-text-color); }
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
+.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, color-mix(in srgb, var(--lv-temp) 22%, transparent) 50%); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
   background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
@@ -7360,6 +7422,9 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-band .q4 { fill: var(--lv-q4); }
 .hist-band .e0 { fill: #00e400; } .hist-band .e1 { fill: #ffff00; } .hist-band .e2 { fill: #ff7e00; }
 .hist-band .e3 { fill: #ff0000; } .hist-band .e4 { fill: #8f3f97; }
+.hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
+.hist-band .h-idle { fill: color-mix(in srgb, var(--lv-temp) 22%, transparent); }
+.hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
 .hist-band .xhair { stroke: var(--primary-text-color); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hist { position: relative; margin: 0 20px 14px; outline: none; transition: opacity 0.2s; }
 .hist:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 4px; border-radius: 4px; }

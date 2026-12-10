@@ -194,3 +194,54 @@ test("the room's card in the list: heating, humidity, air quality, the thermosta
   assert.match(html, /<div class="rc-row"><div class="segs" role="group" aria-label="Mode of Office VT">/);
   assert.match(html, /data-action="ac-target" data-entity="climate\.office_vt" data-field="target" data-value="21\.5"/);
 });
+
+test("the room's temperature chart: the main thermostat's target, and a strip of when it heated", async () => {
+  const p = panel();
+  const room = { ...ROOM, entities: { ...ROOM.entities, temperature: "sensor.office_temperature" } };
+  p._view = "roomdetail";
+  p._detailId = "r1";
+  p._detailRoom = () => room;
+  p._historyRange = "half";
+  p._render = () => {};
+  const series = p._historySeries();
+  assert.deepEqual(
+    series.filter((s) => s.attr).map((s) => [s.key, s.entity, s.attr, Boolean(s.band)]),
+    [
+      ["heat_target", "climate.office_vt", "temperature", false],
+      ["heat_action", "climate.office_vt", "hvac_action", true],
+    ],
+  );
+  const now = Date.now();
+  const calls = [];
+  p._hass.callWS = async (msg) => {
+    calls.push(msg);
+    if (msg.type === "recorder/statistics_during_period") return {};
+    // the compressed rows: heating to 21, idle, offline, then off
+    return {
+      "climate.office_vt": [
+        { s: "heat", a: { temperature: 21, hvac_action: "heating" }, lu: (now - 11 * 3600e3) / 1000 },
+        { s: "heat", a: { temperature: 21, hvac_action: "idle" }, lu: (now - 6 * 3600e3) / 1000 },
+        { s: "unavailable", a: {}, lu: (now - 4 * 3600e3) / 1000 },
+        { s: "off", a: { temperature: null, hvac_action: null }, lu: (now - 2 * 3600e3) / 1000 },
+      ],
+    };
+  };
+  await p._loadHistory();
+  assert.deepEqual(calls.map((c) => c.type), ["recorder/statistics_during_period", "history/history_during_period"]);
+  assert.deepEqual(calls[0].statistic_ids, ["sensor.office_temperature"]);
+  assert.deepEqual(calls[1].entity_ids, ["climate.office_vt"]);
+  const target = p._history.data["climate.office_vt|temperature"];
+  const action = p._history.data["climate.office_vt|hvac_action"];
+  // held at every step (5 min) while known: 7 hours of 21 °C, nothing offline or off
+  assert.equal(target.length, 7 * 12);
+  assert.ok(target.every(([, v]) => v === 21));
+  assert.deepEqual([...new Set(action.map(([, v]) => v))], ["heating", "idle", "off"]);
+  // drawn: the target as a dashed line, the strip in its colours, the legend in words
+  p._hass.states["climate.office_vt"].attributes = { temperature: 21, hvac_action: "idle" };
+  const html = p._historyGroups(series, series, p._history);
+  assert.match(html, /<path class="line c-temp dashed"/);
+  assert.match(html, /<rect class="h-heating"/);
+  assert.match(html, /<rect class="h-idle"/);
+  assert.match(html, /<span class="sw band heat"><\/span><span>Heating<\/span><b>Idle<\/b>/);
+  assert.match(p._legendChip(series.find((s) => s.key === "heat_target")), /21 °C/);
+});
