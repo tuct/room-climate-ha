@@ -48,6 +48,7 @@ from custom_components.room_climate.rooms_logic import (
     RoomSensor,
     Smoother,
     Thermo,
+    TrendTracker,
     WindowDetect,
     WindowDetector,
     WindowState,
@@ -727,7 +728,7 @@ def test_window_and_presence_sensors_are_saved() -> None:
     assert config.presence_hold_min == 5
     assert WINDOW not in config.combine
     assert parse_config(config.as_dict()) == config
-    assert _config().presence_hold_min == 10
+    assert _config().presence_hold_min == 1
     # not a number: no value of its own among the combined types
     assert type_values(config, [Reading("binary_sensor.window", WINDOW, None)]) == []
 
@@ -761,17 +762,17 @@ def test_window_state() -> None:
 
 
 def test_window_detect_is_saved() -> None:
-    """Off by default; its drop, window and longest time are kept."""
+    """Off by default, nothing else to set; earlier settings are dropped."""
     assert _config().window_detect == WindowDetect()
-    config = _config(window_detect={"enabled": True, "drop": 1.5, "window_min": 3, "max_min": 20})
-    assert config.window_detect == WindowDetect(True, 1.5, 3, 20)
+    config = _config(window_detect={"enabled": True})
+    assert config.window_detect == WindowDetect(True)
     assert parse_config(config.as_dict()) == config
+    assert config.as_dict()["window_detect"] == {"enabled": True}
+    old = _config(window_detect={"enabled": True, "drop": 1.5, "max_min": 20, "keep_min": 9})
+    assert old.window_detect == WindowDetect(True)
 
 
-@pytest.mark.parametrize(
-    "detect",
-    ["x", {"drop": 0.1}, {"drop": 9}, {"window_min": 0}, {"max_min": 1}, {"enabled": "yes"}],
-)
+@pytest.mark.parametrize("detect", ["x", {"enabled": "yes"}])
 def test_window_detect_rejects(detect: object) -> None:
     with pytest.raises(RoomError) as err:
         _config(window_detect=detect)
@@ -779,8 +780,8 @@ def test_window_detect_rejects(detect: object) -> None:
 
 
 def test_window_detector() -> None:
-    """Open on a quick drop; closed when it warms up again, or after the longest time."""
-    detect = WindowDetect(True, drop=1.0, window_min=5, max_min=30)
+    """Open on a quick fall; closed once the temperature is stable or rises again."""
+    detect = WindowDetect(True)
     w = WindowDetector()
     assert w.state == DetectedWindow(None)
     assert w.step(None, 0, detect).open is None
@@ -794,17 +795,20 @@ def test_window_detector() -> None:
     state = w.step(18.0, now + 2 * MIN, detect)
     # from 19.5, the value when the window began
     assert state == DetectedWindow(True, now + 2 * MIN, 1.5)
-    # it stays open while it gets colder, and closes once it warms up 0.3
+    # open while it keeps falling, however long
     assert w.step(17.2, now + 6 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
-    assert w.step(17.4, now + 8 * MIN, detect).open is True
-    assert w.step(17.5, now + 9 * MIN, detect) == DetectedWindow(False)
+    assert w.step(17.1, now + 10 * MIN, detect).open is True
+    assert w.step(17.0, now + 14 * MIN, detect).open is True
+    # stable: not 0.1 lower for 5 minutes, a little up and down included
+    assert w.step(17.1, now + 16 * MIN, detect).open is True
+    assert w.step(17.0, now + 18 * MIN, detect).open is True
+    assert w.step(17.0, now + 19 * MIN, detect) == DetectedWindow(False)
     # the drop has to happen again
-    assert w.step(17.5, now + 10 * MIN, detect).open is False
-    # and after the longest time, it is closed again
-    w.step(16.4, now + 11 * MIN, detect)
-    assert w.state.open is True
-    assert w.step(16.3, now + 11 * MIN + 29 * MIN, detect).open is True
-    assert w.step(16.3, now + 11 * MIN + 30 * MIN, detect).open is False
+    assert w.step(16.9, now + 20 * MIN, detect).open is False
+    assert w.step(15.9, now + 22 * MIN, detect).open is True
+    # and it closes once it rises 0.3 from its lowest
+    assert w.step(16.1, now + 23 * MIN, detect).open is True
+    assert w.step(16.2, now + 24 * MIN, detect) == DetectedWindow(False)
     w.reset()
     assert w.state == DetectedWindow(None)
 
@@ -946,3 +950,38 @@ def test_room_heating() -> None:
 def test_voc_by_name(device_class, names, voc):
     """A VOC index without a VOC device class, by its names; not a level made from it."""
     assert voc_by_name(device_class, *names) is voc
+
+
+def test_trend_rises_and_settles():
+    """0.5 °C up within 15 min rises fast, until the low is out of those minutes."""
+    t = TrendTracker()
+    assert t.step({"temperature": 21.0}, 0) == {}
+    assert t.step({"temperature": 21.4}, 300) == {}
+    up = t.step({"temperature": 21.8}, 600)["temperature"]
+    assert (up.change, up.minutes) == (0.8, 10)
+    # steady: still within 15 min of the low
+    assert t.step({"temperature": 21.8}, 840)["temperature"].change == 0.8
+    # the low out of the 15 minutes: the value at their start is 21.4
+    assert t.step({"temperature": 21.8}, 1260) == {}
+
+
+def test_trend_falls_and_needs_both_for_pm25():
+    """Humidity falls fast; PM2.5 needs 5 µg/m³ and a quarter of its value."""
+    t = TrendTracker()
+    t.step({"humidity": 60.0, "pm25": 40.0}, 0)
+    trends = t.step({"humidity": 54.0, "pm25": 46.0}, 120)
+    assert (trends["humidity"].change, trends["humidity"].minutes) == (-6.0, 2)
+    assert "pm25" not in trends  # +6 is less than a quarter of 40
+    assert t.step({"humidity": 54.0, "pm25": 52.0}, 180)["pm25"].change == 12.0
+    t2 = TrendTracker()
+    t2.step({"pm25": 4.0}, 0)
+    assert t2.step({"pm25": 8.0}, 60) == {}  # +4: twice its value, but under 5
+    assert t2.step({"pm25": 9.0}, 120)["pm25"].change == 5.0
+
+
+def test_trend_forgets_a_missing_value():
+    """Without a value its minutes start over."""
+    t = TrendTracker()
+    t.step({"temperature": 20.0}, 0)
+    t.step({}, 60)
+    assert t.step({"temperature": 21.0}, 120) == {}

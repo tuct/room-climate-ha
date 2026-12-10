@@ -66,7 +66,7 @@ test("a room's page: the heating in the temperature card, the A/C units' control
   p._fold = { devices: true };
   const html = p._roomDetail();
   assert.match(html, /<h2>Temperature<\/h2>/);
-  assert.match(html, /Heating \/ A\/C<span class="rt-sub">Heating<\/span>/);
+  assert.match(html, /Heating \/ A\/C<span class="rt-sub"><span>Heating<\/span><\/span>/);
   assert.match(html, /Set to <b>21 °C<\/b> on <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand/);
   assert.match(html, /A\/C idle · to 23 °C/);
   assert.match(html, /data-key="dev-heating" data-open="true">Heating \/ A\/C <span>2<\/span>/);
@@ -136,4 +136,61 @@ test("a climate entity's reading as a sensor value", () => {
   const p = panel();
   assert.equal(p._sensorValue("climate.office_vt", "temperature", "current_temperature"), "20.5 °C");
   assert.equal(p._sensorValue("climate.office_valve", "temperature", "current_temperature"), "offline");
+});
+
+test("the main thermostat set on the room's page: its mode, Off first, and its target from 17 to 26 °C", () => {
+  const p = panel();
+  p._hass.states["climate.office_vt"] = {
+    entity_id: "climate.office_vt",
+    state: "heat",
+    attributes: { hvac_modes: ["heat", "auto", "off"], temperature: 21, min_temp: 5, max_temp: 30, target_temp_step: 0.5 },
+  };
+  p._detailRoom = () => ROOM;
+  p._history = { name: "x" };
+  p._fold = { devices: true };
+  const html = p._roomDetail();
+  // on top: the modes as buttons, the target, the thermostat named in the line
+  assert.match(html, /Heating \/ A\/C<span class="rt-sub"><span>Heating · <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand<\/span><\/span>/);
+  assert.match(html, /<div class="segs" role="group" aria-label="Mode of Office VT"><button class="seg" {2}aria-pressed="false" data-action="ac-mode" data-entity="climate\.office_vt" data-value="off">Off<\/button><button class="seg on"[^>]*data-value="heat">Heat<\/button><button class="seg"[^>]*data-value="auto">Auto<\/button><\/div><div class="stepper">/);
+  assert.match(html, /data-action="ac-target" data-entity="climate\.office_vt" data-field="target" data-value="20\.5">−<\/button><span class="val">Target 21 °C<\/span>/);
+  assert.doesNotMatch(html, /Set to <b>21 °C<\/b>/);
+  // its device card: the target, then the mode as a dropdown
+  assert.match(html, /<div class="ac-ctl"><div class="stepper">.*?<\/div><select class="mode-select" data-action="none" data-thermo-mode="climate\.office_vt" aria-label="Mode of Office VT" >/s);
+  assert.match(html, /<option value="heat" selected>Heat<\/option>/);
+});
+
+test("the thermostat's target stays within 17 and 26 °C, and is gone while off", () => {
+  const p = panel();
+  const at = (temperature, state = "heat") => {
+    p._hass.states["climate.office_vt"] = {
+      entity_id: "climate.office_vt",
+      state,
+      attributes: { hvac_modes: ["off", "heat"], temperature, min_temp: 5, max_temp: 30 },
+    };
+    return p._thermoControls("climate.office_vt");
+  };
+  assert.match(at(17), /aria-label="Lower the target" disabled data-action="ac-target"[^>]*data-value="17"/);
+  assert.match(at(26), /aria-label="Raise the target" disabled data-action="ac-target"[^>]*data-value="26"/);
+  // a frost or eco target below 17: + goes to 17
+  assert.match(at(8), /aria-label="Raise the target"  data-action="ac-target"[^>]*data-value="17"/);
+  assert.doesNotMatch(at(21, "off"), /stepper/);
+  // a mode picked: shown at once, sent as its hvac mode
+  const calls = [];
+  p._hass.callService = async (...args) => calls.push(args);
+  at(21);
+  p._acSet("climate.office_vt", "mode", "off");
+  assert.deepEqual(calls, [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }]]);
+  assert.match(p._thermoControls("climate.office_vt"), /<button class="seg on"[^>]*data-value="off">Off<\/button>/);
+});
+
+test("the room's card in the list: heating, humidity, air quality, the thermostat set there too", () => {
+  const p = panel();
+  p._hass.states["climate.office_vt"] = {
+    entity_id: "climate.office_vt",
+    state: "heat",
+    attributes: { hvac_modes: ["off", "heat"], temperature: 21 },
+  };
+  const html = p._roomCard(ROOM);
+  assert.match(html, /<div class="rc-row"><div class="segs" role="group" aria-label="Mode of Office VT">/);
+  assert.match(html, /data-action="ac-target" data-entity="climate\.office_vt" data-field="target" data-value="21\.5"/);
 });

@@ -87,9 +87,22 @@ def voc_by_name(device_class: str | None, *names: str | None) -> bool:
 
 
 PRESENCE_HOLD_MAX = 240  # minutes
-WINDOW_DROP = (0.3, 5.0)  # °C, the quick drop that is an open window
-# the temperature back up this far from its lowest: the window is closed again
-WINDOW_RECOVER = 0.3
+# an open window: the room's temperature this many °C lower within this many
+# minutes; it stays open while the temperature keeps falling
+WINDOW_DROP = 1.0
+WINDOW_DROP_MIN = 5
+# closed again: the temperature up this far from its lowest, or not lower by
+# WINDOW_FALL for WINDOW_STABLE_MIN minutes
+WINDOW_RISE = 0.3
+WINDOW_FALL = 0.1
+WINDOW_STABLE_MIN = 5
+# a value changing fast, shown on the room's page: per type the minutes it
+# looks back, the change it takes, and for PM2.5 also a share of its value
+TRENDS: dict[str, tuple[int, float, float]] = {
+    TEMPERATURE: (15, 0.5, 0.0),
+    HUMIDITY: (15, 5.0, 0.0),
+    PM25: (10, 5.0, 0.25),
+}
 # earlier versions also had the Eleva's 0-500 index; a stored one is dropped
 LEGACY_TYPES = ("aqi_index",)
 
@@ -229,14 +242,11 @@ class Rise:
 class WindowDetect:
     """An open window from a quick drop of the room's temperature.
 
-    Open once the temperature falls `drop` °C within `window_min` minutes;
-    closed again once it rises from its lowest, or after `max_min` minutes.
+    Open once the temperature falls WINDOW_DROP °C within WINDOW_DROP_MIN
+    minutes; closed once it is stable or rises again. Nothing to set.
     """
 
     enabled: bool = False
-    drop: float = 1.0
-    window_min: int = 5
-    max_min: int = 30
 
 
 @dataclass(frozen=True)
@@ -300,7 +310,7 @@ class RoomConfig:
     hum_respect_manual: bool = True
     hum_manual_pause_min: int = 30
     # presence: still occupied this long after the last sensor went off
-    presence_hold_min: int = 10
+    presence_hold_min: int = 1
     # an open window from a quick drop of the temperature
     window_detect: WindowDetect = WindowDetect()
     # heating, shown only: the main thermostat and the A/C units (device ids)
@@ -363,12 +373,7 @@ class RoomConfig:
             "hum_respect_manual": self.hum_respect_manual,
             "hum_manual_pause_min": self.hum_manual_pause_min,
             "presence_hold_min": self.presence_hold_min,
-            "window_detect": {
-                "enabled": self.window_detect.enabled,
-                "drop": self.window_detect.drop,
-                "window_min": self.window_detect.window_min,
-                "max_min": self.window_detect.max_min,
-            },
+            "window_detect": {"enabled": self.window_detect.enabled},
             "thermostat": self.thermostat,
             "ac_units": list(self.ac_units),
         }
@@ -615,9 +620,6 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
     detect = data.get("window_detect") or {}
     if not isinstance(detect, Mapping):
         raise RoomError(ERR_INVALID, "window_detect must be an object")
-    drop = _number(detect, "drop", WindowDetect.drop)
-    if not WINDOW_DROP[0] <= drop <= WINDOW_DROP[1]:
-        raise RoomError(ERR_INVALID, f"drop must be {WINDOW_DROP[0]} to {WINDOW_DROP[1]} °C")
     thermostat = data.get("thermostat") or None
     if thermostat is not None and not isinstance(thermostat, str):
         raise RoomError(ERR_INVALID, "thermostat must be a device id")
@@ -657,12 +659,10 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         hum_turn_on=_bool(data, "hum_turn_on", True),
         hum_respect_manual=_bool(data, "hum_respect_manual", True),
         hum_manual_pause_min=_int(data, "hum_manual_pause_min", 30, 1, 1440),
-        presence_hold_min=_int(data, "presence_hold_min", 10, 0, PRESENCE_HOLD_MAX),
+        presence_hold_min=_int(data, "presence_hold_min", 1, 0, PRESENCE_HOLD_MAX),
         window_detect=WindowDetect(
+            # earlier settings (drop, window_min, max_min, keep_min) are dropped
             enabled=_bool(detect, "enabled", False),
-            drop=drop,
-            window_min=_int(detect, "window_min", WindowDetect.window_min, 1, 30),
-            max_min=_int(detect, "max_min", WindowDetect.max_min, 5, 240),
         ),
         thermostat=thermostat,
         ac_units=tuple(a for a in _entity_ids(data.get("ac_units"), "ac_units") if a != thermostat),
@@ -1252,10 +1252,11 @@ class DetectedWindow:
 class WindowDetector:
     """An open window from a quick drop of the room's temperature.
 
-    The temperature over the last `window_min` minutes: once it is `drop`
-    below the highest of them, the window is open. It closes once the
-    temperature is back up WINDOW_RECOVER from its lowest since, or after
-    `max_min` minutes; the drop has to happen again to open it again.
+    The temperature over the last WINDOW_DROP_MIN minutes: once it is
+    WINDOW_DROP below the highest of them, the window is open. It stays open
+    while the temperature keeps falling, and closes once it is WINDOW_RISE
+    above its lowest, or has not fallen WINDOW_FALL further for
+    WINDOW_STABLE_MIN minutes; the drop has to happen again to open it again.
     """
 
     def __init__(self) -> None:
@@ -1264,6 +1265,7 @@ class WindowDetector:
         self._since: float | None = None
         self._peak: float | None = None
         self._lowest: float | None = None
+        self._fell: float | None = None  # when it last fell further
         self.state = DetectedWindow(None)
 
     def reset(self) -> None:
@@ -1277,21 +1279,24 @@ class WindowDetector:
         samples = self._samples
         if not samples or samples[-1][1] != temperature:
             samples.append((now, temperature))
-        start = now - detect.window_min * 60
+        start = now - WINDOW_DROP_MIN * 60
         while len(samples) > 1 and samples[1][0] <= start:
             samples.popleft()
         if self._since is None:
             peak = max(v for _, v in samples)
-            if peak - temperature >= detect.drop:
+            if peak - temperature >= WINDOW_DROP - 1e-9:
                 self._since, self._peak, self._lowest = now, peak, temperature
+                self._fell = now
         else:
+            if temperature <= self._lowest - WINDOW_FALL + 1e-9:
+                self._fell = now
             self._lowest = min(self._lowest, temperature)
             if (
-                temperature >= self._lowest + WINDOW_RECOVER
-                or now - self._since >= detect.max_min * 60
+                temperature >= self._lowest + WINDOW_RISE - 1e-9
+                or now - self._fell >= WINDOW_STABLE_MIN * 60
             ):
                 # closed: the drop has to happen again
-                self._since = self._peak = self._lowest = None
+                self._since = self._peak = self._lowest = self._fell = None
                 samples.clear()
                 samples.append((now, temperature))
         if self._since is None:
@@ -1309,6 +1314,57 @@ def with_detected(window: WindowState, detected: DetectedWindow | None) -> Windo
         return window if window.open is not None else WindowState(False)
     since = min(s for s in (window.since, detected.since) if s is not None)
     return WindowState(True, (*window.sensors, DETECTED), since)
+
+
+# ---- a value changing fast (shown only) ----
+
+
+@dataclass(frozen=True)
+class Trend:
+    """A value changing fast: by how much, over how many minutes."""
+
+    change: float  # up from its lowest (> 0) or down from its highest (< 0)
+    minutes: int
+
+
+class TrendTracker:
+    """The room's values that change fast (TRENDS), from their last minutes.
+
+    A value rises fast once it is the change above its lowest of its last
+    minutes (and for PM2.5 also the share of that lowest), and falls fast once
+    it is that far below its highest. It settles once that is out of the
+    minutes it looks back.
+    """
+
+    def __init__(self) -> None:
+        """Initialize."""
+        self._samples: dict[str, deque[tuple[float, float]]] = {t: deque() for t in TRENDS}
+
+    def step(self, values: Mapping[str, float | None], now: float) -> dict[str, Trend]:
+        """The values changing fast now, with the room's values."""
+        trends: dict[str, Trend] = {}
+        for kind, (minutes, change, share) in TRENDS.items():
+            samples = self._samples[kind]
+            value = values.get(kind)
+            if value is None:
+                samples.clear()
+                continue
+            if not samples or samples[-1][1] != value:
+                samples.append((now, value))
+            start = now - minutes * 60
+            # the one before the start holds the value at the start
+            while len(samples) > 1 and samples[1][0] <= start:
+                samples.popleft()
+            low = min(samples, key=lambda s: s[1])
+            high = max(samples, key=lambda s: s[1])
+            rise, fall = value - low[1], high[1] - value
+            up = rise >= fall
+            amount, base, at = (rise, low[1], low[0]) if up else (fall, high[1], high[0])
+            if amount < change - 1e-9 or amount < share * base - 1e-9:
+                continue
+            ago = min(minutes, max(1, math.ceil((now - max(at, start)) / 60)))
+            trends[kind] = Trend(round(amount if up else -amount, 1), ago)
+        return trends
 
 
 # ---- heating (shown only) ----

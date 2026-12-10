@@ -7,9 +7,19 @@
 // defines the page element once per session, so after an update the old code
 // keeps running until the page is reloaded; the page then says so.
 const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null;
+// the page runs an older build: the versions, without their hash (0.3.0-1a2b3c4d5e)
+const updatedText = (now, loaded) => {
+  const base = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+  return base(now) === base(loaded)
+    ? `Room Climate was updated; this page still runs the earlier build of ${base(loaded)}.`
+    : `Room Climate was updated to ${base(now)}; this page still runs ${base(loaded)}.`;
+};
 
 
 const ICONS = {
+  // mdi:arrow-up, mdi:arrow-down: a value changing fast
+  arrowUp: "M13,20H11V8L5.5,13.5L4.08,12.08L12,4.16L19.92,12.08L18.5,13.5L13,8V20Z",
+  arrowDown: "M11,4H13V16L18.5,10.5L19.92,11.92L12,19.84L4.08,11.92L5.5,10.5L11,16V4Z",
   list: "M5,9.5L7.5,14H2.5L5,9.5M3,4H7V8H3V4M5,20A2,2 0 0,0 7,18A2,2 0 0,0 5,16A2,2 0 0,0 3,18A2,2 0 0,0 5,20M9,5V7H21V5H9M9,19H21V17H9V19M9,14H21V12H9V14Z",
   menu: "M3,6H21V8H3V6M3,11H21V13H3V11M3,16H21V18H3V16Z",
   // mdi:information-outline
@@ -159,6 +169,8 @@ const AC_CONFIRM_MS = 2 * 60e3;
 const AC_TARGET_DELAY_MS = 700;
 // the modes in which an A/C has no target to set
 const AC_NO_TARGET = ["off", "dry", "fan_only"];
+// a room's main thermostat: its target from 17 to 26 °C (within its own limits)
+const THERMO_TARGET_C = [17, 26];
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
 // The product photo of tuct/levoit over the drawing: the drawing shows while
@@ -321,8 +333,8 @@ const ROOM_DEFAULTS = {
   hum_turn_on: true,
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
-  presence_hold_min: 10,
-  window_detect: { enabled: false, drop: 1, window_min: 5, max_min: 30 },
+  presence_hold_min: 1,
+  window_detect: { enabled: false },
   thermostat: null,
   ac_units: [],
 };
@@ -1416,6 +1428,12 @@ class RoomClimatePanel extends HTMLElement {
           "the high end",
         )}`;
     }
+    const notes = this._acNotes(pending);
+    return `<div class="ac-ctl">${power}${modes ? `<div class="segs" role="group" aria-label="Mode">${modes}</div>` : ""}${target}${notes}</div>`;
+  }
+
+  // what is being sent to a climate entity: Sending…, Not confirmed, Not sent
+  _acNotes(pending) {
     const notes = Object.values(pending)
       .map((p) =>
         p.error
@@ -1426,9 +1444,64 @@ class RoomClimatePanel extends HTMLElement {
       )
       .filter((note, i, all) => all.indexOf(note) === i)
       .join("");
-    return `<div class="ac-ctl">${power}${modes ? `<div class="segs" role="group" aria-label="Mode">${modes}</div>` : ""}${target}${
-      notes ? `<div class="ac-notes" role="status">${notes}</div>` : ""
-    }</div>`;
+    return notes ? `<div class="ac-notes" role="status">${notes}</div>` : "";
+  }
+
+  // a room's main thermostat: its mode (Off first, then its own) and its target
+  // (17-26 °C within its own limits, not while off). As buttons on the room's
+  // page; as a dropdown after the target on its device card (`select`).
+  _thermoControls(entityId, { step, select = false, small = false, title = "" } = {}) {
+    const st = this._hass?.states?.[entityId];
+    if (!st) return "";
+    const usable = this._usable(st);
+    const a = st.attributes || {};
+    const pending = this._acPendingOf(entityId);
+    const shown = (field, actual) => {
+      const p = pending[field];
+      return p && !p.stale && !p.error ? p.value : actual;
+    };
+    const mode = shown("mode", usable ? st.state : null);
+    const dis = usable ? "" : "disabled";
+    const own = a.hvac_modes || [];
+    // Off first, then as HVAC_MODES lists them: Heat before Auto
+    const order = Object.keys(HVAC_MODES);
+    const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
+    const list = [...own].sort((x, y) => rank(x) - rank(y));
+    const of = title ? ` of ${title}` : "";
+    let modes = "";
+    if (list.length && select)
+      modes = `<select class="mode-select" data-action="none" data-thermo-mode="${esc(entityId)}" aria-label="${esc(`Mode${of}`)}" ${dis}>${
+        list.includes(mode) ? "" : `<option value="" selected disabled>${esc(hvacMode(mode) || "Mode")}</option>`
+      }${list.map((m) => `<option value="${esc(m)}"${m === mode ? " selected" : ""}>${esc(hvacMode(m))}</option>`).join("")}</select>`;
+    else if (list.length)
+      modes = `<div class="segs" role="group" aria-label="${esc(`Mode${of}`)}">${list
+        .map(
+          (m) =>
+            `<button class="seg${small ? " sm" : ""}${m === mode ? " on" : ""}" ${dis} aria-pressed="${m === mode}" data-action="ac-mode" data-entity="${esc(
+              entityId,
+            )}" data-value="${esc(m)}">${esc(hvacMode(m))}</button>`,
+        )
+        .join("")}</div>`;
+    const unit = this._hass?.config?.unit_system?.temperature || "°C";
+    let target = "";
+    const value = Number(shown("target", a.temperature));
+    if (mode && mode !== "off" && a.temperature != null && Number.isFinite(value)) {
+      const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
+      const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
+      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
+      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
+      const button = (delta, text, what) => {
+        const next = Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
+        return `<button class="step" aria-label="${what}" ${!usable || next === value ? "disabled" : ""} data-action="ac-target" data-entity="${esc(
+          entityId,
+        )}" data-field="target" data-value="${next}">${text}</button>`;
+      };
+      target = `<div class="stepper">${button(-stepBy, "−", "Lower the target")}<span class="val">Target ${esc(
+        formatNumber(value),
+      )} ${esc(unit)}</span>${button(stepBy, "+", "Raise the target")}</div>`;
+    }
+    const notes = this._acNotes(pending);
+    return select ? `${target}${modes}${notes}` : `${modes}${target}${notes}`;
   }
 
   async _callService(domain, service, entityId, args) {
@@ -1550,6 +1623,13 @@ class RoomClimatePanel extends HTMLElement {
         this._setDraft(field, value);
         return;
       }
+    }
+    const thermoMode = ev.target.closest("select[data-thermo-mode]");
+    if (thermoMode) {
+      // a thermostat's card: its mode
+      thermoMode.blur();
+      this._acSet(thermoMode.dataset.thermoMode, "mode", thermoMode.value);
+      return;
     }
     const preset = ev.target.closest("select[data-preset]");
     if (preset) {
@@ -1783,9 +1863,7 @@ class RoomClimatePanel extends HTMLElement {
       <div class="content">
         ${
           version && LOADED_VERSION && version !== LOADED_VERSION
-            ? `<div class="notice">Room Climate was updated to ${esc(version)}; this page still runs ${esc(
-                LOADED_VERSION,
-              )}. <button class="btn primary" data-action="reload">Reload this page</button></div>`
+            ? `<div class="notice">${esc(updatedText(version, LOADED_VERSION))} <button class="btn primary" data-action="reload">Reload this page</button></div>`
             : ""
         }
         ${tabs}
@@ -2143,8 +2221,8 @@ class RoomClimatePanel extends HTMLElement {
     return d.online === false || !t.usable;
   }
 
-  // Devices card of a thermostat: shown only, its controls come later. In its
-  // room (`inRoom`) without its readings, and with an A/C unit's controls.
+  // Devices card of a thermostat. In its room (`inRoom`) without its readings,
+  // and with its controls (`extra`): an A/C unit's, or the main thermostat's.
   _thermostatCard(d, { inRoom = false, extra = "" } = {}) {
     const t = this._thermo((key) => this._dstate(d, key));
     const offline = this._thermoOffline(d, t);
@@ -2662,7 +2740,7 @@ class RoomClimatePanel extends HTMLElement {
     const w = r.window_detect || {};
     const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} °C` : "Closed";
     return `<div class="st-row${d?.open == null ? " off" : ""}"><span>Temperature drop <span class="hint">${esc(
-      `${formatNumber(w.drop)} °C within ${w.window_min} min`,
+      "a fall of 1 °C within 5 min, until it is stable or rises",
     )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
   }
 
@@ -2679,6 +2757,21 @@ class RoomClimatePanel extends HTMLElement {
         : "",
     ].filter(Boolean);
     return chips.length ? `<div class="rc-flags">${chips.join("")}</div>` : "";
+  }
+
+  // a value changing fast, on the room's page only: an arrow up or down, the
+  // change on hover (Rising fast: +0.8 °C in 15 min)
+  _trendArrow(r, type) {
+    const t = r.state?.values?.[type]?.trend;
+    if (!t?.change) return "";
+    const up = t.change > 0;
+    const unit = type === "pm25" ? "µg/m³" : this._roomValue(r, type)?.unit || SENSOR_TYPE_INFO[type].unit;
+    const text = `${up ? "Rising" : "Falling"} fast: ${type === "pm25" ? "PM2.5 " : ""}${up ? "+" : "−"}${formatNumber(
+      Math.abs(t.change),
+    )} ${unit} in ${t.minutes} min`;
+    return `<span class="rt-trend t-${type} ${up ? "up" : "down"}" role="img" aria-label="${esc(text)}" title="${esc(
+      text,
+    )}">${icon(up ? "arrowUp" : "arrowDown")}</span>`;
   }
 
   // where the room's AQI comes from (Room AQI from): calculated from its
@@ -2760,12 +2853,18 @@ class RoomClimatePanel extends HTMLElement {
         </div>`
       : "";
     const heat = st.heating;
+    // the main thermostat's mode and target, set here as on the room's page
+    const thermo = heat?.thermostat ? this._thermoInfo(heat.thermostat.device_id) : null;
+    const heatCtl = thermo?.climate
+      ? this._thermoControls(thermo.climate, { step: thermo.target_step, small: true, title: heat.thermostat.title })
+      : "";
     const heating = heat
       ? `<div class="rc-sec rc-line">
           <div class="rc-sh"><span>Heating</span><span class="${heat.state === "heating" || heat.state === "cooling" ? "accent" : "muted"}">${esc(
             HEAT_WORDS[heat.state] || "No reading",
           )}</span></div>
           <div class="rc-why"><span>${esc(this._heatLine(heat))}</span></div>
+          ${heatCtl ? `<div class="rc-row">${heatCtl}</div>` : ""}
         </div>`
       : "";
     const noArea = r.area_id ? "" : `<span class="tag err">No area: pick one in the editor</span>`;
@@ -2781,7 +2880,7 @@ class RoomClimatePanel extends HTMLElement {
       ${noArea}
       ${this._roomFlags(r)}
       ${tiles ? `<div class="stiles">${tiles}</div>` : ""}
-      ${air}${humidity}${heating}
+      ${heating}${humidity}${air}
       <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
         this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
       )}">Edit</button></div>
@@ -2840,8 +2939,11 @@ class RoomClimatePanel extends HTMLElement {
   _roomTop(r) {
     const st = r.state || {};
     const humidifiers = r.humidifiers || [];
-    const big = (x) =>
-      `<span class="rt-val"><b>${esc(x ? x.value : "—")}</b>${x?.unit ? `<span>${esc(x.unit)}</span>` : ""}</span>`;
+    // the value, with its unit and under it an arrow while it changes fast
+    const big = (x, trend = "") =>
+      `<span class="rt-val"><b>${esc(x ? x.value : "—")}</b>${
+        x?.unit || trend ? `<span class="rt-unit">${x?.unit ? `<span>${esc(x.unit)}</span>` : ""}${trend}</span>` : ""
+      }</span>`;
     // where a value comes from: 21.9–24 · 2 sensors, or the one sensor's device
     const from = (type) => {
       const v = st.values?.[type];
@@ -2851,10 +2953,10 @@ class RoomClimatePanel extends HTMLElement {
         .filter(Boolean)
         .join(" · ");
     };
-    const row = (ico, color, title, sub, why = "") =>
+    const row = (ico, color, title, sub, why = "", end = "") =>
       `<div class="rt-row"><span class="rt-ico c-${color}" aria-hidden="true">${icon(ico)}</span><span class="rt-state"${
         why ? ` title="${esc(why)}"` : ""
-      }>${esc(title)}<span class="rt-sub">${sub}</span></span></div>`;
+      }>${esc(title)}<span class="rt-sub">${sub}</span></span>${end}</div>`;
     const card = (label, value, body, ctl) => `<section class="card rt-card" aria-label="${esc(label)}">
         <h2>${esc(label)}</h2>${value}
         ${body}
@@ -2866,29 +2968,38 @@ class RoomClimatePanel extends HTMLElement {
     const heat = st.heating;
     const pressure = this._roomValue(r, "pressure");
     const pressureText = pressure
-      ? `<span class="muted">Pressure <b>${esc(pressure.value)}</b> ${esc(pressure.unit)}</span>`
+      ? `<span class="muted rt-end">Pressure <b>${esc(pressure.value)}</b> ${esc(pressure.unit)}</span>`
       : "";
     if (temp || heat) {
       const main = heat?.thermostat;
       const acs = heat?.ac_units || [];
       const ctl = [];
+      let link = "";
+      let hand = "";
       if (main) {
-        const name = this._thermoInfo(main.device_id)?.name;
-        const link = name
+        const info = this._thermoInfo(main.device_id);
+        const name = info?.name;
+        link = name
           ? `<a href="${esc(this._devicePath(name))}" data-action="navigate" data-path="${esc(this._devicePath(name))}">${esc(main.title)}</a>`
           : esc(main.title);
         const target =
           heat.target_low != null && heat.target_high != null
             ? `${formatNumber(heat.target_low)}–${this._degrees(heat.target_high)}`
             : this._degrees(heat.target);
-        const hand = heat.override
+        hand = heat.override
           ? ` · changed by hand${heat.override_until ? ` until ${esc(this._time(heat.override_until))}` : ""}`
           : "";
+        // its mode and target, set here; without a climate entity, in words
+        const controls = info?.climate
+          ? this._thermoControls(info.climate, { step: info.target_step, title: main.title })
+          : "";
         ctl.push(
-          heat.state === "off" || !target
-            ? `<span>${link} is off</span>`
-            : `<span>Set to <b>${esc(target)}</b> on ${link}${hand}</span>`,
+          controls ||
+            (heat.state === "off" || !target
+              ? `<span>${link} is off</span>`
+              : `<span>Set to <b>${esc(target)}</b> on ${link}${hand}</span>`),
         );
+        if (!controls) link = hand = "";
       }
       if (acs.length)
         ctl.push(
@@ -2898,17 +3009,18 @@ class RoomClimatePanel extends HTMLElement {
               : `${acs.filter((u) => u.online && u.mode !== "off").length} of ${acs.length} A/C units on`,
           )}</span>`,
         );
-      if (pressureText) ctl.push(pressureText);
       const body = heat
         ? row(
             "thermometer",
             "temp",
             main && acs.length ? "Heating / A/C" : main ? "Heating" : "A/C",
-            esc(HEAT_WORDS[heat.state] || "No reading"),
+            // with its controls: the thermostat's name, and a change by hand
+            `<span>${esc(HEAT_WORDS[heat.state] || "No reading")}${link ? ` · ${link}` : ""}${hand}</span>`,
             this._heatLine(heat),
+            pressureText,
           )
-        : row("thermometer", "temp", "Sensors", esc(from("temperature")));
-      cards.push(card("Temperature", big(temp), body, ctl.join("")));
+        : row("thermometer", "temp", "Sensors", esc(from("temperature")), "", pressureText);
+      cards.push(card("Temperature", big(temp, this._trendArrow(r, "temperature")), body, ctl.join("")));
     }
 
     const humidity = this._roomValue(r, "humidity");
@@ -2927,7 +3039,7 @@ class RoomClimatePanel extends HTMLElement {
       const ctl = humidifiers.length
         ? `${this._humSegs(r, true)}${mode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""}`
         : "";
-      cards.push(card("Humidity", big(humidity), body, ctl));
+      cards.push(card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl));
     }
 
     const quality = st.air_quality;
@@ -2942,9 +3054,17 @@ class RoomClimatePanel extends HTMLElement {
       const word = a ? a.word : "No air value";
       const value = `<span class="rt-aq"><span class="rt-segs" role="img" aria-label="${esc(
         a ? `Room AQI ${word}, ${a.level + 1} of ${colors.length}` : word,
-      )}">${segs}</span><span class="rt-word">${
-        a ? `<i class="gd-dot" style="background: ${a.color}"></i>` : ""
-      }${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
+      )}" title="${esc(a ? `${a.title} (Room AQI from, in the editor)` : word)}">${segs}</span><span class="rt-word">${this._trendArrow(
+        r,
+        "pm25",
+      )}${a ? `<i class="gd-dot" style="background: ${a.color}"></i>` : ""}${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
+      // the room's PM2.5 beside its purifiers, like a sensor tile without its icon
+      const pm = this._roomValue(r, "pm25");
+      const pmBox = r.sensors.some((x) => x.type === "pm25")
+        ? `<span class="rt-pm" title="${esc(`The room's PM2.5 · ${from("pm25")}`)}"><span class="rt-pm-l">PM2.5</span><span class="rt-pm-v"><b>${esc(
+            pm ? pm.value : "—",
+          )}</b><small>${esc(pm?.unit || SENSOR_TYPE_INFO.pm25.unit)}</small></span></span>`
+        : "";
       const mode = this._aqMode(r);
       const body = r.purifiers.length
         ? row(
@@ -2953,8 +3073,9 @@ class RoomClimatePanel extends HTMLElement {
             r.purifiers.length > 1 ? "Purifiers" : "Purifier",
             this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds),
             mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
+            pmBox,
           )
-        : row("purifier", "air", "Sensors", "No purifier in this room");
+        : row("purifier", "air", "Sensors", "No purifier in this room", "", pmBox);
       cards.push(card("Air quality", value, body, r.purifiers.length ? this._aqSegs(r, true) : ""));
     }
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
@@ -3071,7 +3192,11 @@ class RoomClimatePanel extends HTMLElement {
       const climate = info?.climate;
       const on = unit.online && unit.mode !== "off";
       count(climate, on);
-      const extra = ac && climate ? this._acControls(climate, { step: info.target_step }) : "";
+      const extra = !climate
+        ? ""
+        : ac
+          ? this._acControls(climate, { step: info.target_step })
+          : `<div class="ac-ctl">${this._thermoControls(climate, { step: info.target_step, select: true, title: name })}</div>`;
       const d = page ? this._device(page) : null;
       if (d) return this._thermostatCard(d, { inRoom: true, extra });
       return plain({
@@ -3779,7 +3904,30 @@ class RoomClimatePanel extends HTMLElement {
         : calc || index
           ? "The one source this room has."
           : "Needs a PM2.5 or PM10 sensor, or a purifier's AQI index.";
-    return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting("Room AQI from", hint, control)}</div>`;
+    const hasTemp = this._draftSensors().some((s) => s.type === "temperature");
+    const detect = this._setting(
+      "Auto-detect open windows",
+      hasTemp
+        ? "A quick fall of the room's temperature (1 °C within 5 minutes) is an open window, until the temperature is stable or rises again. The room gets a Window detected sensor, and its Window counts it."
+        : "Needs a temperature sensor.",
+      this._edSwitch("window_detect.enabled", "Auto-detect open windows"),
+    );
+    return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting(
+      "Room AQI from",
+      hint,
+      control,
+    )}${detect}</div>`;
+  }
+
+  // the room's own window detection, among the window's sensors in the editor
+  _edDetectedChip() {
+    const d = this._edit.draft;
+    const saved = (this._rooms?.rooms || []).find((r) => r.id === d.id);
+    const det = saved?.window_detect?.enabled ? saved.state?.window?.detected : null;
+    const value = det?.open == null ? "—" : det.open ? "Open" : "Closed";
+    return `<span class="schip" title="From a quick drop of the temperature: set under Configuration"><span class="sn">Window detected</span><span class="src">Auto</span><b>${esc(
+      value,
+    )}</b></span>`;
   }
 
   // the editor's Heating / A/C: the room's thermostats, shown or set on its page
@@ -3827,7 +3975,7 @@ class RoomClimatePanel extends HTMLElement {
               info.label,
             )}">${icon("close")}</button></span>`,
         )
-        .join("");
+        .join("") + (t === "window" && d.window_detect?.enabled ? this._edDetectedChip() : "");
       const how = d.combine?.[t] || (AIR_TYPES.includes(t) ? "max" : "avg");
       const combine =
         t === "presence"
@@ -3892,31 +4040,6 @@ class RoomClimatePanel extends HTMLElement {
           areaBinary.length > 1 ? "them" : "it"
         }</button></div>`
       : "";
-    // an open window from a quick drop of the room's temperature
-    const wd = d.window_detect || ROOM_DEFAULTS.window_detect;
-    const hasTemp = shown.some((s) => s.type === "temperature");
-    const detect = `<div class="stype wdet">${sensorIcon("window")}<div class="stype-label">Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature: a window counts as open once it falls this far within this time, and closed again once it warms up or after the longest time. The room gets a Window detected sensor, and its Window sensor counts it.">${icon(
-      "info",
-    )}</span><div class="hint">${
-      hasTemp ? "On a quick temperature drop" : "Needs a temperature sensor"
-    }</div></div>
-      <div class="stype-chips">${
-        wd.enabled
-          ? `<span class="wd-set"><span class="num-unit">${this._edNumber("window_detect.drop", "Temperature drop in °C", {
-              min: 0.3,
-              step: "0.1",
-            })}<span class="hint">°C drop within</span></span><span class="num-unit">${this._edNumber(
-              "window_detect.window_min",
-              "Minutes the drop happens within",
-              { min: 1 },
-            )}<span class="hint">min · open for at most</span></span><span class="num-unit">${this._edNumber(
-              "window_detect.max_min",
-              "Longest minutes a detected window stays open",
-              { min: 5 },
-            )}<span class="hint">min</span></span></span>`
-          : `<span class="hint">Off</span>`
-      }</div>
-      <div class="stype-end">${this._edSwitch("window_detect.enabled", "Detect open windows")}</div></div>`;
     // each card its own Add sensor, of its types (no group: every type, in the first card)
     const open = e.addOpen === "sensor" ? e.sensorGroup || "climate" : null;
     const card = (group, title, hint, rows, extra = "") => `<div class="card section">
@@ -3945,7 +4068,7 @@ class RoomClimatePanel extends HTMLElement {
         "other",
         "Sensors · Windows and presence",
         "Shown on the room's card and page; nothing acts on them yet.",
-        SENSOR_GROUPS.other.map((t) => (t === "window" ? row(t) + detect : row(t))).join(""),
+        SENSOR_GROUPS.other.map((t) => row(t)).join(""),
         binaryHint,
       ),
     ].join("");
@@ -7585,7 +7708,19 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rt-card h2 { font-size: 14px; line-height: 20px; }
 .rt-val { position: absolute; top: 14px; right: 20px; display: flex; align-items: flex-start; gap: 3px; line-height: 1; }
 .rt-val b { font-size: 46px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.rt-val span { font-size: 18px; font-weight: 500; color: var(--secondary-text-color); margin-top: 5px; }
+.rt-unit { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 5px; }
+.rt-unit > span { font-size: 18px; font-weight: 500; color: var(--secondary-text-color); }
+.rt-trend { display: inline-flex; flex: none; }
+.rt-trend svg { width: 20px; height: 20px; }
+.rt-word .rt-trend svg { width: 16px; height: 16px; }
+.rt-trend.t-temperature { color: var(--lv-temp); } .rt-trend.t-humidity { color: var(--lv-hum); }
+.rt-trend.t-pm25.up { color: var(--lv-q3); } .rt-trend.t-pm25.down { color: var(--lv-q0); }
+.rt-end { margin-left: auto; align-self: flex-start; font-size: 12px; }
+.rt-pm { margin-left: auto; align-self: flex-start; display: flex; align-items: flex-start; gap: 10px; line-height: 1; }
+.rt-pm-l { font-size: 12px; color: var(--secondary-text-color); padding-top: 2px; }
+.rt-pm-v { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; white-space: nowrap; }
+.rt-pm-v b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rt-pm-v small { font-size: 10px; color: var(--secondary-text-color); }
 .rt-aq { position: absolute; top: 16px; right: 20px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .rt-segs { display: flex; gap: 3px; }
 .rt-segs i { width: 18px; height: 6px; border-radius: 2px; }
@@ -7651,7 +7786,6 @@ details.section[open] > summary { padding-bottom: 8px; }
 .st-val.below { flex-direction: column; align-items: flex-end; gap: 2px; }
 .st-val.below sup { margin-left: 0; font-size: 9px; }
 .st-val.word b { max-width: 120px; font-size: 15px; font-weight: 600; line-height: 1.2; white-space: normal; text-align: right; }
-.wd-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .info { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--secondary-text-color); cursor: help; }
 .info svg { width: 16px; height: 16px; fill: currentColor; }
 .st-tile.calc { cursor: default; background: color-mix(in srgb, var(--primary-color) 5%, transparent); }

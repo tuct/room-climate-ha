@@ -308,7 +308,7 @@ test("Room AQI from the AQI index: the page's bar, its word, the badge and the h
   };
   const top = p._roomTop(r);
   // four levels, never a number: Poor
-  assert.match(top, /aria-label="Room AQI Poor, 4 of 4"><i class="" style="background: var\(--lv-q0\)"><\/i>/);
+  assert.match(top, /aria-label="Room AQI Poor, 4 of 4" title="From the AQI index of 2 sensors \(Room AQI from, in the editor\)"><i class="" style="background: var\(--lv-q0\)"><\/i>/);
   assert.match(top, /<span class="rt-word"><i class="gd-dot" style="background: var\(--lv-q3\)"><\/i>Poor<\/span>/);
   assert.match(top, />Room AQI · AQI index<\/span>/);
   assert.match(p._roomAqiBadge(r), /<span class="aqi-pill" title="From the AQI index of 2 sensors"><i style="background: var\(--lv-q3\)"><\/i>Poor<\/span>/);
@@ -326,6 +326,35 @@ test("Room AQI from the AQI index: the page's bar, its word, the badge and the h
   assert.deepEqual([epa.entity, epa.scale], [ROOM.entities.air_quality, "epa"]);
   assert.equal(p._bandWord(epa, p._bandLevel(epa, "4")), "Very unhealthy");
   assert.equal(p._bandWord(epa, p._bandLevel(epa, "2")), "Unhealthy for sensitive groups");
+});
+
+test("the room's page: arrows while a value changes fast, the PM2.5 beside the purifiers", () => {
+  const [p] = renderer("/rooms/r1");
+  const v = ROOM.state.values;
+  const still = p._roomTop(ROOM);
+  assert.doesNotMatch(still, /rt-trend/);
+  // the room's PM2.5, like a tile without its icon
+  assert.match(still, /<span class="rt-pm" title="The room&#39;s PM2\.5 · Bedroom purifier"><span class="rt-pm-l">PM2\.5<\/span><span class="rt-pm-v"><b>\d+<\/b><small>µg\/m³<\/small><\/span><\/span><\/div>/);
+  const r = {
+    ...ROOM,
+    state: {
+      ...ROOM.state,
+      values: {
+        ...v,
+        temperature: { ...v.temperature, trend: { change: 0.8, minutes: 15 } },
+        humidity: { ...v.humidity, trend: { change: -6, minutes: 4 } },
+        pm25: { ...v.pm25, trend: { change: 12, minutes: 8 } },
+      },
+    },
+  };
+  const top = p._roomTop(r);
+  // under the unit, in the value's colour; the PM2.5's before the AQI word
+  assert.match(top, /<span>°C<\/span><span class="rt-trend t-temperature up" role="img" aria-label="Rising fast: \+0\.8 °C in 15 min"/);
+  assert.match(top, /<span>%<\/span><span class="rt-trend t-humidity down" role="img" aria-label="Falling fast: −6 % in 4 min"/);
+  assert.match(top, /<span class="rt-word"><span class="rt-trend t-pm25 up" role="img" aria-label="Rising fast: PM2\.5 \+12 µg\/m³ in 8 min"/);
+  // a room without a PM2.5 sensor: no box
+  const noPm = { ...ROOM, sensors: ROOM.sensors.filter((x) => x.type !== "pm25") };
+  assert.doesNotMatch(p._roomTop(noPm), /rt-pm"/);
 });
 
 test("suggested from the areas: a purifier in no room, in an area without a room", () => {
@@ -365,14 +394,14 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   const [p, root] = renderer("/rooms/r1");
   let html = root.innerHTML;
   // a card each, its value large
-  assert.match(html, /<section class="card rt-card" aria-label="Temperature">\s*<h2>Temperature<\/h2><span class="rt-val"><b>21\.4<\/b><span>°C<\/span>/);
+  assert.match(html, /<section class="card rt-card" aria-label="Temperature">\s*<h2>Temperature<\/h2><span class="rt-val"><b>21\.4<\/b><span class="rt-unit"><span>°C<\/span><\/span>/);
   assert.match(html, /Sensors<span class="rt-sub">20\.8–22\.1 · 2 sensors<\/span>/);
-  assert.match(html, /aria-label="Humidity">\s*<h2>Humidity<\/h2><span class="rt-val"><b>44<\/b><span>%/);
+  assert.match(html, /aria-label="Humidity">\s*<h2>Humidity<\/h2><span class="rt-val"><b>44<\/b><span class="rt-unit"><span>%/);
   assert.match(html, /Humidifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 3 of 4">/);
   assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
   // what the air is like, and apart from it what the purifiers do
   // the bar and its word: the room's AQI (calculated here), in its five levels
-  assert.match(html, /aria-label="Room AQI Good, 1 of 5"><i class="" style="background: #00e400"><\/i><i class="dim" style="background: #ffff00"><\/i>/);
+  assert.match(html, /aria-label="Room AQI Good, 1 of 5" title="Calculated from the particles \(Room AQI from, in the editor\)"><i class="" style="background: #00e400"><\/i><i class="dim" style="background: #ffff00"><\/i>/);
   assert.match(html, /<span class="rt-src" title="Calculated from the particles \(Room AQI from, in the editor\)">Room AQI · calculated<\/span>/);
   assert.match(html, /<span class="rt-word"><i class="gd-dot" style="background: #00e400"><\/i>Good<\/span>/);
   assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
@@ -780,7 +809,7 @@ function withDetection(path) {
   const room = p._rooms.rooms[0];
   p._rooms.rooms = [{
     ...room,
-    window_detect: { enabled: true, drop: 1, window_min: 5, max_min: 30 },
+    window_detect: { enabled: true },
     state: {
       ...room.state,
       window: { open: true, sensors: ["detected"], since, detected: { open: true, since, drop: 1.4 } },
@@ -800,18 +829,21 @@ test("open windows detected from a quick drop of the temperature: the room's win
   p._render();
   let html = root.innerHTML;
   assert.match(html, /data-type="window">[\s\S]*?temperature drop[\s\S]*?<b>Open<\/b>/);
-  assert.match(html, /Temperature drop <span class="hint">1 °C within 5 min<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
-  // the editor: off by default, its settings once on
+  assert.match(html, /Temperature drop <span class="hint">a fall of 1 °C within 5 min, until it is stable or rises<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
+  // Setup: the detected window among the window's sensors, while it is on
   [p, root] = withDetection("/rooms/r1/edit");
-  p._edit.draft.window_detect = { enabled: false, drop: 1, window_min: 5, max_min: 30 };
+  html = root.innerHTML;
+  assert.match(html, /<span class="sn">Window detected<\/span><span class="src">Auto<\/span><b>Open<\/b>/);
+  assert.doesNotMatch(html, /data-field="window_detect\.enabled"/); // the option is under Configuration
+  p._setDraft("window_detect.enabled", false);
+  assert.doesNotMatch(root.innerHTML, /Window detected/);
+  // Configuration: the option, nothing to set
+  p._edit.tab = "config";
   p._render();
   html = root.innerHTML;
-  assert.match(html, /Detect open windows <span class="info" tabindex="0" title="Based on a quick drop of the room's temperature/);
+  assert.match(html, /Auto-detect open windows[\s\S]*?1 °C within 5 minutes\) is an open window, until the temperature is stable or rises again/);
   assert.match(html, /data-action="ed-set" data-field="window_detect\.enabled" data-value="true"/);
-  assert.doesNotMatch(html, /data-ed-field="window_detect\.drop"/);
   p._setDraft("window_detect.enabled", true);
   html = root.innerHTML;
-  assert.match(html, /step="0\.1" value="1" data-ed-field="window_detect\.drop"/);
-  assert.match(html, /data-ed-field="window_detect\.window_min"/);
-  assert.match(html, /data-ed-field="window_detect\.max_min"/);
+  assert.doesNotMatch(html, /Keep a detected window open|window_detect\.(drop|window_min|max_min|keep_min)/);
 });

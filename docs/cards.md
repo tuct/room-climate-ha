@@ -67,7 +67,7 @@ plus one. The cards show it as bars and as "level 3", never with air words.
 type: custom:room-climate-room-card
 area: living_room   # the room's area (or room: <its id>)
 show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
-controls: [air_quality, humidity, ac]                                 # no key: all
+controls: [heating, ac, humidity, air_quality]                        # no key: all
 ```
 
 | Option | Values | |
@@ -75,7 +75,7 @@ controls: [air_quality, humidity, ac]                                 # no key: 
 | `area` | an area id | the room by its area (the card editor picks it) |
 | `room` | a room id | instead of `area` |
 | `show` | `temperature`, `humidity`, `pm25`, `aqi`, `heating`, `window`, `presence` | the values and chips shown |
-| `controls` | `air_quality`, `humidity`, `ac` | the blocks with controls |
+| `controls` | `heating`, `ac`, `humidity`, `air_quality` | the blocks with controls; `heating`: the main thermostat's mode and target (17 to 26 °C) |
 
 **Large** (12 columns):
 
@@ -87,7 +87,9 @@ controls: [air_quality, humidity, ac]                                 # no key: 
   *Purifiers*. Each has its icon, its name with the level as bars, a status
   line and its controls.
   - *Heating / AC:* what the heating does and its target ("Idle · set to
-    21.5 °C"), from the room's `sensor.<room>_heating`. With `ac`, each A/C
+    21.5 °C"), from the room's `sensor.<room>_heating`. With `heating`, the
+    main thermostat's mode (*Off*, *Heat*, *Auto*, as it has them) and its
+    target with − and + (17 to 26 °C, not while off). With `ac`, each A/C
     unit of the room with its state, a power button, its modes and its
     target with − and +.
   - *Humidifiers:* Off, Manual and Auto; the target with − and + in Auto only.
@@ -95,7 +97,7 @@ controls: [air_quality, humidity, ac]                                 # no key: 
 
 **Medium** (6 columns or fewer): air only (PM2.5 large), humidity only (the
 humidity large, with its target), or both: the values in one line and two
-smaller switches, each under its own header (*Purifier*, *Humidifier*).
+smaller switches, each under its own header (*Humidifier*, then *Purifier*).
 `controls` picks which.
 
 **Small** (1 row): the name, temperature, humidity, the Room AQI and the

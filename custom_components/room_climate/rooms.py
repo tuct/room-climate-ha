@@ -132,6 +132,8 @@ from .rooms_logic import (
     Smoother,
     Step,
     Thermo,
+    Trend,
+    TrendTracker,
     WindowDetector,
     WindowState,
     air_quality,
@@ -1199,6 +1201,7 @@ class RoomManager:
         state["air_quality_sensor"] = quality.worst.top if quality.worst else None
         state["air_quality_levels"] = quality.levels
         # the combined value per sensor type, and the purifiers' total CADR
+        trends = runner.trends if runner is not None else {}
         state["values"] = {
             t.type: {
                 "value": t.value,
@@ -1208,6 +1211,7 @@ class RoomManager:
                 "min": t.min,
                 "max": t.max,
                 "avg": t.avg,
+                "trend": trend_dict(trends.get(t.type)),
             }
             for t in quality.types
         }
@@ -1492,6 +1496,11 @@ def detected_dict(detected: DetectedWindow) -> dict[str, Any]:
     return {"open": detected.open, "since": _iso(detected.since), "drop": detected.drop}
 
 
+def trend_dict(trend: Trend | None) -> dict[str, Any] | None:
+    """A value changing fast, for the panel."""
+    return {"change": trend.change, "minutes": trend.minutes} if trend is not None else None
+
+
 def presence_dict(presence: PresenceState) -> dict[str, Any]:
     """The room's presence for entities and the panel."""
     return {
@@ -1570,6 +1579,8 @@ class RoomRunner:
         self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
         self.presence = PresenceKeeper()  # occupied, with its hold time
         self.window = WindowDetector()  # an open window from a quick drop of the temperature
+        self.trend = TrendTracker()  # values changing fast, shown on the room's page
+        self.trends: dict[str, Trend] = {}
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
         self.thermo_entities: tuple[str, ...] = ()  # its thermostats', shown
         self._own: deque[str] = deque(maxlen=64)  # context ids of our calls
@@ -1858,6 +1869,7 @@ class RoomRunner:
             readings = readings_of(self.hass, config)
             values = {t.type: t.value for t in type_values(config, readings)}
             self._smooth_values(values, now)
+            self.trends = self.trend.step(values, now)
             self.presence.step(
                 contacts_of(self.hass, config, PRESENCE), now, config.presence_hold_min * 60
             )

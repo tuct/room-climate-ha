@@ -106,17 +106,19 @@ sensors.
 * **Windows & doors:** binary sensors with the device class `window`, `door`,
   `opening` or `garage_door`. The room's window is open while any of them is.
 * **Presence:** binary sensors with the device class `occupancy`, `presence`
-  or `motion`. The room is occupied while any of them is on, and for 10
-  minutes after the last one goes off (set in the editor, 0 to 240), since
-  motion sensors go off between movements.
-* **Detect open windows:** an option of the room (in the editor, under
-  windows and presence), off by default. A quick drop of the room's
-  temperature counts as an open window: 1 °C within 5 minutes (set 0.3 to
-  5 °C and 1 to 30 minutes). It is closed again once the temperature is back
-  up 0.3 °C from its lowest, or after 30 minutes (5 to 240); the drop has to
-  happen again to open it again. The room gets a *Window detected* binary
-  sensor (with `since` and `drop`), and its *Window* counts it as one of its
-  windows (`detected` in `open`), also without a window sensor.
+  or `motion`. The room is occupied while any of them is on. *Occupied for
+  … min after* keeps it occupied after the last one goes off (1 by default,
+  0 to 240): a few minutes suit motion sensors, which go off between
+  movements.
+* **Auto-detect open windows:** an option of the room (in the editor,
+  under *Configuration*), off by default, with nothing to set. A quick fall
+  of the room's temperature (1 °C within 5 minutes) is an open window. It
+  stays open while the temperature keeps falling, and closes once it rises
+  again (0.3 °C from its lowest) or is stable (not 0.1 °C lower for 5
+  minutes); a new quick fall opens it again. The room gets a *Window detected* binary
+  sensor (with `since` and `drop`), listed with the room's window sensors
+  in the editor's *Setup*, and its *Window* counts it as one of its windows
+  (`detected` in `open`), also without a window sensor.
 * **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
   *Empty*), the same chips on the room's page, and each sensor in its list.
 
@@ -125,8 +127,8 @@ sensors.
 A room shows its heating: its main thermostat and its A/C units (any
 `climate` entity, see [Thermostats](mapping.md#thermostats-and-ac-units)).
 The room's page sets its A/C units (power, mode and target, see
-[the A/C's controls](pages.md#thermostats)); its heating thermostat is shown
-only, for now.
+[the A/C's controls](pages.md#thermostats)) and its main thermostat (its mode
+and target, from 17 to 26 °C).
 
 * **Main thermostat:** one heating thermostat. For a new room the area's is
   picked: the one that controls the whole room, else a Versatile or Better
@@ -138,9 +140,15 @@ only, for now.
   thermostat's reading and target, and *changed by hand* where it says so.
 * **Temperature:** their readings join the room's temperature sensors (a
   climate entity's `current_temperature`), and can be removed like any other.
-* **Shown:** a heating line on the room's card. On its page the temperature
-  card shows the state and the main thermostat's target, and the devices list
-  each thermostat and A/C unit with what it is doing.
+* **Shown and set:** a heating line on the room's card, with the main
+  thermostat's mode and target to set (the card's controls go heating,
+  humidity, air quality). On its page the
+  temperature card shows the state and sets the main thermostat: its mode
+  (*Off* first, then the thermostat's own, such as *Heat* and *Auto*) and,
+  unless it is off, its target from 17 to 26 °C in its own steps (within its
+  own limits, if they are narrower). Its card under *Devices* sets the same,
+  the mode as a dropdown. A change shows at once, *Sending…* until the
+  thermostat reports it.
 
 ## By hand
 
@@ -158,12 +166,20 @@ max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 
 A room's page starts with three cards, each with its value large:
 
-* **Temperature:** with the heating's state, the main thermostat's target and
-  the pressure, where the room has them.
+* **Temperature:** with the heating's state, the main thermostat's mode and
+  target to set, and the pressure, where the room has them.
 * **Humidity:** with the humidifiers' level, their mode and the target.
 * **Air quality:** the Room AQI's word on its segments (five calculated,
   four from the AQI index), what rates it (*Room AQI · calculated* or *AQI
-  index*), the purifiers' level and their mode.
+  index*), the purifiers' level and their mode, and beside them the room's
+  PM2.5 if it has a PM2.5 sensor.
+
+While a value changes fast, an arrow up or down shows it, and hovering it gives
+the change (*Rising fast: +0.8 °C in 15 min*): under the unit for the
+temperature (0.5 °C within 15 minutes) and the humidity (5 % within 15
+minutes), and before the AQI's word for PM2.5 (a quarter of its value and at
+least 5 µg/m³ within 10 minutes; red rising, green falling). It goes once the
+change is more than those minutes ago.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
@@ -174,7 +190,7 @@ Last, folded at first:
 
 * **Devices:** by kind, each as a card as on the Devices tab: power, speed or
   mist level, mode, and a humidifier's own target while it runs on it. A/C
-  units have their controls; the main thermostat is shown only.
+  units and the main thermostat have their controls.
 * **Sensors:** a tile per type with the room's value, how it is combined and
   the spread (min, average, max), always in the same order: a row for the
   climate (temperature, humidity, pressure), then one for the air quality
@@ -192,11 +208,13 @@ it on both tabs:
   thermostats; added from a menu, removed with ×) and the sensors in two
   cards, climate and air quality, each with its own *Add sensor*. Each type
   lists its sensors with their area and value, how they combine and the
-  room's value. Windows and presence have their own card, with *Detect
-  open windows*.
+  room's value. Windows and presence have their own card; with
+  *Auto-detect open windows* on, its *Window detected* sensor is among the
+  windows.
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.3.0" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
 
-* **Configuration:** the room's AQI source, the purifiers' profile settings
+* **Configuration:** the room's AQI source and *Auto-detect open
+  windows*, the purifiers' profile settings
   and levels, the humidifiers' levels and warm mist, and the heating. The
   humidity target is set on the room's page, in Auto.
 
@@ -213,7 +231,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **Air quality** (sensor) | 0–4, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Very unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
 | **Window** (binary sensor) | On while any of its window and door sensors is open, or an open window is detected, with `open` (which ones) and `since`. Only with such a sensor or the detection |
-| **Window detected** (binary sensor) | On while the room's temperature dropped quickly, with `since` and `drop` (°C). Only with *Detect open windows* on |
+| **Window detected** (binary sensor) | On while the room's temperature dropped quickly, with `since` and `drop` (°C). Only with *Auto-detect open windows* on |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
 | **AQI** (sensor) | The room's US AQI over 10 minutes, the number (the page and cards show the Room AQI's word) |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
