@@ -4,9 +4,8 @@
 
 # Room Climate
 
-**Everything for a room's climate and air in one place.** Assign the room's
-purifiers, humidifiers and thermostat, and go: see its temperature, humidity
-and air quality, and control them all from one page.
+**View and control a room's climate and air quality at a glance.**
+Assign its purifiers, humidifiers and thermostat, and go.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-hero.png?v=0.3.1" width="720" alt="A bedroom's page: the temperature with its heating set to Heat at 21 °C, the humidity with its humidifier's modes, the air quality with the purifiers in Quiet, and the history of the air quality, temperature, humidity and heating in two charts">
 
