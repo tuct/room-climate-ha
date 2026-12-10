@@ -7,9 +7,11 @@
 // defines the page element once per session, so after an update the old code
 // keeps running until the page is reloaded; the page then says so.
 const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null;
-// the page runs an older build: the versions, without their hash (0.3.0-1a2b3c4d5e)
+// a version as people read it: without the build's hash (0.3.0-1a2b3c4d5e)
+const versionOf = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+// the page runs an older build: the versions, without their hash
 const updatedText = (now, loaded) => {
-  const base = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+  const base = versionOf;
   return base(now) === base(loaded)
     ? `Room Climate was updated; this page still runs the earlier build of ${base(loaded)}.`
     : `Room Climate was updated to ${base(now)}; this page still runs ${base(loaded)}.`;
@@ -1869,7 +1871,7 @@ class RoomClimatePanel extends HTMLElement {
         }
         ${tabs}
         ${view}
-        <div class="footer muted">Room Climate${version ? ` ${esc(version)}` : ""}</div>
+        <div class="footer muted">Room Climate${version ? ` ${esc(versionOf(version))}` : ""}</div>
       </div>`;
     if (this._hass) {
       this._seen = {};

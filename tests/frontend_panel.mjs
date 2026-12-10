@@ -869,3 +869,10 @@ test("open windows detected from a quick drop of the temperature: the room's win
   html = root.innerHTML;
   assert.doesNotMatch(html, /Keep a detected window open|window_detect\.(drop|window_min|max_min|keep_min)/);
 });
+
+test("the footer names the version without the build's hash", () => {
+  const [p, root] = renderer("/rooms");
+  p._panel = { config: { version: "0.3.1-0aff913517" } };
+  p._render();
+  assert.match(root.innerHTML, /<div class="footer muted">Room Climate 0\.3\.1<\/div>/);
+});
