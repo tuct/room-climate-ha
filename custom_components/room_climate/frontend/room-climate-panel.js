@@ -169,6 +169,8 @@ const AC_CONFIRM_MS = 2 * 60e3;
 const AC_TARGET_DELAY_MS = 700;
 // the modes in which an A/C has no target to set
 const AC_NO_TARGET = ["off", "dry", "fan_only"];
+// a room's main thermostat: its target from 17 to 26 °C (within its own limits)
+const THERMO_TARGET_C = [17, 26];
 const deviceImage = (model) =>
   `<svg class="dev-img" viewBox="0 0 48 48" aria-hidden="true">${DEVICE_SHAPES[deviceShape(model)]}</svg>`;
 // The product photo of tuct/levoit over the drawing: the drawing shows while
@@ -1426,6 +1428,12 @@ class RoomClimatePanel extends HTMLElement {
           "the high end",
         )}`;
     }
+    const notes = this._acNotes(pending);
+    return `<div class="ac-ctl">${power}${modes ? `<div class="segs" role="group" aria-label="Mode">${modes}</div>` : ""}${target}${notes}</div>`;
+  }
+
+  // what is being sent to a climate entity: Sending…, Not confirmed, Not sent
+  _acNotes(pending) {
     const notes = Object.values(pending)
       .map((p) =>
         p.error
@@ -1436,9 +1444,61 @@ class RoomClimatePanel extends HTMLElement {
       )
       .filter((note, i, all) => all.indexOf(note) === i)
       .join("");
-    return `<div class="ac-ctl">${power}${modes ? `<div class="segs" role="group" aria-label="Mode">${modes}</div>` : ""}${target}${
-      notes ? `<div class="ac-notes" role="status">${notes}</div>` : ""
-    }</div>`;
+    return notes ? `<div class="ac-notes" role="status">${notes}</div>` : "";
+  }
+
+  // a room's main thermostat: its mode (Off first, then its own) and its target
+  // (17-26 °C within its own limits, not while off). As buttons on the room's
+  // page; as a dropdown after the target on its device card (`select`).
+  _thermoControls(entityId, { step, select = false, title = "" } = {}) {
+    const st = this._hass?.states?.[entityId];
+    if (!st) return "";
+    const usable = this._usable(st);
+    const a = st.attributes || {};
+    const pending = this._acPendingOf(entityId);
+    const shown = (field, actual) => {
+      const p = pending[field];
+      return p && !p.stale && !p.error ? p.value : actual;
+    };
+    const mode = shown("mode", usable ? st.state : null);
+    const dis = usable ? "" : "disabled";
+    const own = a.hvac_modes || [];
+    const list = [...own.filter((m) => m === "off"), ...own.filter((m) => m !== "off")];
+    const of = title ? ` of ${title}` : "";
+    let modes = "";
+    if (list.length && select)
+      modes = `<select class="mode-select" data-action="none" data-thermo-mode="${esc(entityId)}" aria-label="${esc(`Mode${of}`)}" ${dis}>${
+        list.includes(mode) ? "" : `<option value="" selected disabled>${esc(hvacMode(mode) || "Mode")}</option>`
+      }${list.map((m) => `<option value="${esc(m)}"${m === mode ? " selected" : ""}>${esc(hvacMode(m))}</option>`).join("")}</select>`;
+    else if (list.length)
+      modes = `<div class="segs" role="group" aria-label="${esc(`Mode${of}`)}">${list
+        .map(
+          (m) =>
+            `<button class="seg${m === mode ? " on" : ""}" ${dis} aria-pressed="${m === mode}" data-action="ac-mode" data-entity="${esc(
+              entityId,
+            )}" data-value="${esc(m)}">${esc(hvacMode(m))}</button>`,
+        )
+        .join("")}</div>`;
+    const unit = this._hass?.config?.unit_system?.temperature || "°C";
+    let target = "";
+    const value = Number(shown("target", a.temperature));
+    if (mode && mode !== "off" && a.temperature != null && Number.isFinite(value)) {
+      const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
+      const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
+      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
+      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
+      const button = (delta, text, what) => {
+        const next = Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
+        return `<button class="step" aria-label="${what}" ${!usable || next === value ? "disabled" : ""} data-action="ac-target" data-entity="${esc(
+          entityId,
+        )}" data-field="target" data-value="${next}">${text}</button>`;
+      };
+      target = `<div class="stepper">${button(-stepBy, "−", "Lower the target")}<span class="val">Target ${esc(
+        formatNumber(value),
+      )} ${esc(unit)}</span>${button(stepBy, "+", "Raise the target")}</div>`;
+    }
+    const notes = this._acNotes(pending);
+    return select ? `${target}${modes}${notes}` : `${modes}${target}${notes}`;
   }
 
   async _callService(domain, service, entityId, args) {
@@ -1560,6 +1620,13 @@ class RoomClimatePanel extends HTMLElement {
         this._setDraft(field, value);
         return;
       }
+    }
+    const thermoMode = ev.target.closest("select[data-thermo-mode]");
+    if (thermoMode) {
+      // a thermostat's card: its mode
+      thermoMode.blur();
+      this._acSet(thermoMode.dataset.thermoMode, "mode", thermoMode.value);
+      return;
     }
     const preset = ev.target.closest("select[data-preset]");
     if (preset) {
@@ -2151,8 +2218,8 @@ class RoomClimatePanel extends HTMLElement {
     return d.online === false || !t.usable;
   }
 
-  // Devices card of a thermostat: shown only, its controls come later. In its
-  // room (`inRoom`) without its readings, and with an A/C unit's controls.
+  // Devices card of a thermostat. In its room (`inRoom`) without its readings,
+  // and with its controls (`extra`): an A/C unit's, or the main thermostat's.
   _thermostatCard(d, { inRoom = false, extra = "" } = {}) {
     const t = this._thermo((key) => this._dstate(d, key));
     const offline = this._thermoOffline(d, t);
@@ -2892,29 +2959,38 @@ class RoomClimatePanel extends HTMLElement {
     const heat = st.heating;
     const pressure = this._roomValue(r, "pressure");
     const pressureText = pressure
-      ? `<span class="muted">Pressure <b>${esc(pressure.value)}</b> ${esc(pressure.unit)}</span>`
+      ? `<span class="muted rt-end">Pressure <b>${esc(pressure.value)}</b> ${esc(pressure.unit)}</span>`
       : "";
     if (temp || heat) {
       const main = heat?.thermostat;
       const acs = heat?.ac_units || [];
       const ctl = [];
+      let link = "";
+      let hand = "";
       if (main) {
-        const name = this._thermoInfo(main.device_id)?.name;
-        const link = name
+        const info = this._thermoInfo(main.device_id);
+        const name = info?.name;
+        link = name
           ? `<a href="${esc(this._devicePath(name))}" data-action="navigate" data-path="${esc(this._devicePath(name))}">${esc(main.title)}</a>`
           : esc(main.title);
         const target =
           heat.target_low != null && heat.target_high != null
             ? `${formatNumber(heat.target_low)}–${this._degrees(heat.target_high)}`
             : this._degrees(heat.target);
-        const hand = heat.override
+        hand = heat.override
           ? ` · changed by hand${heat.override_until ? ` until ${esc(this._time(heat.override_until))}` : ""}`
           : "";
+        // its mode and target, set here; without a climate entity, in words
+        const controls = info?.climate
+          ? this._thermoControls(info.climate, { step: info.target_step, title: main.title })
+          : "";
         ctl.push(
-          heat.state === "off" || !target
-            ? `<span>${link} is off</span>`
-            : `<span>Set to <b>${esc(target)}</b> on ${link}${hand}</span>`,
+          controls ||
+            (heat.state === "off" || !target
+              ? `<span>${link} is off</span>`
+              : `<span>Set to <b>${esc(target)}</b> on ${link}${hand}</span>`),
         );
+        if (!controls) link = hand = "";
       }
       if (acs.length)
         ctl.push(
@@ -2924,16 +3000,17 @@ class RoomClimatePanel extends HTMLElement {
               : `${acs.filter((u) => u.online && u.mode !== "off").length} of ${acs.length} A/C units on`,
           )}</span>`,
         );
-      if (pressureText) ctl.push(pressureText);
       const body = heat
         ? row(
             "thermometer",
             "temp",
             main && acs.length ? "Heating / A/C" : main ? "Heating" : "A/C",
-            esc(HEAT_WORDS[heat.state] || "No reading"),
+            // with its controls: the thermostat's name, and a change by hand
+            `${esc(HEAT_WORDS[heat.state] || "No reading")}${link ? ` · ${link}` : ""}${hand}`,
             this._heatLine(heat),
+            pressureText,
           )
-        : row("thermometer", "temp", "Sensors", esc(from("temperature")));
+        : row("thermometer", "temp", "Sensors", esc(from("temperature")), "", pressureText);
       cards.push(card("Temperature", big(temp, this._trendArrow(r, "temperature")), body, ctl.join("")));
     }
 
@@ -3106,7 +3183,11 @@ class RoomClimatePanel extends HTMLElement {
       const climate = info?.climate;
       const on = unit.online && unit.mode !== "off";
       count(climate, on);
-      const extra = ac && climate ? this._acControls(climate, { step: info.target_step }) : "";
+      const extra = !climate
+        ? ""
+        : ac
+          ? this._acControls(climate, { step: info.target_step })
+          : `<div class="ac-ctl">${this._thermoControls(climate, { step: info.target_step, select: true, title: name })}</div>`;
       const d = page ? this._device(page) : null;
       if (d) return this._thermostatCard(d, { inRoom: true, extra });
       return plain({
@@ -7625,6 +7706,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rt-word .rt-trend svg { width: 16px; height: 16px; }
 .rt-trend.t-temperature { color: var(--lv-temp); } .rt-trend.t-humidity { color: var(--lv-hum); }
 .rt-trend.t-pm25.up { color: var(--lv-q3); } .rt-trend.t-pm25.down { color: var(--lv-q0); }
+.rt-end { margin-left: auto; align-self: flex-start; font-size: 12px; }
 .rt-pm { margin-left: auto; align-self: flex-start; display: flex; align-items: flex-start; gap: 10px; line-height: 1; }
 .rt-pm-l { font-size: 12px; color: var(--secondary-text-color); padding-top: 2px; }
 .rt-pm-v { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; white-space: nowrap; }

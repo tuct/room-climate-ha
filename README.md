@@ -152,8 +152,8 @@ closed and after a restart.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a
   Versatile or Better Thermostat, a valve) and its A/C units. The room
   shows whether it heats or cools, the reading and the target; the A/C
-  units can be turned on and off, and their mode and target set. The
-  heating is shown only for now.
+  units can be turned on and off, and their mode and target set; the main
+  thermostat's mode and target (17 to 26 °C) too.
 - **Windows and presence:** an open window and whether someone is in, from
   the area's sensors, and an open window from a quick drop of the room's
   temperature (an option, with its own sensor). Shown only for now.

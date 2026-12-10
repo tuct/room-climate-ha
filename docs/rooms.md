@@ -127,8 +127,8 @@ sensors.
 A room shows its heating: its main thermostat and its A/C units (any
 `climate` entity, see [Thermostats](mapping.md#thermostats-and-ac-units)).
 The room's page sets its A/C units (power, mode and target, see
-[the A/C's controls](pages.md#thermostats)); its heating thermostat is shown
-only, for now.
+[the A/C's controls](pages.md#thermostats)) and its main thermostat (its mode
+and target, from 17 to 26 °C).
 
 * **Main thermostat:** one heating thermostat. For a new room the area's is
   picked: the one that controls the whole room, else a Versatile or Better
@@ -140,9 +140,13 @@ only, for now.
   thermostat's reading and target, and *changed by hand* where it says so.
 * **Temperature:** their readings join the room's temperature sensors (a
   climate entity's `current_temperature`), and can be removed like any other.
-* **Shown:** a heating line on the room's card. On its page the temperature
-  card shows the state and the main thermostat's target, and the devices list
-  each thermostat and A/C unit with what it is doing.
+* **Shown and set:** a heating line on the room's card. On its page the
+  temperature card shows the state and sets the main thermostat: its mode
+  (*Off* first, then the thermostat's own, such as *Heat* and *Auto*) and,
+  unless it is off, its target from 17 to 26 °C in its own steps (within its
+  own limits, if they are narrower). Its card under *Devices* sets the same,
+  the mode as a dropdown. A change shows at once, *Sending…* until the
+  thermostat reports it.
 
 ## By hand
 
@@ -160,8 +164,8 @@ max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 
 A room's page starts with three cards, each with its value large:
 
-* **Temperature:** with the heating's state, the main thermostat's target and
-  the pressure, where the room has them.
+* **Temperature:** with the heating's state, the main thermostat's mode and
+  target to set, and the pressure, where the room has them.
 * **Humidity:** with the humidifiers' level, their mode and the target.
 * **Air quality:** the Room AQI's word on its segments (five calculated,
   four from the AQI index), what rates it (*Room AQI · calculated* or *AQI
@@ -184,7 +188,7 @@ Last, folded at first:
 
 * **Devices:** by kind, each as a card as on the Devices tab: power, speed or
   mist level, mode, and a humidifier's own target while it runs on it. A/C
-  units have their controls; the main thermostat is shown only.
+  units and the main thermostat have their controls.
 * **Sensors:** a tile per type with the room's value, how it is combined and
   the spread (min, average, max), always in the same order: a row for the
   climate (temperature, humidity, pressure), then one for the air quality
