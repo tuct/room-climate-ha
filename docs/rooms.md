@@ -140,7 +140,9 @@ and target, from 17 to 26 °C).
   thermostat's reading and target, and *changed by hand* where it says so.
 * **Temperature:** their readings join the room's temperature sensors (a
   climate entity's `current_temperature`), and can be removed like any other.
-* **Shown and set:** a heating line on the room's card. On its page the
+* **Shown and set:** a heating line on the room's card, with the main
+  thermostat's mode and target to set (the card's controls go heating,
+  humidity, air quality). On its page the
   temperature card shows the state and sets the main thermostat: its mode
   (*Off* first, then the thermostat's own, such as *Heat* and *Auto*) and,
   unless it is off, its target from 17 to 26 °C in its own steps (within its

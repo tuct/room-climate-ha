@@ -182,3 +182,15 @@ test("the thermostat's target stays within 17 and 26 °C, and is gone while off"
   assert.deepEqual(calls, [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }]]);
   assert.match(p._thermoControls("climate.office_vt"), /<button class="seg on"[^>]*data-value="off">Off<\/button>/);
 });
+
+test("the room's card in the list: heating, humidity, air quality, the thermostat set there too", () => {
+  const p = panel();
+  p._hass.states["climate.office_vt"] = {
+    entity_id: "climate.office_vt",
+    state: "heat",
+    attributes: { hvac_modes: ["off", "heat"], temperature: 21 },
+  };
+  const html = p._roomCard(ROOM);
+  assert.match(html, /<div class="rc-row"><div class="segs" role="group" aria-label="Mode of Office VT">/);
+  assert.match(html, /data-action="ac-target" data-entity="climate\.office_vt" data-field="target" data-value="21\.5"/);
+});

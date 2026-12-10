@@ -2853,12 +2853,18 @@ class RoomClimatePanel extends HTMLElement {
         </div>`
       : "";
     const heat = st.heating;
+    // the main thermostat's mode and target, set here as on the room's page
+    const thermo = heat?.thermostat ? this._thermoInfo(heat.thermostat.device_id) : null;
+    const heatCtl = thermo?.climate
+      ? this._thermoControls(thermo.climate, { step: thermo.target_step, title: heat.thermostat.title })
+      : "";
     const heating = heat
       ? `<div class="rc-sec rc-line">
           <div class="rc-sh"><span>Heating</span><span class="${heat.state === "heating" || heat.state === "cooling" ? "accent" : "muted"}">${esc(
             HEAT_WORDS[heat.state] || "No reading",
           )}</span></div>
           <div class="rc-why"><span>${esc(this._heatLine(heat))}</span></div>
+          ${heatCtl ? `<div class="rc-row">${heatCtl}</div>` : ""}
         </div>`
       : "";
     const noArea = r.area_id ? "" : `<span class="tag err">No area: pick one in the editor</span>`;
@@ -2874,7 +2880,7 @@ class RoomClimatePanel extends HTMLElement {
       ${noArea}
       ${this._roomFlags(r)}
       ${tiles ? `<div class="stiles">${tiles}</div>` : ""}
-      ${air}${humidity}${heating}
+      ${heating}${humidity}${air}
       <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
         this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
       )}">Edit</button></div>

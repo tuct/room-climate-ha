@@ -955,7 +955,7 @@ const GROUP_STYLE = `
 // --- the room card -----------------------------------------------------------------
 
 const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi", "heating", "window", "presence"];
-const ROOM_CONTROLS = ["air_quality", "humidity", "ac"];
+const ROOM_CONTROLS = ["heating", "ac", "humidity", "air_quality"];
 // the room's values: entity key, label, unit (else the sensor's), decimals
 const ROOM_VALUES = {
   temperature: { label: "Temperature", digits: 1 },
@@ -990,6 +990,14 @@ const HVAC_MODES = { off: "Off", heat: "Heat", cool: "Cool", heat_cool: "Heat an
 const HVAC_ACTIONS = { heating: "Heating", cooling: "Cooling", drying: "Drying", fan: "Fan", idle: "Idle", defrosting: "Defrosting" };
 const AC_NO_TARGET = ["off", "dry", "fan_only"];
 // 21.5, not 21.50: one decimal at most
+// the main thermostat's target: 17 to 26 °C (within its own limits), as on the room's page
+const THERMO_TARGET_C = [17, 26];
+// its modes: Off first, then Heat before Auto
+const hvacOrder = (modes) => {
+  const order = Object.keys(HVAC_MODES);
+  const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
+  return [...(modes || [])].sort((x, y) => rank(x) - rank(y));
+};
 const degrees = (v, unit) => (v == null || !Number.isFinite(Number(v)) ? "" : `${Math.round(Number(v) * 10) / 10} ${unit}`);
 
 class RoomClimateRoomCard extends RoomClimateCardBase {
@@ -1023,9 +1031,10 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
               multiple: true,
               mode: "list",
               options: [
-                { value: "air_quality", label: "Air quality mode" },
-                { value: "humidity", label: "Humidity mode and target" },
+                { value: "heating", label: "Heating: the main thermostat's mode and target" },
                 { value: "ac", label: "A/C units: power, mode and target" },
+                { value: "humidity", label: "Humidity mode and target" },
+                { value: "air_quality", label: "Air quality mode" },
               ],
             },
           },
@@ -1077,6 +1086,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       e.heating,
       e.window,
       e.presence,
+      r?.thermostat,
       ...(r?.ac_units || []).map((u) => u.entity_id),
     ].filter(Boolean);
   }
@@ -1097,6 +1107,10 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         : this._call("humidifier", "set_mode", { entity_id: e.humidifier, mode: value });
     else if (act === "target" && e.humidifier)
       this._call("humidifier", "set_humidity", { entity_id: e.humidifier, humidity: Number(value) });
+    else if (act === "th-mode" && this._room?.thermostat)
+      this._call("climate", "set_hvac_mode", { entity_id: this._room.thermostat, hvac_mode: value });
+    else if (act === "th-target" && this._room?.thermostat)
+      this._call("climate", "set_temperature", { entity_id: this._room.thermostat, temperature: Number(value) });
     else if (act.startsWith("ac-") && this._acUnit(el.dataset.entity)) {
       const entity_id = el.dataset.entity;
       if (act === "ac-power") this._call("climate", value === "off" ? "turn_off" : "turn_on", { entity_id });
@@ -1234,8 +1248,8 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     // small (one row): the name, the values, the AQI and the modes
     if (rows === 1) {
       const modes = [
-        air && aqOn ? aqMode : null,
         humidity && humOn ? (humMode === "Auto" && Number.isFinite(target) ? `Auto ${target} %` : humMode) : null,
+        air && aqOn ? aqMode : null,
       ].filter(Boolean);
       return `<div class="compact" data-act="more" role="button" tabindex="0" aria-label="${esc(name)}">
         <span class="trunc nm">${esc(name)}</span>${["temperature", "humidity"]
@@ -1259,8 +1273,8 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
           <div class="mh"><span class="trunc nm" data-act="more">${esc(name)}</span>${aqiWord}</div>
           <div class="muted sm-line">${esc(line(["temperature", "humidity", "pm25"]))}</div>
           <div class="grow"></div>
-          ${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}
           ${ctlHead("humidity", "Humidifier", "", humStatus, humMode === "Auto" ? stepper(" xs") : "")}${humSeg}
+          ${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}
         </div>`;
       const big = air ? values.pm25 : values.humidity;
       const bigText = air
@@ -1272,8 +1286,8 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         ${aqiWord ? `<div>${aqiWord}</div>` : ""}
         <div class="muted sm-line">${esc(line(air ? ["temperature", "humidity"] : ["temperature"]))}</div>
         <div class="grow"></div>
-        ${air ? `${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}` : ""}
         ${humidity ? `${ctlHead("humidity", "Humidifier", "", humStatus)}${humSeg}${humMode === "Auto" ? `<div class="center">${stepper()}</div>` : ""}` : ""}
+        ${air ? `${ctlHead("purifier", "Purifier", "", aqStatus)}${aqSeg}` : ""}
       </div>`;
     }
 
@@ -1293,9 +1307,18 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       : "";
     const acs = controls.has("ac") ? r.ac_units || [] : [];
     const heatName = r.thermostat && acs.length ? "Heating / AC" : acs.length && !heatSt ? "A/C" : "Heating";
+    const thermo = controls.has("heating") && r.thermostat ? hass.states[r.thermostat] : null;
+    const heatCtl = thermo ? this._thermoRow(thermo, unit, name) : "";
+    const heatStatus = heatSt
+      ? this._heatStatus(heatSt, unit)
+      : acs.length
+        ? `${acs.length} unit${acs.length > 1 ? "s" : ""}`
+        : thermo && usable(thermo)
+          ? HVAC_ACTIONS[thermo.attributes?.hvac_action] || HVAC_MODES[thermo.state] || thermo.state
+          : "Offline";
     const heating =
-      heatSt || acs.length
-        ? `<div class="cblk">${ctlHead("temperature", heatName, "", heatSt ? this._heatStatus(heatSt, unit) : `${acs.length} unit${acs.length > 1 ? "s" : ""}`)}${acs
+      heatSt || acs.length || heatCtl
+        ? `<div class="cblk">${ctlHead("temperature", heatName, "", heatStatus)}${heatCtl}${acs
             .map((u) => this._acRow(u, unit))
             .join("")}</div>`
         : "";
@@ -1358,6 +1381,44 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
   }
 
   // an A/C unit: its name and state, power, its modes and the target
+  // the main thermostat: its mode (Off first, then Heat, Auto) and its target,
+  // 17 to 26 °C within its own limits, not while it is off; as on the room's page
+  _thermoRow(st, tempUnit, roomName) {
+    const ok = usable(st);
+    const a = st.attributes || {};
+    const modes = hvacOrder(a.hvac_modes);
+    const seg = modes.length
+      ? `<div class="seg" role="group" aria-label="${esc(`Heating mode for ${roomName}`)}">${modes
+          .map(
+            (m) =>
+              `<button class="${ok && m === st.state ? "on" : ""}" aria-pressed="${ok && m === st.state}" data-act="th-mode" data-value="${esc(
+                m,
+              )}" ${ok ? "" : "disabled"}>${esc(HVAC_MODES[m] || m)}</button>`,
+          )
+          .join("")}</div>`
+      : "";
+    let target = "";
+    const v = Number(a.temperature);
+    if (ok && st.state !== "off" && a.temperature != null && Number.isFinite(v)) {
+      const stepBy = Number(a.target_temp_step) || (tempUnit === "°F" ? 1 : 0.5);
+      const [lo, hi] = tempUnit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
+      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
+      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
+      const step = (delta, text, label) => {
+        const next = Number((Math.round(Math.min(max, Math.max(min, v + delta)) / stepBy) * stepBy).toFixed(2));
+        return `<button class="pwr sm" aria-label="${label}" data-act="th-target" data-value="${next}" ${
+          next === v ? "disabled" : ""
+        }>${icon(text)}</button>`;
+      };
+      target = `<div class="tgt">${step(-stepBy, "minus", "Lower the target")}<span>${esc(degrees(v, tempUnit))}</span>${step(
+        stepBy,
+        "plus",
+        "Raise the target",
+      )}</div>`;
+    }
+    return seg || target ? `<div class="rrow">${seg}${target}</div>` : "";
+  }
+
   _acRow(unit, tempUnit) {
     const st = this._hass.states[unit.entity_id];
     if (!st) return "";
