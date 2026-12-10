@@ -25,7 +25,7 @@ repository's manifest (update it first). The pictures go to images/:
     cards-humidifier.png  the humidifier card in its sizes
     cards-list.png     the list card, wide and narrow
     mappings.png       Mappings: the profiles, the mapped devices, the ones not mapped
-    mapping-editor.png the mapping editor, for the first mapped device
+    mapping-editor.png the mapping editor, for a purifier no profile maps
 
 --rename "My room=Bedroom" (again for more) swaps a name in the pictures,
 such as an area named after someone: only on the page, nothing is renamed in
@@ -93,10 +93,21 @@ SHOW_CARDS = """async (sections) => {
 
 
 # names swapped in the pictures (--rename): in every text, title and label,
-# shadow roots too, and again while the page renders
+# shadow roots too, and again while the page renders; in any case ("tobi" too)
 RENAME = """(pairs) => {
-  const has = (s) => pairs.some(([a]) => s.includes(a));
-  const swap = (s) => pairs.reduce((t, [a, b]) => t.split(a).join(b), s);
+  const has = (s) => pairs.some(([a]) => s.toLowerCase().includes(a.toLowerCase()));
+  const swapOne = (t, a, b) => {
+    const lt = t.toLowerCase();
+    const la = a.toLowerCase();
+    let out = "";
+    let i = 0;
+    for (let j = lt.indexOf(la); j >= 0; j = lt.indexOf(la, i)) {
+      out += t.slice(i, j) + b;
+      i = j + a.length;
+    }
+    return out + t.slice(i);
+  };
+  const swap = (s) => pairs.reduce((t, [a, b]) => swapOne(t, a, b), s);
   const walk = (root) => {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let n = w.currentNode; n; n = w.nextNode()) {
@@ -357,17 +368,24 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
                 await page.evaluate(RENAME, renames)
                 await page.wait_for_timeout(300)
 
-        async def shoot(name: str) -> None:
+        async def shoot(name: str, max_height: int = 6000) -> None:
             await page.mouse.move(0, 0)  # no hover on a card
             # measured at the base height: the page is at least 100vh tall
             await page.set_viewport_size({"width": args.width, "height": BASE_HEIGHT})
             await page.wait_for_timeout(300)
             height = max(BASE_HEIGHT, min(await panel.evaluate(MEASURE), 6000))
+            clip = height > max_height
             await page.set_viewport_size({"width": args.width, "height": height})
             await page.wait_for_timeout(500)
             await hide_names()
             path = args.out / f"{name}.png"
-            await page.screenshot(path=str(path))
+            if clip:
+                height = max_height
+                await page.screenshot(
+                    path=str(path), clip={"x": 0, "y": 0, "width": args.width, "height": height}
+                )
+            else:
+                await page.screenshot(path=str(path))
             print(f"{path}  ({args.width}x{height})")
 
         def wanted(*names: str) -> bool:
@@ -407,7 +425,7 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             await page.wait_for_timeout(500)
             await hide_names()
             box = await page.locator(f"{TAG} .card.history").bounding_box()
-            height = int(box["y"] + box["height"] + 16)
+            height = int(box["y"] + box["height"] + 6)
             path = args.out / "room-hero.png"
             clip = {"x": 0, "y": 0, "width": args.width, "height": height}
             await page.screenshot(path=str(path), clip=clip)
@@ -458,8 +476,13 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             await open_("/mappings", ".mtable")
             await page.locator(f"{TAG} .prow, {TAG} .pad.muted").first.wait_for(timeout=30000)
             if wanted("mappings"):
-                await shoot("mappings")
-            edit = page.locator(f'{TAG} .mrow-act button[data-path*="/map/"]').first
+                # the profiles, the mapped devices and the first few not mapped
+                await shoot("mappings", max_height=2200)
+            # the editor: a purifier no profile maps, else the first mapped device
+            purifier = '.prow:has(.chip:text-is("Purifier")) button[data-path*="/map/"]'
+            edit = page.locator(f"{TAG} {purifier}").first
+            if not await edit.count():
+                edit = page.locator(f'{TAG} .mrow-act button[data-path*="/map/"]').first
             if wanted("mapping-editor") and await edit.count():
                 path = await edit.get_attribute("data-path") or ""
                 await open_(path.split(PANEL, 1)[-1], "select")

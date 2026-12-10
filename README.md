@@ -7,6 +7,11 @@
 **View and control a room's climate and air quality at a glance.**
 Assign its purifiers, humidifiers and thermostat, and go.
 
+You could build this in Home Assistant yourself, with dashboards, helpers
+and automations: a lot of work, and the result still looks like a set of
+entities. Room Climate does it for you, with pages and dashboard cards made
+for it.
+
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-hero.png?v=0.3.1" width="720" alt="A bedroom's page: the temperature with its heating set to Heat at 21 °C, the humidity with its humidifier's modes, the air quality with the purifiers in Quiet, and the history of the air quality, temperature, humidity and heating in two charts">
 
 Purifiers and humidifiers of any brand in Home Assistant as one kind of
