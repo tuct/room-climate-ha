@@ -7,9 +7,11 @@
 // defines the page element once per session, so after an update the old code
 // keeps running until the page is reloaded; the page then says so.
 const LOADED_VERSION = (/[?&]v=([^&#]+)/.exec(import.meta.url) || [])[1] || null;
-// the page runs an older build: the versions, without their hash (0.3.0-1a2b3c4d5e)
+// a version as people read it: without the build's hash (0.3.0-1a2b3c4d5e)
+const versionOf = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+// the page runs an older build: the versions, without their hash
 const updatedText = (now, loaded) => {
-  const base = (v) => String(v).replace(/-[0-9a-f]{10}$/, "");
+  const base = versionOf;
   return base(now) === base(loaded)
     ? `Room Climate was updated; this page still runs the earlier build of ${base(loaded)}.`
     : `Room Climate was updated to ${base(now)}; this page still runs ${base(loaded)}.`;
@@ -149,6 +151,42 @@ const HVAC_ACTIONS = {
 };
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
+// a series' swatch, in the legend and the hover: its colour, a line solid or
+// dashed as drawn, a strip for a band
+const swatchClass = (s) =>
+  s.band
+    ? `sw band${s.heat ? " heat" : ""}`
+    : `sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${
+        (s.dashed ?? s.axis === "right") ? " dashed" : " solid"
+      }`;
+// the room chart's heating strip: what the main thermostat did
+const HEAT_BANDS = ["heating", "preheating", "idle", "cooling", "off"];
+// a climate entity's attribute over time, from its state history: held from
+// one change to the next and read at every step, as the statistics are; nothing
+// while it is unavailable (a gap), its hvac action "off" while it is off
+const attrHistory = (rows, attr, start, end, step) => {
+  const changes = (rows || [])
+    .map((row) => {
+      // the compressed rows: seconds in lu; else an ISO time
+      const at = row.lu != null ? row.lu * 1000 : Date.parse(row.last_updated);
+      const state = row.s ?? row.state;
+      const a = row.a ?? row.attributes ?? {};
+      let v = a[attr];
+      if (state === "unavailable" || state === "unknown") v = null;
+      else if (attr === "hvac_action" && state === "off") v = "off";
+      return [at, v ?? null];
+    })
+    .filter(([t]) => Number.isFinite(t))
+    .sort((x, y) => x[0] - y[0]);
+  const points = [];
+  let i = -1;
+  for (let t = Math.ceil(start / step) * step; t <= end; t += step) {
+    while (i + 1 < changes.length && changes[i + 1][0] <= t) i++;
+    const v = i >= 0 ? changes[i][1] : null;
+    if (v != null && v !== "") points.push([t, v]);
+  }
+  return points;
+};
 // a thermostat's drawing: an A/C unit or a valve
 const thermoShape = (d) => (d?.options?.type === "ac" || d?.type === "ac" ? "ac" : "thermostat");
 // whether a climate entity reports what was sent
@@ -248,6 +286,10 @@ const THERMO_HISTORY_SERIES = [
 // CADR) on the right, its VOC index on a scale of its own, and its air
 // quality as the band. Temperature and humidity: the temperature on the left,
 // the humidity on the right, with the humidifiers' target in Auto
+// the room's temperature chart: always 15 to 30 °C, its humidity 30 to 80 %
+// (each wider for readings beyond)
+const TEMP_CHART_C = [15, 30];
+const HUM_CHART = [30, 80];
 const ROOM_AIR_SERIES = [
   { key: "pm1", title: "PM1", color: "pm1", axis: "left" },
   { key: "pm25", title: "PM2.5", color: "pm", axis: "left", area: true },
@@ -257,8 +299,8 @@ const ROOM_AIR_SERIES = [
   { key: "cadr", title: "CADR", color: "cadr", axis: "right" },
 ];
 const ROOM_CLIMATE_SERIES = [
-  { key: "temperature", title: "Temperature", color: "temp", axis: "left", span: 6 },
-  { key: "humidity", title: "Humidity", color: "hum", axis: "right", area: true, dashed: false, span: 30 },
+  { key: "temperature", title: "Temperature", color: "temp", axis: "left", span: 6, range: TEMP_CHART_C },
+  { key: "humidity", title: "Humidity", color: "hum", axis: "right", area: true, dashed: false, span: 30, range: HUM_CHART },
 ];
 const HISTORY_GROUPS = [
   ["air", "Air quality"],
@@ -283,6 +325,8 @@ const aqiIndexLevel = (value) => {
 };
 // a purifier's own AQI (its level 1-4, or the Eleva's index) in four words,
 // never a number
+// an AQI index level (0-3) in the air quality's colours: Poor is the deepest red
+const indexQ = (level) => (level >= 3 ? 4 : level);
 const INDEX_WORDS = ["Very good", "Good", "Moderate", "Poor"];
 const indexWord = (q) => (q == null ? "" : INDEX_WORDS[q] || "");
 // an AQI index sensor's level, 0-3: a level 1-4, else a 0-500 index
@@ -483,12 +527,12 @@ const LEVELS_FROM = [
 const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5, 125.5], pm10: [55, 155, 255, 355] };
 // the room's AQI (US EPA): its categories, with their colours and widths on 0-500
 const AQI_CATEGORIES = {
-  good: { label: "Good", color: "#00e400", span: 50 },
-  moderate: { label: "Moderate", color: "#ffff00", span: 50 },
-  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#ff7e00", span: 50 },
-  unhealthy: { label: "Unhealthy", color: "#ff0000", span: 50 },
-  very_unhealthy: { label: "Very unhealthy", color: "#8f3f97", span: 100 },
-  hazardous: { label: "Hazardous", color: "#7e0023", span: 200 },
+  good: { label: "Good", color: "#2e9e44", span: 50 },
+  moderate: { label: "Moderate", color: "#e2c22a", span: 50 },
+  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#f59a23", span: 50 },
+  unhealthy: { label: "Unhealthy", color: "#e2402b", span: 50 },
+  very_unhealthy: { label: "Very unhealthy", color: "#b3171a", span: 100 },
+  hazardous: { label: "Hazardous", color: "#7f0f12", span: 200 },
 };
 const POLLUTANTS = { pm25: "PM2.5", pm10: "PM10" };
 // the calculated AQI in five levels: worse than very unhealthy shows as it
@@ -503,7 +547,7 @@ const epaCat = (category) => AQI_CATEGORIES[EPA_LEVELS[epaLevel(category) ?? 0]]
 // AQI's five levels, or the AQI index's four (its worst for 4)
 const AQI_SCALES = {
   calculated: { words: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].label), colors: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].color) },
-  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${i})`) },
+  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${indexQ(i)})`) },
 };
 // a reading's dot (its level 0-4): an AQI index in its own words, a particle
 // type in the calculated AQI's, the rest (CO2's band, TVOC) as they are
@@ -1869,7 +1913,7 @@ class RoomClimatePanel extends HTMLElement {
         }
         ${tabs}
         ${view}
-        <div class="footer muted">Room Climate${version ? ` ${esc(version)}` : ""}</div>
+        <div class="footer muted">Room Climate${version ? ` ${esc(versionOf(version))}` : ""}</div>
       </div>`;
     if (this._hass) {
       this._seen = {};
@@ -6524,6 +6568,16 @@ class RoomClimatePanel extends HTMLElement {
       // the target as it is now: a target has no history of its own
       if (entities.humidity && (r.humidifiers || []).length && this._humMode(r) === "auto")
         series.push({ key: "target", title: "Target", color: "hum", axis: "right", group: "climate", constant: r.hum_target, unit: "%" });
+      // the main thermostat: its target with the temperature, and a strip of
+      // whether it heated, from its own history (its attributes have no statistics)
+      const climate = this._thermoInfo(r?.thermostat)?.climate;
+      if (climate && entities.temperature)
+        series.push(
+          { key: "heat_target", title: "Heating target", color: "temp", axis: "left", dashed: true, range: TEMP_CHART_C, group: "climate",
+            entity: climate, attr: "temperature", data: `${climate}|temperature` },
+          { key: "heat_action", title: "Heating", band: true, heat: true, group: "climate",
+            entity: climate, attr: "hvac_action", data: `${climate}|hvac_action` },
+        );
       return series;
     }
     const controls = this._page?.controls || {};
@@ -6540,6 +6594,7 @@ class RoomClimatePanel extends HTMLElement {
   // the band's level of a reading: the room's air quality (0-4; 0-3 in the
   // AQI index's words), a purifier's 1-4 level or its 0-500 index's (0-3)
   _bandLevel(s, value) {
+    if (s.heat) return HEAT_BANDS.includes(value) ? value : null;
     if (s.quality) {
       const q = Math.round(Number(value));
       if (!Number.isFinite(q) || q < 0 || q > 4) return null;
@@ -6551,6 +6606,7 @@ class RoomClimatePanel extends HTMLElement {
   // a band level's word: the air quality's, the calculated AQI's or the index's
   _bandWord(s, level) {
     if (level == null) return "";
+    if (s.heat) return hvacAction(level);
     if (s.scale === "epa") return AQI_SCALES.calculated.words[level] || "";
     if (s.quality && s.scale !== "index") return airWord(level);
     return indexWord(level);
@@ -6567,7 +6623,10 @@ class RoomClimatePanel extends HTMLElement {
     const ok = this._usable(st);
     let now = "—";
     if (s.constant != null) now = `${formatNumber(s.constant)} ${s.unit || ""}`.trim();
-    else if (ok && s.band) {
+    else if (ok && s.attr) {
+      const v = st.attributes[s.attr];
+      now = s.band ? this._bandWord(s, this._bandLevel(s, v)) || "—" : v == null ? "—" : this._degrees(v);
+    } else if (ok && s.band) {
       // its word, never a number
       now = this._bandWord(s, this._bandLevel(s, st.state)) || "—";
     } else if (ok) {
@@ -6575,9 +6634,7 @@ class RoomClimatePanel extends HTMLElement {
       now = `${formatNumber(Math.round(parseFloat(st.state)))}${unit ? ` ${unit}` : ""}`;
     }
     const shown = !this._histHidden.has(s.key);
-    const swatch = s.band
-      ? `<span class="sw band"></span>`
-      : `<span class="sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
+    const swatch = `<span class="${swatchClass(s)}"></span>`;
     return `<button class="lg${shown ? "" : " off"}" data-action="toggle-series" data-key="${esc(s.key)}" aria-pressed="${shown}" title="${
       shown ? "Hide" : "Show"
     } ${esc(s.title)}">${swatch}<span>${esc(s.title)}</span><b>${esc(now)}</b></button>`;
@@ -6593,20 +6650,36 @@ class RoomClimatePanel extends HTMLElement {
     const start = end - range.ms;
     this._historyLoading = true;
     try {
-      const result = await this._hass.callWS({
-        type: "recorder/statistics_during_period",
-        start_time: new Date(start).toISOString(),
-        end_time: new Date(end).toISOString(),
-        statistic_ids: [...new Set(series.flatMap((s) => [s.entity, s.index].filter(Boolean)))],
-        period: range.period,
-        types: ["mean"],
-      });
+      const statIds = [...new Set(series.filter((s) => !s.attr).flatMap((s) => [s.entity, s.index].filter(Boolean)))];
+      const attrs = series.filter((s) => s.attr);
+      const [result, states] = await Promise.all([
+        this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: new Date(start).toISOString(),
+          end_time: new Date(end).toISOString(),
+          statistic_ids: statIds,
+          period: range.period,
+          types: ["mean"],
+        }),
+        attrs.length
+          ? this._hass.callWS({
+              type: "history/history_during_period",
+              start_time: new Date(start).toISOString(),
+              end_time: new Date(end).toISOString(),
+              entity_ids: [...new Set(attrs.map((s) => s.entity))],
+              minimal_response: false,
+              no_attributes: false,
+              significant_changes_only: false,
+            })
+          : null,
+      ]);
       if (name !== this._historyKey() || rangeKey !== this._historyRange) return;
       const data = {};
-      for (const id of new Set(series.flatMap((s) => [s.entity, s.index].filter(Boolean))))
+      for (const id of statIds)
         data[id] = (result?.[id] || [])
           .map((p) => [typeof p.start === "number" ? p.start : Date.parse(p.start), p.mean])
           .filter(([t, v]) => Number.isFinite(t) && v !== null && v !== undefined);
+      for (const s of attrs) data[s.data] = attrHistory(states?.[s.entity], s.attr, start, end, range.step);
       this._history = { name, range: rangeKey, start, end, at: Date.now(), data };
       this._historyError = null;
     } catch (err) {
@@ -6679,7 +6752,7 @@ class RoomClimatePanel extends HTMLElement {
                 band ? `<div class="hist-row band-row"><div></div>${this._bandStrip(band, h)}<div></div></div>` : ""
               }${this._timeAxis(h)}`
             : `<div class="hist-empty muted">Pick a reading to see its history.</div>`;
-        return `<div class="hist-sec">
+        return `<div class="hist-sec" data-group="${g}">
           <div class="hist-sub"><h3>${esc(title)}</h3><div class="legend">${series
             .filter((s) => s.group === g)
             .map((s) => this._legendChip(s))
@@ -6697,7 +6770,7 @@ class RoomClimatePanel extends HTMLElement {
 
   // the air quality over time: a strip coloured by it (words in the tooltip)
   _bandStrip(s, h) {
-    const points = h.data[s.entity] || [];
+    const points = h.data[s.data || s.entity] || [];
     // one block per run of the same level (adjoining pieces would show seams);
     // a gap of more than two periods (offline) ends a run
     const step = HISTORY_RANGES[h.range].step;
@@ -6713,7 +6786,8 @@ class RoomClimatePanel extends HTMLElement {
       .map(({ lvl, start, end }) => {
         const x = this._x(start, h);
         const w = Math.max(0.5, this._x(Math.min(end, h.end), h) - x);
-        return `<rect class="${s.scale === "epa" ? "e" : "q"}${lvl}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
+        const cls = s.heat ? `h-${lvl}` : s.scale === "epa" ? `e${lvl}` : `q${s.scale === "index" || !s.quality ? indexQ(lvl) : lvl}`;
+        return `<rect class="${cls}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
       })
       .join("");
     return `<svg class="hist-band" viewBox="0 0 ${CHART.width} 10" preserveAspectRatio="none" role="img" aria-label="${esc(
@@ -6747,15 +6821,23 @@ class RoomClimatePanel extends HTMLElement {
     // or around the readings for a series with a span (the temperature)
     const seen = {};
     for (const s of series) {
-      const values = [...(h.data[s.entity] || []).map(([, v]) => v), ...(s.constant != null ? [s.constant] : [])];
+      const values = [...(h.data[s.data || s.entity] || []).map(([, v]) => v), ...(s.constant != null ? [s.constant] : [])];
       if (!values.length) continue;
       const a = (seen[s.axis] ||= { min: Infinity, max: -Infinity, span: 0 });
       a.min = Math.min(a.min, ...values);
       a.max = Math.max(a.max, ...values);
       a.span = Math.max(a.span, s.span || 0);
+      if (s.range) a.range = s.range;
     }
     const scales = {};
+    // a fixed range: the temperature's in °C (59 to 86 in °F)
+    const fahrenheit = this._hass?.config?.unit_system?.temperature === "°F";
     for (const [axis, a] of Object.entries(seen)) {
+      if (a.range) {
+        const [lo, hi] = fahrenheit && a.range === TEMP_CHART_C ? a.range.map((c) => (c * 9) / 5 + 32) : a.range;
+        scales[axis] = [Math.min(lo, Math.floor(a.min)), Math.max(hi, Math.ceil(a.max))];
+        continue;
+      }
       if (!a.span) {
         scales[axis] = [0, niceMax(a.max)];
         continue;
@@ -6765,7 +6847,7 @@ class RoomClimatePanel extends HTMLElement {
       scales[axis] = [lo, Math.max(lo + 1, Math.ceil(a.max + pad))];
     }
     for (const s of series) {
-      const points = h.data[s.entity] || [];
+      const points = h.data[s.data || s.entity] || [];
       const scale = scales[s.axis];
       if (!scale) continue;
       const yOf = y(scale);
@@ -6813,14 +6895,24 @@ class RoomClimatePanel extends HTMLElement {
     // the areas underneath, then PM2.5: they must not cover the other lines
     const order = (path) => (path.startsWith('<path class="area') ? 0 : path.includes("c-pm") ? 1 : 2);
     paths.sort((a, b) => order(a) - order(b));
+    // the value under the crosshair: a dot on each line (placed on hover)
+    const dots = series
+      .filter((s) => s.constant == null && scales[s.axis] && (h.data[s.data || s.entity] || []).length)
+      .map(
+        (s) =>
+          `<span class="hdot" data-key="${esc(s.key)}" data-lo="${scales[s.axis][0]}" data-hi="${scales[s.axis][1]}" style="--c: var(--lv-${esc(
+            s.color,
+          )})" hidden></span>`,
+      )
+      .join("");
     return `<div class="hist-row"><div class="hist-y left" aria-hidden="true">${axes.left}</div>
-      <svg class="hist-plot" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(
+      <div class="hist-pw"><svg class="hist-plot" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(
         `${label}, ${HISTORY_RANGES[h.range].label}`,
       )}">
         ${grid}
         ${paths.join("")}
         <line class="xhair" y1="0" y2="${height}" x1="0" x2="0" visibility="hidden"></line>
-      </svg><div class="hist-y right" aria-hidden="true">${axes.right}</div></div>`;
+      </svg><div class="hdots" aria-hidden="true">${dots}</div></div><div class="hist-y right" aria-hidden="true">${axes.right}</div></div>`;
   }
 
   // shared time axis under the charts: every few hours, every day at midnight,
@@ -6867,7 +6959,11 @@ class RoomClimatePanel extends HTMLElement {
       const h = this._history;
       return h.start + ((clientX - rect.left) / rect.width) * (h.end - h.start);
     };
-    hist.addEventListener("pointermove", (ev) => this._showHover(timeAt(ev.clientX)));
+    hist.addEventListener("pointermove", (ev) => {
+      // the room's page: the chart under the pointer, its readings only
+      this._hoverGroup = ev.target?.closest?.(".hist-sec")?.dataset.group || null;
+      this._showHover(timeAt(ev.clientX));
+    });
     hist.addEventListener("pointerleave", () => this._showHover(null));
     hist.addEventListener("blur", () => this._showHover(null));
     hist.addEventListener("keydown", (ev) => {
@@ -6885,11 +6981,16 @@ class RoomClimatePanel extends HTMLElement {
     const h = this._history;
     if (!hist || !h) return;
     const tip = hist.querySelector(".hist-tip");
-    const hairs = hist.querySelectorAll(".xhair");
+    // the room's page has a chart per group: the hovered one alone (the
+    // keyboard, without a pointer, steps through all of them)
+    const sec = this._hoverGroup ? hist.querySelector(`.hist-sec[data-group="${this._hoverGroup}"]`) : null;
+    const scope = sec || hist;
+    hist.querySelectorAll(".xhair").forEach((line) => line.setAttribute("visibility", "hidden"));
+    hist.querySelectorAll(".hdot").forEach((dot) => (dot.hidden = true));
+    const hairs = scope.querySelectorAll(".xhair");
     if (t === null || t < h.start || t > h.end) {
       this._hoverT = null;
       tip.hidden = true;
-      hairs.forEach((line) => line.setAttribute("visibility", "hidden"));
       return;
     }
     // snap to the nearest reading of any series
@@ -6919,9 +7020,22 @@ class RoomClimatePanel extends HTMLElement {
           : when.toLocaleString(lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     tip.appendChild(time);
     const tolerance = HISTORY_RANGES[h.range].step / 2;
-    for (const s of this._shownSeries()) {
-      const hit = (h.data[s.entity] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance);
-      const unit = this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || "";
+    const { height, top, bottom } = CHART;
+    for (const s of this._shownSeries().filter((x) => !sec || x.group === this._hoverGroup)) {
+      const hit = (h.data[s.data || s.entity] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance);
+      // its dot on the line, at the value
+      const dot = scope.querySelector(`.hdot[data-key="${s.key}"]`);
+      if (dot && hit) {
+        const lo = Number(dot.dataset.lo);
+        const hi = Number(dot.dataset.hi);
+        const y = top + (1 - (hit[1] - lo) / (hi - lo)) * (height - top - bottom);
+        dot.style.left = `${((x / CHART.width) * 100).toFixed(2)}%`;
+        dot.style.top = `${((y / height) * 100).toFixed(2)}%`;
+        dot.hidden = false;
+      }
+      const unit = s.attr
+        ? this._hass?.config?.unit_system?.temperature || "°C"
+        : this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || "";
       const row = document.createElement("div");
       row.className = "tip-row";
       const value = document.createElement("strong");
@@ -6930,11 +7044,16 @@ class RoomClimatePanel extends HTMLElement {
         value.textContent = hit ? this._bandWord(s, this._bandLevel(s, hit[1])) || "—" : "—";
       } else value.textContent = hit ? `${formatNumber(Math.round(hit[1] * 10) / 10)}${unit ? ` ${unit}` : ""}` : "—";
       const label = document.createElement("span");
-      label.textContent = s.title;
+      label.className = "tip-name";
+      const sw = document.createElement("i");
+      sw.className = swatchClass(s);
+      label.append(sw, document.createTextNode(s.title));
       row.append(value, label);
       tip.appendChild(row);
     }
     tip.hidden = false;
+    // beside the hovered chart
+    tip.style.top = sec ? `${sec.offsetTop + 28}px` : "";
     // keep the tooltip inside the chart: left of the crosshair past the middle.
     // Positioned in the plot column (an axis of 40px and a gap of 8px each side).
     const share = x / CHART.width;
@@ -6991,11 +7110,11 @@ const STYLE = `
   --lv-co2: #2e8b57;
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
-  /* air quality 0-4, very good to hazardous: green to red, then purple */
-  --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
-  --lv-q0-bg: #e8f5e9; --lv-q0-fg: #1b5e20; --lv-q1-bg: #f1f8e9; --lv-q1-fg: #33691e;
-  --lv-q2-bg: #fff3e0; --lv-q2-fg: #8a4b00; --lv-q3-bg: #ffebee; --lv-q3-fg: #b71c1c;
-  --lv-q4-bg: #f3e5f5; --lv-q4-fg: #4a148c;
+  /* air quality 0-4, very good to hazardous: green, mustard, orange, red, deep red */
+  --lv-q0: #2e9e44; --lv-q1: #e2c22a; --lv-q2: #f59a23; --lv-q3: #e2402b; --lv-q4: #b3171a;
+  --lv-q0-bg: #e8f5e9; --lv-q0-fg: #1b5e20; --lv-q1-bg: #fbf6dc; --lv-q1-fg: #6b5800;
+  --lv-q2-bg: #fff3e0; --lv-q2-fg: #8a4b00; --lv-q3-bg: #fdece8; --lv-q3-fg: #a8321c;
+  --lv-q4-bg: #fbe4e4; --lv-q4-fg: #8e1114;
 }
 :host([dark]) {
   --lv-cadr: #ffa726;
@@ -7005,10 +7124,10 @@ const STYLE = `
   --lv-log-ok: #81c784; --lv-log-warn: #ffb74d;
   --lv-pm1: #8fd3f7;
   --lv-pm10: #5b8fd6;
-  --lv-q3: #e53935; --lv-q4: #ab47bc;
-  --lv-q0-bg: #1b3a1e; --lv-q0-fg: #a5d6a7; --lv-q1-bg: #2b3a1a; --lv-q1-fg: #c5e1a5;
-  --lv-q2-bg: #3d2a10; --lv-q2-fg: #ffcc80; --lv-q3-bg: #421a1a; --lv-q3-fg: #ef9a9a;
-  --lv-q4-bg: #2e1a33; --lv-q4-fg: #e1bee7;
+  --lv-q3: #ef5a3c; --lv-q4: #d32f2f;
+  --lv-q0-bg: #1b3a1e; --lv-q0-fg: #a5d6a7; --lv-q1-bg: #3a3414; --lv-q1-fg: #e8d77a;
+  --lv-q2-bg: #3d2a10; --lv-q2-fg: #ffcc80; --lv-q3-bg: #42201a; --lv-q3-fg: #f4a48f;
+  --lv-q4-bg: #3d1416; --lv-q4-fg: #ef9a9a;
 }
 h2 { margin: 0; font-size: 16px; font-weight: 500; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -7352,14 +7471,18 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lg.off .sw { background: none !important; box-shadow: inset 0 0 0 1.5px var(--secondary-text-color); }
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
+.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, color-mix(in srgb, var(--lv-temp) 22%, transparent) 50%); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
   background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
 .hist-band .q0 { fill: var(--lv-q0); } .hist-band .q1 { fill: var(--lv-q1); }
 .hist-band .q2 { fill: var(--lv-q2); } .hist-band .q3 { fill: var(--lv-q3); }
 .hist-band .q4 { fill: var(--lv-q4); }
-.hist-band .e0 { fill: #00e400; } .hist-band .e1 { fill: #ffff00; } .hist-band .e2 { fill: #ff7e00; }
-.hist-band .e3 { fill: #ff0000; } .hist-band .e4 { fill: #8f3f97; }
+.hist-band .e0 { fill: #2e9e44; } .hist-band .e1 { fill: #e2c22a; } .hist-band .e2 { fill: #f59a23; }
+.hist-band .e3 { fill: #e2402b; } .hist-band .e4 { fill: #b3171a; }
+.hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
+.hist-band .h-idle { fill: color-mix(in srgb, var(--lv-temp) 22%, transparent); }
+.hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
 .hist-band .xhair { stroke: var(--primary-text-color); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hist { position: relative; margin: 0 20px 14px; outline: none; transition: opacity 0.2s; }
 .hist:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 4px; border-radius: 4px; }
@@ -7369,6 +7492,12 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-y { position: relative; }
 .ytick { position: absolute; right: 8px; transform: translateY(-50%); font-size: 11px;
   color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+.hist-pw { position: relative; min-width: 0; }
+.hdots { position: absolute; inset: 0; pointer-events: none; }
+.hdot { position: absolute; width: 8px; height: 8px; margin: -6px 0 0 -6px; border-radius: 50%;
+  background: var(--c, var(--primary-color)); border: 2px solid var(--ha-card-background, var(--card-background-color, #fff));
+  box-shadow: 0 0 0 1px var(--c, var(--primary-color)); }
+.hdot[hidden] { display: none; }
 .hist-plot { display: block; width: 100%; height: 150px; overflow: visible; }
 .hist-plot .area.c-pm { fill: var(--lv-pm); fill-opacity: 0.14; }
 .hist-plot .line.c-pm { stroke: var(--lv-pm); }
@@ -7807,7 +7936,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-groups:not(.hist) { margin: 0 20px 8px; }
 .sw.c-temp, .sw.c-voc, .sw.c-co2 { height: 0; border-radius: 0; width: 14px; background: none; border-top: 2px solid; }
 .sw.c-temp { border-color: var(--lv-temp); } .sw.c-voc { border-color: var(--lv-voc); } .sw.c-co2 { border-color: var(--lv-co2); }
-.legend .sw.solid { border-top-style: solid; }
+.tip-name { display: inline-flex; align-items: center; gap: 6px; }
 .hist-plot .line.c-temp { stroke: var(--lv-temp); } .hist-plot .line.c-voc { stroke: var(--lv-voc); }
 .hist-plot .line.c-co2 { stroke: var(--lv-co2); }
 .hist-plot .area.c-hum { fill: var(--lv-hum); fill-opacity: 0.08; }
@@ -7939,6 +8068,9 @@ details.section[open] > summary { padding-bottom: 8px; }
   .sec-row { grid-template-columns: 1fr auto; }
   .sec-row .inp { grid-column: 1 / -1; }
 }
+/* a line swatch as its line is drawn: after each colour's own rule */
+.sw.sw.solid { border-top-style: solid; }
+.sw.sw.dashed { border-top-style: dashed; }
 `;
 
 customElements.get("room-climate-panel") || customElements.define("room-climate-panel", RoomClimatePanel);

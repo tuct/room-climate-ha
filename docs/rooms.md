@@ -162,7 +162,7 @@ three tiles (temperature, humidity, and PM2.5 or pressure, with min and
 max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 35 and 55 µg/m³.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.3.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.3.1" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
 
 A room's page starts with three cards, each with its value large:
 
@@ -183,8 +183,12 @@ change is more than those minutes ago.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
-temperature and humidity (with the target in Auto). Each reading switches on
-and off in its legend.
+temperature and humidity (with the humidifiers' target in Auto). With a main
+thermostat, the temperature chart also shows its target as a dashed line and
+a strip of what it did: heating, idle or off. Its scales stay at 15 to
+30 °C and 30 to 80 %, wider only for a reading beyond. Each reading switches
+on and off in its legend; hovering a chart shows its readings at that time,
+with a dot on each line.
 
 Last, folded at first:
 
@@ -199,7 +203,7 @@ Last, folded at first:
   shown. A tile opens the list of its sensors, with which of them count
   right now.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.3.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.3.1" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:
@@ -211,7 +215,7 @@ it on both tabs:
   room's value. Windows and presence have their own card; with
   *Auto-detect open windows* on, its *Window detected* sensor is among the
   windows.
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.3.0" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.3.1" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
 
 * **Configuration:** the room's AQI source and *Auto-detect open
   windows*, the purifiers' profile settings
