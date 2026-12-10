@@ -24,6 +24,8 @@ const ICONS = {
     "M14,12V19.88C14.04,20.18 13.94,20.5 13.71,20.71C13.32,21.1 12.69,21.1 12.3,20.71L10.29,18.7C10.06,18.47 9.96,18.16 10,17.87V12H9.97L4.21,4.62C3.87,4.19 3.95,3.56 4.38,3.22C4.57,3.08 4.78,3 5,3H19C19.22,3 19.43,3.08 19.62,3.22C20.05,3.56 20.13,4.19 19.79,4.62L14.03,12H14Z",
   chevron: "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z",
   home: "M10,20V14H14V20H19V12H22L12,3L2,12H5V20H10Z",
+  // mdi:thermometer
+  thermometer: "M15 13V5A3 3 0 0 0 9 5V13A5 5 0 1 0 15 13M12 4A1 1 0 0 1 13 5V8H11V5A1 1 0 0 1 12 4Z",
   // a humidifier: its body with a drop and a slot cut out (evenodd)
   humidifier:
     "M7,3H17A3,3 0 0,1 20,6V18A3,3 0 0,1 17,21H7A3,3 0 0,1 4,18V6A3,3 0 0,1 7,3M12,6C10.5,8 9,9.8 9,11.5A3,3 0 0,0 15,11.5C15,9.8 13.5,8 12,6M8,16V18H16V16H8Z",
@@ -1245,11 +1247,18 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const { rows, columns } = this._size(0);
     const unit = hass.config?.unit_system?.temperature || "°C";
     const heatSt = show.has("heating") && e.heating ? hass.states[e.heating] : null;
+    // the main thermostat, with the heating control
+    const thermo = controls.has("heating") && r.thermostat ? hass.states[r.thermostat] : null;
+    const thermoOk = usable(thermo);
+    const thermoTarget = thermoOk && thermo.state !== "off" ? Number(thermo.attributes?.temperature) : NaN;
     const valueText = (k) => (values[k] ? `${values[k].value} ${values[k].unit}`.trim() : null);
 
     // small (one row): the name, the values, the AQI and the modes
     if (rows === 1) {
       const modes = [
+        thermoOk && thermo.state !== "off"
+          ? `${HVAC_MODES[thermo.state] || thermo.state}${Number.isFinite(thermoTarget) ? ` ${degrees(thermoTarget, unit)}` : ""}`
+          : null,
         humidity && humOn ? (humMode === "Auto" && Number.isFinite(target) ? `Auto ${target} %` : humMode) : null,
         air && aqOn ? aqMode : null,
       ].filter(Boolean);
@@ -1260,6 +1269,21 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       </div>`;
     }
 
+    // medium (6 columns or fewer): air only, humidity only, both, or heating only
+    if (columns <= 6 && thermo && !air && !humidity) {
+      const t = values.temperature;
+      const status =
+        (thermoOk && (HVAC_ACTIONS[thermo.attributes?.hvac_action] || HVAC_MODES[thermo.state])) || (thermoOk ? thermo.state : "Offline");
+      return `<div class="mid">
+        <div class="mh"><span class="trunc nm" data-act="more">${esc(name)}</span>${aqiWord}</div>
+        ${t ? `<div class="big temp"><b>${esc(t.value)}</b><span class="muted">${esc(
+          `${t.unit}${Number.isFinite(thermoTarget) ? ` · target ${degrees(thermoTarget, unit)}` : ""}`,
+        )}</span></div>` : ""}
+        <div class="muted sm-line">${esc(valueText("humidity") || "")}</div>
+        <div class="grow"></div>
+        ${ctlHead("temperature", "Heating", "", status)}${this._thermoRow(thermo, unit, name, true)}
+      </div>`;
+    }
     // medium (6 columns or fewer): air only, humidity only, or both
     if (columns <= 6) {
       const both = Boolean(air && humidity);
@@ -1309,7 +1333,6 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       : "";
     const acs = controls.has("ac") ? r.ac_units || [] : [];
     const heatName = r.thermostat && acs.length ? "Heating / AC" : acs.length && !heatSt ? "A/C" : "Heating";
-    const thermo = controls.has("heating") && r.thermostat ? hass.states[r.thermostat] : null;
     const heatCtl = thermo ? this._thermoRow(thermo, unit, name) : "";
     const heatStatus = heatSt
       ? this._heatStatus(heatSt, unit)
@@ -1385,7 +1408,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
   // an A/C unit: its name and state, power, its modes and the target
   // the main thermostat: its mode (Off first, then Heat, Auto) and its target,
   // 17 to 26 °C within its own limits, not while it is off; as on the room's page
-  _thermoRow(st, tempUnit, roomName) {
+  _thermoRow(st, tempUnit, roomName, stacked = false) {
     const ok = usable(st);
     const a = st.attributes || {};
     const modes = hvacOrder(a.hvac_modes);
@@ -1418,6 +1441,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
         "Raise the target",
       )}</div>`;
     }
+    if (stacked) return `${seg}${target ? `<div class="center">${target}</div>` : ""}`;
     return seg || target ? `<div class="rrow">${seg}${target}</div>` : "";
   }
 
@@ -1495,6 +1519,7 @@ const ROOM_STYLE = `
 .big { display: flex; align-items: baseline; gap: 6px; }
 .big b { font-size: 34px; font-weight: 500; line-height: 1; }
 .big.hum b { color: var(--lv-hum); }
+.big.temp b { color: var(--lv-temp); }
 .big span, .sm-line { font-size: 12px; }
 .center { display: flex; justify-content: center; }
 .pwr.xs { width: 28px; height: 28px; } .pwr.xs .i { width: 14px; height: 14px; }
@@ -1959,6 +1984,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
       if (seen.has(`group:${g.id}`)) return;
       seen.add(`group:${g.id}`);
       rows.push({ g });
+      if (nest && g.thermostat) rows.push({ t: g.thermostat, sub: true });
       if (nest) for (const m of g.members || []) addPurifier(purifiers.find((p) => p.entity_id === m), true);
     };
     const addHumidifier = (h) => {
@@ -1986,9 +2012,11 @@ class RoomClimateListCard extends RoomClimateCardBase {
       .flatMap((r) =>
         r.g
           ? [r.g.entities.fan, r.g.entities.air_quality, r.g.entities.pm1, r.g.entities.pm25, r.g.entities.pm10, r.g.entities.aqi]
-          : r.h
-            ? [r.h.entity_id, r.h.fan, r.h.target_reached, r.h.tank_empty, r.h.tank_removed, r.h.cleaning_due]
-            : [r.p.entity_id, r.p.pm25, r.p.aqi],
+          : r.t
+            ? [r.t]
+            : r.h
+              ? [r.h.entity_id, r.h.fan, r.h.target_reached, r.h.tank_empty, r.h.tank_removed, r.h.cleaning_due]
+              : [r.p.entity_id, r.p.pm25, r.p.aqi],
       )
       .filter(Boolean);
   }
@@ -1997,6 +2025,42 @@ class RoomClimateListCard extends RoomClimateCardBase {
   // a humidifier (its modes, mist levels)
   _view(r) {
     const hass = this._hass;
+    if (r.t) {
+      const st = hass.states[r.t];
+      const a = st?.attributes || {};
+      const ok = usable(st);
+      const unit = hass.config?.unit_system?.temperature || "°C";
+      const target = Number(a.temperature);
+      const stepBy = Number(a.target_temp_step) || (unit === "°F" ? 1 : 0.5);
+      const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [Number(a.min_temp) || 45, Number(a.max_temp) || 95];
+      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : lo);
+      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : hi);
+      const targets = [];
+      for (let t = Math.ceil(min / stepBy) * stepBy; t <= max + 1e-9; t += stepBy)
+        targets.push({ value: String(Number(t.toFixed(2))), label: degrees(t, unit) });
+      // a target outside the range (a frost or eco setting): still shown
+      const current = ok && st.state !== "off" && Number.isFinite(target) ? String(Number(target.toFixed(2))) : "";
+      if (current && !targets.some((o) => o.value === current)) targets.push({ value: current, label: degrees(target, unit) });
+      const action = HVAC_ACTIONS[a.hvac_action];
+      return {
+        id: r.t,
+        thermo: true,
+        sub: r.sub,
+        name: a.friendly_name || r.t,
+        offline: !ok,
+        on: ok && st.state !== "off",
+        air: [a.current_temperature != null ? `${degrees(a.current_temperature, unit)} now` : null, action || null]
+          .filter(Boolean)
+          .join(" · "),
+        modes: hvacOrder(a.hvac_modes),
+        modeLabel: (m) => HVAC_MODES[m] || m,
+        mode: ok ? st.state : "",
+        speeds: targets,
+        speed: current,
+        speedName: "Target",
+        count: targets.length,
+      };
+    }
     if (r.h) {
       const v = humView(hass, r.h, r.h.entity_id);
       return {
@@ -2068,10 +2132,14 @@ class RoomClimateListCard extends RoomClimateCardBase {
     const el = ev.target.closest("[data-act]");
     if (!el || el.disabled) return;
     const { act, id } = el.dataset;
-    const domain = id?.startsWith("humidifier.") ? "humidifier" : "fan";
+    const domain = id?.startsWith("humidifier.") ? "humidifier" : id?.startsWith("climate.") ? "climate" : "fan";
     if (act === "more") this._moreInfo(id);
-    else if (act === "power")
-      this._call(domain, this._hass.states[id]?.state === "on" ? "turn_off" : "turn_on", { entity_id: id });
+    else if (act === "power") {
+      // a thermostat is on in any mode but off
+      const state = this._hass.states[id]?.state;
+      const on = domain === "climate" ? state && state !== "off" : state === "on";
+      this._call(domain, on ? "turn_off" : "turn_on", { entity_id: id });
+    }
   }
 
   _onChange(ev) {
@@ -2079,7 +2147,11 @@ class RoomClimateListCard extends RoomClimateCardBase {
     if (!sel || !sel.value) return;
     sel.blur();
     const { act, id, count, fan } = sel.dataset;
-    if (id.startsWith("humidifier.")) {
+    if (id.startsWith("climate.")) {
+      // a thermostat: its hvac mode, its target
+      if (act === "mode") this._call("climate", "set_hvac_mode", { entity_id: id, hvac_mode: sel.value });
+      else if (act === "speed") this._call("climate", "set_temperature", { entity_id: id, temperature: Number(sel.value) });
+    } else if (id.startsWith("humidifier.")) {
       // a humidifier: its modes on the humidifier entity, the mist level on its fan
       if (act === "mode") this._call("humidifier", "set_mode", { entity_id: id, mode: sel.value });
       else if (act === "speed" && fan)
@@ -2114,7 +2186,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
     const views = this._rows().map((r) => this._view(r));
     const { columns } = this._size(0);
     const narrow = columns <= 6;
-    const purifiers = views.filter((v) => !v.group && !v.humidifier);
+    const purifiers = views.filter((v) => !v.group && !v.humidifier && !v.thermo);
     const humidifiers = views.filter((v) => v.humidifier);
     const groups = views.filter((v) => v.group).length;
     const count = (list, noun) =>
@@ -2146,8 +2218,10 @@ class RoomClimateListCard extends RoomClimateCardBase {
       const aq = v.aqi || (v.quality != null ? { word: indexWord(v.quality), color: `var(--lv-q${indexQ(v.quality)})` } : null);
       const air = v.offline
         ? "Unavailable"
-        : v.humidifier
-          ? v.alert || v.air || "No humidity sensor"
+        : v.thermo
+          ? v.air || "No reading"
+          : v.humidifier
+            ? v.alert || v.air || "No humidity sensor"
           : v.pm != null
             ? `PM2.5 ${whole(v.pm)} µg/m³${aq ? ` · ${aq.word}` : ""}`
             : aq
@@ -2156,17 +2230,17 @@ class RoomClimateListCard extends RoomClimateCardBase {
                 ? "PM2.5 —"
                 : "No air sensor";
       const who = `<span class="icn xs${v.photo ? " photo" : ""}${v.offline ? " offline" : v.on ? " on" : ""}" aria-hidden="true">${icon(
-        v.group ? "home" : v.humidifier ? "humidifier" : "purifier",
+        v.group ? "home" : v.thermo ? "thermometer" : v.humidifier ? "humidifier" : "purifier",
       )}${photoImg(v.photo)}</span>
         <div class="who" data-act="more" data-id="${esc(v.id)}"><div class="trunc nm${v.group ? " grp" : ""}">${esc(v.name)}</div>
           <div class="trunc air${v.offline ? " bad-text" : v.alert ? " low-text" : " muted"}">${
-            v.humidifier ? icon("drop", "air-i") : `<span class="dot"${aq ? ` style="background: ${aq.color}"` : ""}></span>`
+            v.thermo ? "" : v.humidifier ? icon("drop", "air-i") : `<span class="dot"${aq ? ` style="background: ${aq.color}"` : ""}></span>`
           }${esc(air)}</div></div>`;
       // no modes (offline, or a purifier without any): an empty slot keeps the columns
       const mode = !controls.has("mode")
         ? ""
         : v.modes.length
-          ? select(v, "mode", "Mode", v.modes.map((m) => ({ value: m, label: m })), v.mode, narrow ? "width:84px" : "width:78px")
+          ? select(v, "mode", "Mode", v.modes.map((m) => ({ value: m, label: v.modeLabel ? v.modeLabel(m) : m })), v.mode, narrow ? "width:84px" : "width:78px")
           : `<span class="slot" style="${narrow ? "width:84px" : "width:78px"}"></span>`;
       const speed = controls.has("speed")
         ? select(v, "speed", v.speedName, v.speeds, v.speed, narrow ? "flex:1;min-width:0" : "width:86px")

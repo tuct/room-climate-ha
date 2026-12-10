@@ -288,3 +288,42 @@ test("the room card sets the main thermostat: its mode, Off first, its target fr
   r = card("room", { area: "living_room", controls: ["ac", "humidity", "air_quality"] }, { room: OFFICE, states });
   assert.doesNotMatch(r.root.innerHTML, /data-act="th-mode"/);
 });
+
+test("the thermostat on the medium, small and list cards", () => {
+  const states = {
+    ...OFFICE_STATES,
+    "climate.office_vt": ["heat", { hvac_modes: ["off", "heat", "auto"], temperature: 21, current_temperature: 20.5,
+      hvac_action: "heating", friendly_name: "Office VT", min_temp: 5, max_temp: 30 }],
+  };
+  // medium with heating only: the temperature large, its target, the modes over the stepper
+  let { root } = card("room", { area: "living_room", controls: ["heating"], grid_options: { columns: 6, rows: 4 } }, { room: OFFICE, states });
+  assert.match(root.innerHTML, /<div class="big temp"><b>21\.4<\/b><span class="muted">°C · target 21 °C<\/span><\/div>/);
+  assert.match(root.innerHTML, /<span class="ctl-n">Heating<\/span><span class="ctl-s trunc">Heating<\/span>/);
+  assert.match(root.innerHTML, /data-act="th-mode" data-value="heat"[^]*<div class="center"><div class="tgt">/);
+  // medium by default: as before, no heating
+  ({ root } = card("room", { area: "living_room", grid_options: { columns: 6, rows: 4 } }, { room: OFFICE, states }));
+  assert.doesNotMatch(root.innerHTML, /th-mode/);
+  // small: the heating first in its chip
+  ({ root } = card("room", { area: "living_room", grid_options: { columns: 12, rows: 1 } }, { room: OFFICE, states }));
+  assert.match(root.innerHTML, /<span class="mchip">Heat 21 °C · Auto 50 % · Quiet<\/span>/);
+  // the list: the thermostat under its room, its mode and target as dropdowns
+  const room = { ...OFFICE, entities: { ...OFFICE.entities, fan: "fan.living_room" } };
+  const l = card("list", { items: "all" }, { room, states });
+  l.c._size = () => ({ rows: 0, columns: 12 });
+  l.c._render();
+  const html = l.root.innerHTML;
+  assert.match(html, /<div class="lrow sub"><span class="icn xs on"[^]*?Office VT<\/div>\s*<div class="trunc air muted">20\.5 °C now · Heating<\/div>/);
+  assert.match(html, /<option value="heat" selected>Heat<\/option>/);
+  assert.match(html, /<option value="21" selected>21 °C<\/option>/);
+  assert.match(html, /<option value="17">17 °C<\/option>[^]*<option value="26">26 °C<\/option><\/select>/);
+  assert.match(html, /1 of 1 purifier running/);
+  const change = (act, value) => l.c._onChange({ target: { closest: () => ({ value, dataset: { act, id: "climate.office_vt" }, blur() {} }) } });
+  change("mode", "off");
+  change("speed", "21.5");
+  l.c._onClick({ target: { closest: () => ({ dataset: { act: "power", id: "climate.office_vt" } }) } });
+  assert.deepEqual(l.calls, [
+    ["climate.set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }],
+    ["climate.set_temperature", { entity_id: "climate.office_vt", temperature: 21.5 }],
+    ["climate.turn_off", { entity_id: "climate.office_vt" }],
+  ]);
+});

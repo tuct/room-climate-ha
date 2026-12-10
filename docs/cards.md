@@ -98,10 +98,12 @@ controls: [heating, ac, humidity, air_quality]                        # no key: 
 **Medium** (6 columns or fewer): air only (PM2.5 large), humidity only (the
 humidity large, with its target), or both: the values in one line and two
 smaller switches, each under its own header (*Humidifier*, then *Purifier*).
-`controls` picks which.
+Or heating only, with `controls: [heating]`: the temperature large with the
+thermostat's target, its modes and the target with − and +. `controls`
+picks which.
 
 **Small** (1 row): the name, temperature, humidity, the Room AQI and the
-modes ("Quiet · Auto 45 %"). A click opens the room's fan.
+modes ("Heat 21 °C · Auto 45 % · Quiet"). A click opens the room's fan.
 
 **The status lines:**
 
@@ -116,7 +118,7 @@ block out; one without a window or presence sensor leaves the chip out. An
 open window detected from the temperature (see
 [Windows and presence](rooms.md#heating)) counts as *Window open* too.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.1" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.1" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only, both and heating only; small in one row with the values, the AQI and the modes">
 
 ## Purifier card
 
@@ -243,12 +245,15 @@ grid_options:
 | | `devices` | the purifiers only |
 | | `humidifiers` | the humidifiers only |
 | | a list | room ids, room fans, purifier fans and humidifiers, in your order |
-| `nest_members` | `true` (default), `false` | a room's purifiers under it |
+| `nest_members` | `true` (default), `false` | a room's main thermostat and purifiers under it |
 | `controls` | `mode`, `speed`, `power` | |
 
 A row per room, purifier and humidifier:
 
 - **A room:** its PM2.5 and Room AQI, its mode and its level.
+- **Its main thermostat,** under the room: the temperature and what it does
+  (*Heating*, *Idle*), its mode (*Off*, *Heat*, *Auto*) and its target (17
+  to 26 °C) as dropdowns, and power.
 - **A purifier:** PM2.5 and its own AQI, its mode and its speed.
 - **A humidifier:** the humidity and target (or its tank warning), its mode
   and its mist level.
