@@ -1007,8 +1007,9 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   async _onClick(ev) {
-    // a click outside the editor's Add menus closes them
-    if (this._edit?.addOpen && !ev.target.closest(".add-wrap")) {
+    // a click outside the editor's Add menus closes them: anywhere but the
+    // open menu or an Add button (the strip around the button is outside too)
+    if (this._edit?.addOpen && !ev.target.closest('.add-wrap .menu, [data-action="ed-add-toggle"]')) {
       this._edit.addOpen = null;
       this._render();
     }
