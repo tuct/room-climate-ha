@@ -183,8 +183,10 @@ change is more than those minutes ago.
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
-temperature and humidity (with the target in Auto). Each reading switches on
-and off in its legend.
+temperature and humidity (with the humidifiers' target in Auto). With a main
+thermostat, the temperature chart also shows its target as a dashed line and
+a strip of what it did: heating, idle or off. Each reading switches on and
+off in its legend.
 
 Last, folded at first:
 
