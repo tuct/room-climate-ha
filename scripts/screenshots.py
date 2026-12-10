@@ -23,6 +23,8 @@ repository's manifest (update it first). The pictures go to images/:
     cards-group.png    the room air quality card in its sizes
     cards-humidifier.png  the humidifier card in its sizes
     cards-list.png     the list card, wide and narrow
+    mappings.png       Mappings: the profiles, the mapped devices, the ones not mapped
+    mapping-editor.png the mapping editor, for the first mapped device
 
 --rename "My room=Bedroom" (again for more) swaps a name in the pictures,
 such as an area named after someone: only on the page, nothing is renamed in
@@ -436,6 +438,18 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
         if humidifier and wanted("humidifier-page"):
             await open_(f"/device/{humidifier}")
             await shoot("humidifier-page")
+
+        # the Mappings tab, and the mapping editor of its first mapped device
+        if wanted("mappings", "mapping-editor"):
+            await open_("/mappings", ".mtable")
+            await page.locator(f"{TAG} .prow, {TAG} .pad.muted").first.wait_for(timeout=30000)
+            if wanted("mappings"):
+                await shoot("mappings")
+            edit = page.locator(f'{TAG} .mrow-act button[data-path*="/map/"]').first
+            if wanted("mapping-editor") and await edit.count():
+                path = await edit.get_attribute("data-path") or ""
+                await open_(path.split(PANEL, 1)[-1], "select")
+                await shoot("mapping-editor")
 
         # the dashboard cards, on the Rooms tab as a sections view shows them
         await open_("", ".gcard")
