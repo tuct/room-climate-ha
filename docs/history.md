@@ -41,6 +41,13 @@ only it does: putting Levoit units on ESPHome and updating them.
   sensor* and *Add device* closing on a click beside their button.
 - **0.3.2:** the thermostat on the medium, small and list cards; the README
   opens with a room's page, and explains profiles and mappings.
+- **0.4.0: windows, doors and presence.** Windows and doors apart, each a
+  binary sensor of the room; only the area's window sensors come in by
+  themselves, and any contact can be added as a window or a door. Open
+  windows detected from a quick drop of the temperature or of the CO₂, each
+  an option, on each sensor alone (the room's average missed them). The
+  *Window detected* sensor is gone: the detection counts among the room's
+  *Windows*. A sensor's name in the room's lists opens it in Home Assistant.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

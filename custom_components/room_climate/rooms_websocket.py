@@ -39,6 +39,7 @@ from .rooms import CADR, ROOM_AQI, has_sleep, mist_values, room_unique_id, speed
 from .rooms_logic import (
     AQ_MANUAL,
     AQ_NORMAL,
+    DOOR,
     LEGACY_AUTO,
     PRESENCE,
     SENSOR_TYPES,
@@ -75,7 +76,7 @@ ROOM_ENTITIES = {
     "control": "switch",
     "active": "binary_sensor",
     WINDOW: "binary_sensor",
-    "window_detected": "binary_sensor",
+    DOOR: "binary_sensor",
     PRESENCE: "binary_sensor",
     "level": "sensor",
     "air_quality": "sensor",

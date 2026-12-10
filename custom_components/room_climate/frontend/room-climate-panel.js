@@ -343,7 +343,9 @@ const AIR_TYPES = ["pm1", "pm25", "pm10", "aqi"];
 // the air quality (PM, the AQI index, VOC, CO2)
 const SENSOR_TYPES = ["temperature", "humidity", "pressure", "pm25", "pm1", "pm10", "aqi", "voc", "co2"];
 // on/off sensors: shown only (nothing acts on them yet), never combined
-const BINARY_TYPES = ["window", "presence"];
+const BINARY_TYPES = ["window", "door", "presence"];
+// windows and doors: any contact can be added as either
+const CONTACT_TYPES = ["window", "door"];
 const ROOM_SENSOR_TYPES = [...SENSOR_TYPES, ...BINARY_TYPES];
 // the PM types have thresholds (where good, moderate, bad and hazardous air
 // start); a purifier's AQI level is its air quality
@@ -378,7 +380,7 @@ const ROOM_DEFAULTS = {
   hum_respect_manual: true,
   hum_manual_pause_min: 30,
   presence_hold_min: 1,
-  window_detect: { enabled: false },
+  window_detect: { enabled: false, temperature: false, co2: false },
   thermostat: null,
   ac_units: [],
 };
@@ -402,7 +404,8 @@ const SENSOR_TYPE_INFO = {
   pressure: { label: "Pressure", unit: "hPa" },
   co2: { label: "CO₂", unit: "ppm" },
   voc: { label: "VOC", unit: "index" },
-  window: { label: "Windows & doors", unit: "open or closed" },
+  window: { label: "Windows", unit: "open or closed" },
+  door: { label: "Doors", unit: "open or closed" },
   presence: { label: "Presence", unit: "occupied or empty" },
 };
 // a sensor type's tile on the room page: its colour and icon (a path, 24 x 24)
@@ -417,8 +420,10 @@ const SENSOR_LOOK = {
   pressure: { color: "var(--secondary-text-color)", icon: "M4.5 17a8.5 8.5 0 1 1 15 0M12 13l4-4" },
   co2: { color: "var(--lv-co2)", icon: "M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 9a4.5 4.5 0 0 1 0 9z" },
   voc: { color: "var(--lv-voc)", icon: "M4 9c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5M4 15c2-2 4-2 6 0s4 2 6 0 3-1.5 4-1.5" },
-  window: { color: "var(--secondary-text-color)", icon: "M5 4h14v16H5zM12 4v16M5 12h14" },
-  presence: { color: "var(--secondary-text-color)", icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM5 20a7 7 0 0 1 14 0" },
+  window: { color: "var(--secondary-text-color)", icon: "M6 3h12v17H6zM12 3v17M6 11.5h12M4 20.5h16" },
+  door: { color: "var(--secondary-text-color)", icon: "M6 21V3.5h12V21M3.5 21h17M14.5 12.5h.01" },
+  // someone in the room: a person in a house
+  presence: { color: "var(--secondary-text-color)", icon: "M3 10.5 12 3l9 7.5M5 9v12h14V9M12 13.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8.5 21v-1a3.5 3.5 0 0 1 7 0v1" },
   // the devices' own readings
   cadr: { color: "var(--lv-accent-text)", icon: "M3 8h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7" },
   filter: { color: "var(--secondary-text-color)", icon: "M3 5h18l-7 8v6l-4 2v-8z" },
@@ -447,12 +452,14 @@ const DEVICE_CLASS_TYPES = {
   volatile_organic_compounds: "voc",
   volatile_organic_compounds_parts: "voc",
 };
-// the device classes of binary sensors a room can use (as rooms.BINARY_CLASS_TYPES)
+// the device classes of binary sensors a room can use (as rooms.BINARY_CLASS_TYPES):
+// a window is a window; a door or any other opening is offered as a door,
+// and can be added as a window
 const BINARY_CLASS_TYPES = {
   window: "window",
-  door: "window",
-  opening: "window",
-  garage_door: "window",
+  door: "door",
+  opening: "door",
+  garage_door: "door",
   occupancy: "presence",
   presence: "presence",
   motion: "presence",
@@ -487,8 +494,16 @@ const COMBINE_WORDS = { max: "highest", avg: "average", median: "median", min: "
 const SENSOR_GROUPS = {
   climate: ["temperature", "humidity", "pressure"],
   air: ["pm25", "pm1", "pm10", "aqi", "voc", "co2"],
-  other: ["window", "presence"],
+  other: ["window", "door", "presence"],
 };
+// the room's own window detection: whether it is on at all, and per source its
+// name among the open windows, its words and its unit
+const detects = (wd) => Boolean(wd?.temperature || wd?.co2 || (wd?.enabled && !("temperature" in wd)));
+const DETECT_SOURCES = [
+  { key: "temperature", name: "detected", label: "Temperature drop", word: "temperature drop", words: "a fall of 1 °C within 5 min", unit: "°C", type: "temperature" },
+  { key: "co2", name: "detected_co2", label: "CO₂ drop", word: "CO₂ drop", words: "a fall of 150 ppm within 5 min", unit: "ppm", type: "co2" },
+];
+const detectOn = (wd, src) => Boolean(wd?.[src.key] ?? wd?.enabled);
 // CO2 (ppm), shown only: under 800 very good, 1000 good, 1400 moderate, 2000 poor, else unhealthy
 const CO2_BANDS = [
   [800, "Very good", 0],
@@ -768,7 +783,8 @@ class RoomClimatePanel extends HTMLElement {
     this.shadowRoot.addEventListener("keydown", (ev) => {
       if (ev.target?.matches?.("input[data-sp-search]") && (ev.key === "Escape" || ev.key === "Enter")) {
         ev.preventDefault();
-        const first = this.shadowRoot.querySelector(".sp-list .sp-row");
+        const row = this.shadowRoot.querySelector(".sp-list .sp-row");
+        const first = row?.classList.contains("contact") ? row.querySelector("button.sug") : row;
         ev.target.blur();
         if (ev.key === "Enter" && first) first.click();
         else if (ev.key === "Escape" && this._edit) {
@@ -1227,7 +1243,9 @@ class RoomClimatePanel extends HTMLElement {
         // the area's window and presence sensors the room doesn't have yet
         const d = this._edit.draft;
         const have = new Set(this._draftSensors().map((s) => s.entity_id));
-        const add = (this._edit.suggested || []).filter((s) => BINARY_TYPES.includes(s.type) && !have.has(s.entity_id));
+        const add = (this._edit.suggested || []).filter(
+          (s) => BINARY_TYPES.includes(s.type) && s.picked !== false && !have.has(s.entity_id),
+        );
         this._setDraft("sensors", [...d.sensors, ...add.map((s) => ({ entity_id: s.entity_id, type: s.type, source: "manual" }))]);
         break;
       }
@@ -2757,13 +2775,14 @@ class RoomClimatePanel extends HTMLElement {
     return Number.isFinite(ms) ? formatMinutes(Math.max(0, ms / 60000)) : "";
   }
 
-  // a room's windows or presence in words, or null while it has no such sensor
+  // a room's windows, doors or presence in words, or null while it has no such sensor
   _binaryState(r, type) {
-    if (!r.sensors.some((s) => s.type === type) && !(type === "window" && r.window_detect?.enabled)) return null;
-    // the room's own detection is "detected" among its open windows
-    const names = (list) => list.map((e) => (e === "detected" ? "Temperature drop" : this._friendly(e))).join(", ");
-    if (type === "window") {
-      const w = r.state?.window || {};
+    if (!r.sensors.some((s) => s.type === type) && !(type === "window" && detects(r.window_detect))) return null;
+    // the room's own detection is "detected" (or "detected_co2") among its open windows
+    const names = (list) =>
+      list.map((e) => DETECT_SOURCES.find((x) => x.name === e)?.label || this._friendly(e)).join(", ");
+    if (CONTACT_TYPES.includes(type)) {
+      const w = r.state?.[type] || {};
       if (w.open == null) return { value: "—", note: "No sensor reports right now", on: false };
       return w.open
         ? { value: "Open", note: `${names(w.sensors)}${w.since ? ` · ${this._ago(w.since)}` : ""}`, on: true, since: w.since }
@@ -2779,24 +2798,36 @@ class RoomClimatePanel extends HTMLElement {
     };
   }
 
-  // the room's own window detection, as a row of the windows' list
+  // the room's own window detection, a row per source in the windows' list:
+  // any one of its temperature (or CO2) sensors falling quickly
   _detectedRow(r) {
-    const d = r.state?.window?.detected;
-    const w = r.window_detect || {};
-    const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} °C` : "Closed";
-    return `<div class="st-row${d?.open == null ? " off" : ""}"><span>Temperature drop <span class="hint">${esc(
-      "a fall of 1 °C within 5 min, until it is stable or rises",
-    )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
+    const wd = r.window_detect || {};
+    return DETECT_SOURCES.filter((src) => detectOn(wd, src))
+      .map((src) => {
+        const d = r.state?.window?.detected?.[src.key];
+        const value = d?.open == null ? "no value" : d.open ? `Open · −${formatNumber(d.drop)} ${src.unit}` : "Closed";
+        return `<div class="st-row${d?.open == null ? " off" : ""}"><span>${esc(src.label)} <span class="hint">${esc(
+          `${src.words} on one of its sensors, until it is stable or rises`,
+        )}</span></span><span class="tag">Detected</span><b>${esc(value)}</b></div>`;
+      })
+      .join("");
   }
 
-  // the room card's chips: an open window, and presence
+  // the words for the room's window detection: "temperature drop + CO₂ drop"
+  _detectWords(r) {
+    return DETECT_SOURCES.filter((src) => detectOn(r.window_detect, src)).map((src) => src.word);
+  }
+
+  // the room card's chips: an open window, an open door, and presence
   _roomFlags(r) {
     const w = this._binaryState(r, "window");
+    const dr = this._binaryState(r, "door");
     const p = this._binaryState(r, "presence");
+    const open = (x, word) =>
+      x?.on ? `<span class="chip warning" title="${esc(x.note)}">${word} open${x.since ? ` · ${esc(this._ago(x.since))}` : ""}</span>` : "";
     const chips = [
-      w?.on
-        ? `<span class="chip warning" title="${esc(w.note)}">Window open${w.since ? ` · ${esc(this._ago(w.since))}` : ""}</span>`
-        : "",
+      open(w, "Window"),
+      open(dr, "Door"),
       p && p.value !== "—"
         ? `<span class="chip${p.on ? " info" : ""}" title="${esc(p.note)}">${esc(p.value)}</span>`
         : "",
@@ -3288,10 +3319,10 @@ class RoomClimatePanel extends HTMLElement {
     // tile, or the calculated one; the other one not at all
     const aqiSrc = this._aqiSourceOf(r);
     const roomAqi = this._roomAqi(r);
-    const detects = Boolean(r.window_detect?.enabled);
+    const detecting = detects(r.window_detect);
     const typeList = ROOM_SENSOR_TYPES.filter(
       (t) =>
-        (r.sensors.some((s) => s.type === t) || (t === "window" && detects)) && !(t === "aqi" && aqiSrc === "calculated"),
+        (r.sensors.some((s) => s.type === t) || (t === "window" && detecting)) && !(t === "aqi" && aqiSrc === "calculated"),
     );
     const lookAqi = SENSOR_LOOK.aqi;
     const calcTile =
@@ -3312,7 +3343,7 @@ class RoomClimatePanel extends HTMLElement {
         const b = binary ? this._binaryState(r, t) : null;
         const counted = binary ? list.length : v?.sensors.length || 0;
         const how = binary
-          ? [list.length ? `${list.length} sensor${list.length > 1 ? "s" : ""}` : "", t === "window" && detects ? "temperature drop" : ""]
+          ? [list.length ? `${list.length} sensor${list.length > 1 ? "s" : ""}` : "", ...(t === "window" ? this._detectWords(r) : [])]
               .filter(Boolean)
               .join(" + ")
           : !counted
@@ -3343,7 +3374,7 @@ class RoomClimatePanel extends HTMLElement {
           }><path d="${look.icon}"></path></svg></span>
           <span class="st-name"><span class="st-nl"><span class="st-lbl">${esc(SENSOR_TYPE_INFO[t].label)}</span>${dot}</span>
             <span class="st-how">${esc(how)}</span><span class="st-range"${range ? ` title="${esc(range)}"` : ""}>${esc(range)}</span></span>
-          <span class="st-val below${t === "aqi" ? " word" : ""}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
+          <span class="st-val below${t === "aqi" || binary ? " word" : ""}"><b>${esc(value)}</b>${unit ? `<sup>${esc(unit)}</sup>` : ""}</span>
         </button>`;
     };
     // a row each: the climate, then the air quality (the Room AQI first),
@@ -3360,20 +3391,27 @@ class RoomClimatePanel extends HTMLElement {
       ? (() => {
           const v = values[picked];
           const binary = BINARY_TYPES.includes(picked);
-          const how = binary ? "Any of them" : `The ${COMBINE_WORDS[v?.how] || "average"} of those with a value`;
+          const how = binary
+            ? picked === "window" && detecting
+              ? "Any of them, or a quick drop"
+              : "Any of them"
+            : `The ${COMBINE_WORDS[v?.how] || "average"} of those with a value`;
           return `<div class="st-detail"><div class="st-dh"><b>${esc(SENSOR_TYPE_INFO[picked].label)}</b><span class="hint">${esc(
             how,
           )}</span></div>${r.sensors
             .filter((s) => s.type === picked)
             .map((s) => {
               const counts = binary ? this._usable(this._hass?.states?.[s.entity_id]) : v?.sensors.includes(s.entity_id);
-              return `<div class="st-row${counts ? "" : " off"}"><span>${esc(this._sensorOwner(s.entity_id))} <span class="mono-id">${esc(
+              // the sensor's name opens it in Home Assistant
+              return `<div class="st-row${counts ? "" : " off"}"><span><button class="st-link" data-action="more-info" data-entity="${esc(
                 s.entity_id,
-              )}</span></span><span class="tag">${own.has(s.entity_id) ? "Device" : "Added"}</span><b>${esc(
+              )}" title="Open in Home Assistant"><span class="st-ln">${esc(this._sensorOwner(s.entity_id))}</span> <span class="mono-id">${esc(
+                s.entity_id,
+              )}</span></button></span><span class="tag">${own.has(s.entity_id) ? "Device" : "Added"}</span><b>${esc(
                 counts ? this._sensorValue(s.entity_id, s.type, s.attribute) : "no value",
               )}</b></div>`;
             })
-            .join("")}${picked === "window" && detects ? this._detectedRow(r) : ""}</div>`;
+            .join("")}${picked === "window" && detecting ? this._detectedRow(r) : ""}</div>`;
         })()
       : "";
     const sensors = typeList.length
@@ -3949,14 +3987,18 @@ class RoomClimatePanel extends HTMLElement {
         : calc || index
           ? "The one source this room has."
           : "Needs a PM2.5 or PM10 sensor, or a purifier's AQI index.";
-    const hasTemp = this._draftSensors().some((s) => s.type === "temperature");
-    const detect = this._setting(
-      "Auto-detect open windows",
-      hasTemp
-        ? "A quick fall of the room's temperature (1 °C within 5 minutes) is an open window, until the temperature is stable or rises again. The room gets a Window detected sensor, and its Window counts it."
-        : "Needs a temperature sensor.",
-      this._edSwitch("window_detect.enabled", "Auto-detect open windows"),
-    );
+    // open windows from a quick drop: of a temperature sensor, of a CO2 sensor
+    const types = new Set(this._draftSensors().map((s) => s.type));
+    const detect = DETECT_SOURCES.map((src) =>
+      this._setting(
+        `Detect open windows: ${src.key === "co2" ? "CO₂" : "temperature"}`,
+        types.has(src.type)
+          ? `${cap(src.words)} on one of the room's ${src.key === "co2" ? "CO₂" : "temperature"} sensors is an open window, until it is stable or rises again. It counts among the room's Windows.`
+          : `Needs a ${src.key === "co2" ? "CO₂" : "temperature"} sensor.`,
+        this._edSwitch(`window_detect.${src.key}`, `Detect open windows from ${src.key === "co2" ? "CO₂" : "the temperature"}`),
+        !types.has(src.type),
+      ),
+    ).join("");
     return `<div class="card section"><div class="sec-head"><h2>Room</h2></div>${this._setting(
       "Room AQI from",
       hint,
@@ -3964,15 +4006,19 @@ class RoomClimatePanel extends HTMLElement {
     )}${detect}</div>`;
   }
 
-  // the room's own window detection, among the window's sensors in the editor
+  // the room's own window detection, among the windows' sensors in the editor: a chip per source
   _edDetectedChip() {
     const d = this._edit.draft;
     const saved = (this._rooms?.rooms || []).find((r) => r.id === d.id);
-    const det = saved?.window_detect?.enabled ? saved.state?.window?.detected : null;
-    const value = det?.open == null ? "—" : det.open ? "Open" : "Closed";
-    return `<span class="schip" title="From a quick drop of the temperature: set under Configuration"><span class="sn">Window detected</span><span class="src">Auto</span><b>${esc(
-      value,
-    )}</b></span>`;
+    return DETECT_SOURCES.filter((src) => detectOn(d.window_detect, src))
+      .map((src) => {
+        const det = saved?.state?.window?.detected?.[src.key];
+        const value = det?.open == null ? "—" : det.open ? "Open" : "Closed";
+        return `<span class="schip" title="${esc(`${cap(src.words)}: set under Configuration`)}"><span class="sn">${esc(
+          src.label,
+        )}</span><span class="src">Auto</span><b>${esc(value)}</b></span>`;
+      })
+      .join("");
   }
 
   // the editor's Heating / A/C: the room's thermostats, shown or set on its page
@@ -4011,6 +4057,7 @@ class RoomClimatePanel extends HTMLElement {
     const row = (t, sub = false) => {
       const list = shown.filter((s) => s.type === t);
       const info = SENSOR_TYPE_INFO[t];
+      const auto = t === "window" && detects(d.window_detect);
       const chips = list
         .map(
           (s) => `<span class="schip"><span class="sn">${esc(s.label)}</span>${
@@ -4020,7 +4067,7 @@ class RoomClimatePanel extends HTMLElement {
               info.label,
             )}">${icon("close")}</button></span>`,
         )
-        .join("") + (t === "window" && d.window_detect?.enabled ? this._edDetectedChip() : "");
+        .join("") + (t === "window" ? this._edDetectedChip() : "");
       const how = d.combine?.[t] || (AIR_TYPES.includes(t) ? "max" : "avg");
       const combine =
         t === "presence"
@@ -4059,7 +4106,7 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="stype${sub ? " ptype" : ""}">${sensorIcon(t)}<div class="stype-label">${esc(info.label)}<div class="hint">${esc(
         info.unit,
       )}</div>${t === "aqi" && aqiUsed === "index" ? roomAqiTag : ""}</div>
-        <div class="stype-chips">${chips || `<span class="hint">None: this type is not used</span>`}</div>
+        <div class="stype-chips">${chips || (auto ? "" : `<span class="hint">None: this type is not used</span>`)}</div>
         ${combine || now ? `<div class="stype-end">${combine}${now}</div>` : ""}</div>`;
     };
     // the room's AQI from PM2.5 and PM10: its word while it is the one used
@@ -4076,15 +4123,23 @@ class RoomClimatePanel extends HTMLElement {
         cat ? `<i class="gd-dot" style="background: ${cat.color}"></i>` : ""
       }<b>${esc(cat ? cat.label : aqiUsed === "index" ? "Not used" : "—")}</b></span></span></div></div>`;
     const particles = `<div class="stype pgh">${sensorIcon("pm25")}<div><div class="pgh-t">Particles</div><div class="hint">PM2.5 · PM1 · PM10, each type combined on its own</div></div></div>`;
-    // the area's windows, doors and presence sensors: a room made before them gets them in one click
-    const areaBinary = this._sensorPool().area.filter((s) => BINARY_TYPES.includes(s.type));
-    const binaryHint = areaBinary.length
-      ? `<div class="hint pad">In ${esc(this._areaName(d.area_id) || "the area")}: ${esc(
-          areaBinary.map((s) => this._friendly(s.entity_id)).join(", "),
-        )} <button class="btn text" data-action="ed-add-area-binary">Add ${
-          areaBinary.length > 1 ? "them" : "it"
-        }</button></div>`
-      : "";
+    // the area's window and presence sensors: a room made before them gets
+    // them in one click; its doors are offered, to add as a door or a window
+    const areaAll = this._sensorPool().area.filter((s) => BINARY_TYPES.includes(s.type));
+    const areaBinary = areaAll.filter((s) => s.picked !== false);
+    const areaDoors = areaAll.filter((s) => s.picked === false);
+    const where = esc(this._areaName(d.area_id) || "the area");
+    const binaryHint =
+      (areaBinary.length
+        ? `<div class="hint pad">In ${where}: ${esc(
+            areaBinary.map((s) => this._friendly(s.entity_id)).join(", "),
+          )} <button class="btn text" data-action="ed-add-area-binary">Add ${areaBinary.length > 1 ? "them" : "it"}</button></div>`
+        : "") +
+      (areaDoors.length
+        ? `<div class="hint pad">Also in ${where}: ${esc(
+            areaDoors.map((s) => this._friendly(s.entity_id)).join(", "),
+          )}. Not added by itself: add it under Add sensor, as a door or a window.</div>`
+        : "");
     // each card its own Add sensor, of its types (no group: every type, in the first card)
     const open = e.addOpen === "sensor" ? e.sensorGroup || "climate" : null;
     const card = (group, title, hint, rows, extra = "") => `<div class="card section">
@@ -4111,8 +4166,8 @@ class RoomClimatePanel extends HTMLElement {
       ),
       card(
         "other",
-        "Sensors · Windows and presence",
-        "Shown on the room's card and page; nothing acts on them yet.",
+        "Sensors · Windows, doors and presence",
+        "Shown on the room's card and page, each a sensor of the room; nothing acts on them yet. The area's window sensors come in by themselves; add any other contact as a window or a door.",
         SENSOR_GROUPS.other.map((t) => row(t)).join(""),
         binaryHint,
       ),
@@ -4263,6 +4318,19 @@ class RoomClimatePanel extends HTMLElement {
               ? `<span class="hint">${esc(area)}</span>`
               : "";
       const name = s.from === "device" ? this._friendly(s.entity_id) : s.label;
+      // a contact: as a window or a door, its own class first
+      if (CONTACT_TYPES.includes(s.type) && s.from !== "device")
+        return `<div role="option" class="sp-row contact${usable ? "" : " off"}"><i class="sp-dot${usable ? " on" : ""}" title="${
+          usable ? "Has a value" : "Offline"
+        }"></i>
+        <span class="sp-main"><span class="sp-name">${esc(name)}</span><span class="mono-id">${esc(s.entity_id)}</span></span>
+        <span class="sp-meta">${from}${inRoom[s.entity_id] ? `<span class="tag">In ${esc(inRoom[s.entity_id])}</span>` : ""}</span>
+        <span class="sp-as">${CONTACT_TYPES.map(
+          (as) =>
+            `<button class="${as === s.type ? "sug" : ""}" data-action="ed-add-sensor" data-entity="${esc(s.entity_id)}" data-type="${as}" aria-label="Add ${esc(
+              name,
+            )} as a ${as}">${as === "window" ? "Window" : "Door"}</button>`,
+        ).join("")}</span></div>`;
       return `<button role="option" class="sp-row${usable ? "" : " off"}" data-action="${
         s.from === "device" ? "ed-restore-sensor" : "ed-add-sensor"
       }" data-entity="${esc(s.entity_id)}" data-type="${esc(s.type)}"><i class="sp-dot${usable ? " on" : ""}" title="${
@@ -7724,6 +7792,12 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sp-main { display: flex; flex-direction: column; min-width: 0; }
 .sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sp-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; }
+.sp-as { display: flex; gap: 6px; }
+.menu .sp-as button { width: auto; min-height: 28px; height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--divider-color);
+  justify-content: center; font-size: 12px; font-weight: 500; }
+.menu .sp-as button.sug { border-color: var(--primary-color); color: var(--lv-accent-text); background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+.st-link { display: inline; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.st-link:hover .st-ln, .st-link:focus-visible .st-ln { color: var(--lv-accent-text); text-decoration: underline; }
 .sp-val { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 600px) { .menu .sp-row { grid-template-columns: 8px minmax(0, 1fr) auto; } .sp-meta { display: none; } }
 .tbl-scroll { overflow-x: auto; padding-right: 14px; }

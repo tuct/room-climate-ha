@@ -174,25 +174,27 @@ test("the room card's show and controls, and its services", () => {
 const OFFICE = {
   ...ROOM,
   entities: { ...ROOM.entities, heating: "sensor.office_heating", window: "binary_sensor.office_window",
-    presence: "binary_sensor.office_presence" },
+    door: "binary_sensor.office_door", presence: "binary_sensor.office_presence" },
   thermostat: "climate.office_vt",
   ac_units: [{ entity_id: "climate.office_ac", name: "Office AC", target_step: null }],
 };
 const OFFICE_STATES = {
   "sensor.office_heating": ["heating", { target: 21, current: 20.54, target_low: null, target_high: null, override: false }],
   "binary_sensor.office_window": ["on"],
+  "binary_sensor.office_door": ["on"],
   "binary_sensor.office_presence": ["off"],
   "climate.office_ac": ["cool", { hvac_modes: ["off", "cool", "dry", "fan_only"], temperature: 23, current_temperature: 24,
     hvac_action: "cooling", min_temp: 16, max_temp: 23.5, target_temp_step: 0.5 }],
 };
 
-test("the room card: heating, the A/C units, an open window and presence", () => {
+test("the room card: heating, the A/C units, an open window, an open door and presence", () => {
   const { c, root, calls } = card("room", { area: "living_room" }, { room: OFFICE, states: OFFICE_STATES });
   const html = root.innerHTML;
   // heating and A/C first, with the thermostat's state and target
   assert.match(html, /<span class="ctl-n">Heating \/ AC<\/span><span class="ctl-s trunc">Heating · set to 21 °C<\/span>/);
   assert.ok(html.indexOf("Heating / AC") < html.indexOf("Humidifier<span"));
   assert.match(html, /Window open/);
+  assert.match(html, /data-value="binary_sensor\.office_door">Door open</);
   assert.match(html, />Empty</);
   assert.match(html, /Office AC<\/span><span class="muted trunc">Cooling · 24 °C now/);
   assert.match(html, /aria-pressed="true" data-act="ac-mode" data-entity="climate\.office_ac" data-value="cool"/);

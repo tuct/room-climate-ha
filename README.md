@@ -20,7 +20,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.3.2, rooms as designed: one Room AQI, new pages and cards.** Levoit units running the
+**Status: 0.4.0, rooms as designed: one Room AQI, new pages and cards; windows, doors and presence.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -128,9 +128,9 @@ closed and after a restart.
   shows whether it heats or cools, the reading and the target; the A/C
   units can be turned on and off, and their mode and target set; the main
   thermostat's mode and target (17 to 26 °C) too.
-- **Windows and presence:** an open window and whether someone is in, from
-  the area's sensors, and an open window from a quick drop of the room's
-  temperature (an option, with its own sensor). Shown only for now.
+- **Windows, doors and presence:** an open window or door and whether
+  someone is in, from the area's sensors, and an open window from a quick
+  drop of a temperature or CO₂ sensor (two options). Shown only for now.
 - **The room's values:** temperature, humidity and PM2.5 with their min and
   max, and the Room AQI.
 - **One device per room,** with a fan for the air, a humidifier for the

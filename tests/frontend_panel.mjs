@@ -451,7 +451,11 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   html = root.innerHTML;
   assert.match(html, /class="st-tile on" aria-expanded="true"[^>]*data-type="temperature"/);
   assert.match(html, /<div class="st-detail"><div class="st-dh"><b>Temperature<\/b><span class="hint">The average of those with a value/);
-  assert.match(html, /class="st-row"><span>[^<]*<span class="mono-id">sensor\.living_temperature<\/span>/);
+  // each sensor's name opens it in Home Assistant
+  assert.match(
+    html,
+    /class="st-row"><span><button class="st-link" data-action="more-info" data-entity="sensor\.living_temperature" title="Open in Home Assistant"><span class="st-ln">[^<]*<\/span> <span class="mono-id">sensor\.living_temperature<\/span><\/button>/,
+  );
   click({ action: "sel-type", type: "temperature" });
   assert.doesNotMatch(root.innerHTML, /class="st-detail"/);
 });
@@ -581,13 +585,14 @@ function withWindows(path) {
     ...room,
     sensors: [
       ...room.sensors,
-      { entity_id: "binary_sensor.terrace_door", type: "window", source: "manual" },
+      { entity_id: "binary_sensor.terrace_door", type: "door", source: "manual" },
       { entity_id: "binary_sensor.living_motion", type: "presence", source: "manual" },
     ],
     presence_hold_min: 10,
     state: {
       ...room.state,
-      window: { open: true, sensors: ["binary_sensor.terrace_door"], since: new Date(Date.now() - 12 * 60000).toISOString() },
+      window: { open: false, sensors: [], since: null },
+      door: { open: true, sensors: ["binary_sensor.terrace_door"], since: new Date(Date.now() - 12 * 60000).toISOString() },
       presence: { occupied: true, sensors: [], last_seen: "2026-12-06T12:00:00+00:00", held_until: "2026-12-06T12:10:00+00:00" },
     },
   }];
@@ -598,21 +603,23 @@ function withWindows(path) {
   return [p, root];
 }
 
-test("windows and presence: chips on the room's card", () => {
+test("doors and presence: chips on the room's card", () => {
   const html = withWindows("")[1].innerHTML;
-  assert.match(html, /class="chip warning" title="Terrace door · 12 min">Window open · 12 min</);
+  assert.match(html, /class="chip warning" title="Terrace door · 12 min">Door open · 12 min</);
+  assert.doesNotMatch(html, /Window open/);
   assert.match(html, /class="chip info"[^>]*>Occupied</);
 });
 
-test("windows and presence: chips and sensors on the room's page", () => {
+test("doors and presence: chips and sensors on the room's page", () => {
   const [p, root] = withWindows("/rooms/r1");
   p._fold = { sensors: true };
   p._render();
   const html = root.innerHTML;
-  assert.match(html, /<div class="gd"><div class="rc-flags"><span class="chip warning"[^>]*>Window open · 12 min</);
+  assert.match(html, /<div class="gd"><div class="rc-flags"><span class="chip warning"[^>]*>Door open · 12 min</);
   assert.match(html, /class="chip info"[^>]*>Occupied</);
   assert.match(html, /Held until/);
-  assert.match(html, /data-type="window">[\s\S]*?<b>Open<\/b>/);
+  assert.match(html, /data-type="door">[\s\S]*?<span class="st-lbl">Doors<\/span>[\s\S]*?<span class="st-val below word"><b>Open<\/b>/);
+  assert.doesNotMatch(html, /data-type="window"/);
   // the tile: the room's presence (held); opened, its sensor's own state
   assert.match(html, /data-type="presence">[\s\S]*?<b>Occupied<\/b>/);
   p._selType = "presence";
@@ -620,35 +627,55 @@ test("windows and presence: chips and sensors on the room's page", () => {
   assert.match(root.innerHTML, /binary_sensor\.living_motion[\s\S]*?<b>Clear<\/b>/);
 });
 
-test("windows and presence in the editor: their rows, the hold, the area's in one click", async () => {
+test("windows, doors and presence in the editor: their rows, the hold, the area's windows in one click, its doors offered", async () => {
   const [p, root] = withWindows("/rooms/r1/edit");
   p._edit.suggested = [
     { entity_id: "binary_sensor.living_window", type: "window", picked: true },
-    { entity_id: "binary_sensor.terrace_door", type: "window", picked: true },
+    { entity_id: "binary_sensor.balcony_door", type: "door", picked: false },
   ];
   p._hass.states["binary_sensor.living_window"] = { entity_id: "binary_sensor.living_window", state: "off", attributes: { device_class: "window", friendly_name: "Living window" } };
+  p._hass.states["binary_sensor.balcony_door"] = { entity_id: "binary_sensor.balcony_door", state: "off", attributes: { device_class: "door", friendly_name: "Balcony door" } };
   p._render();
   let html = root.innerHTML;
-  assert.match(html, /Windows &amp; doors<div class="hint">open or closed/);
+  assert.match(html, /Sensors · Windows, doors and presence/);
+  assert.match(html, /Windows<div class="hint">open or closed/);
+  assert.match(html, /Doors<div class="hint">open or closed/);
   assert.match(html, /data-ed-field="presence_hold_min"/);
   assert.doesNotMatch(html, /data-combine="window"/);
   assert.match(html, /In Living room: Living window <button class="btn text" data-action="ed-add-area-binary">Add it</);
+  assert.match(html, /Also in Living room: Balcony door\. Not added by itself: add it under Add sensor, as a door or a window\./);
   p._schedulePreview = () => {};
   await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "ed-add-area-binary" } } : null) } });
+  // the window only, not the door
   assert.deepEqual(
     p._edit.draft.sensors.filter((s) => s.type === "window").map((s) => s.entity_id),
-    ["binary_sensor.terrace_door", "binary_sensor.living_window"],
+    ["binary_sensor.living_window"],
   );
   html = root.innerHTML;
   assert.doesNotMatch(html, /ed-add-area-binary/);
-  // the Add sensor menu offers binary sensors of a room's classes, not others
+  // the Add sensor menu offers binary sensors of a room's classes, not others;
+  // a contact as a window or a door, its own class first
   p._hass.states["binary_sensor.hall_motion"] = { entity_id: "binary_sensor.hall_motion", state: "off", attributes: { device_class: "occupancy", friendly_name: "Hall presence" } };
+  p._hass.states["binary_sensor.hall_contact"] = { entity_id: "binary_sensor.hall_contact", state: "on", attributes: { device_class: "opening", friendly_name: "Hall contact" } };
   p._hass.states["binary_sensor.smoke"] = { entity_id: "binary_sensor.smoke", state: "off", attributes: { device_class: "smoke", friendly_name: "Smoke" } };
   p._edit.addOpen = "sensor";
+  p._edit.sensorGroup = "other";
   p._render();
   html = root.innerHTML;
   assert.match(html, /data-entity="binary_sensor\.hall_motion" data-type="presence">[\s\S]*?<span class="sp-name">Hall presence</);
   assert.doesNotMatch(html, /binary_sensor\.smoke/);
+  assert.match(
+    html,
+    /<div role="option" class="sp-row contact"><i[^>]*><\/i>\s*<span class="sp-main"><span class="sp-name">Hall contact<\/span>[\s\S]*?<span class="sp-as"><button class="" data-action="ed-add-sensor" data-entity="binary_sensor\.hall_contact" data-type="window"[^>]*>Window<\/button><button class="sug" data-action="ed-add-sensor" data-entity="binary_sensor\.hall_contact" data-type="door"[^>]*>Door<\/button>/,
+  );
+  // the area's door, offered among them
+  assert.match(html, /data-entity="binary_sensor\.balcony_door" data-type="window"[^>]*>Window<\/button><button class="sug"/);
+  // added as a window
+  p._edit.draft.sensors.push({ entity_id: "binary_sensor.hall_contact", type: "window", source: "manual" });
+  assert.deepEqual(
+    p._draftSensors().filter((s) => s.type === "window").map((s) => s.entity_id),
+    ["binary_sensor.living_window", "binary_sensor.hall_contact"],
+  );
 });
 
 test("Add sensor: by type, searched by name, area or device, with its value", () => {
@@ -825,16 +852,24 @@ test("Add sensor: a VOC index without a VOC device class, by its name", () => {
   assert.doesNotMatch(html, /tvoc_level|desk_aqi_voc|air_quality_voc|sensor\.desk_aqi"/);
 });
 
-function withDetection(path) {
+function withDetection(path, detect = { enabled: true, temperature: true, co2: false }) {
   const [p, root] = renderer(path);
   const since = new Date(Date.now() - 4 * 60000).toISOString();
   const room = p._rooms.rooms[0];
   p._rooms.rooms = [{
     ...room,
-    window_detect: { enabled: true },
+    window_detect: detect,
     state: {
       ...room.state,
-      window: { open: true, sensors: ["detected"], since, detected: { open: true, since, drop: 1.4 } },
+      window: {
+        open: true,
+        sensors: [detect.co2 && !detect.temperature ? "detected_co2" : "detected"],
+        since,
+        detected: {
+          temperature: detect.temperature ? { open: true, since, drop: 1.4 } : null,
+          co2: detect.co2 ? { open: !detect.temperature, since, drop: 180 } : null,
+        },
+      },
     },
   }];
   p._edit = null;
@@ -842,7 +877,7 @@ function withDetection(path) {
   return [p, root];
 }
 
-test("open windows detected from a quick drop of the temperature: the room's window, its tile and the editor's option", () => {
+test("open windows detected from a quick drop of the temperature: the room's windows, its tile and the editor's options", () => {
   // no window sensor: the detection alone is the room's window
   assert.match(withDetection("")[1].innerHTML, /class="chip warning" title="Temperature drop · 4 min">Window open · 4 min</);
   let [p, root] = withDetection("/rooms/r1");
@@ -851,23 +886,36 @@ test("open windows detected from a quick drop of the temperature: the room's win
   p._render();
   let html = root.innerHTML;
   assert.match(html, /data-type="window">[\s\S]*?temperature drop[\s\S]*?<b>Open<\/b>/);
-  assert.match(html, /Temperature drop <span class="hint">a fall of 1 °C within 5 min, until it is stable or rises<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
-  // Setup: the detected window among the window's sensors, while it is on
+  assert.match(html, /Any of them, or a quick drop/);
+  assert.match(html, /Temperature drop <span class="hint">a fall of 1 °C within 5 min on one of its sensors, until it is stable or rises<\/span><\/span><span class="tag">Detected<\/span><b>Open · −1\.4 °C<\/b>/);
+  assert.doesNotMatch(html, /CO₂ drop/);
+  // Setup: the detected window among the windows' sensors, while it is on
   [p, root] = withDetection("/rooms/r1/edit");
   html = root.innerHTML;
-  assert.match(html, /<span class="sn">Window detected<\/span><span class="src">Auto<\/span><b>Open<\/b>/);
-  assert.doesNotMatch(html, /data-field="window_detect\.enabled"/); // the option is under Configuration
-  p._setDraft("window_detect.enabled", false);
-  assert.doesNotMatch(root.innerHTML, /Window detected/);
-  // Configuration: the option, nothing to set
+  assert.match(html, /<span class="sn">Temperature drop<\/span><span class="src">Auto<\/span><b>Open<\/b>/);
+  assert.doesNotMatch(html, /data-field="window_detect\./); // the options are under Configuration
+  p._setDraft("window_detect.temperature", false);
+  assert.doesNotMatch(root.innerHTML, /<span class="sn">Temperature drop/);
+  // Configuration: an option per source; CO2 needs a CO2 sensor
   p._edit.tab = "config";
   p._render();
   html = root.innerHTML;
-  assert.match(html, /Auto-detect open windows[\s\S]*?1 °C within 5 minutes\) is an open window, until the temperature is stable or rises again/);
-  assert.match(html, /data-action="ed-set" data-field="window_detect\.enabled" data-value="true"/);
-  p._setDraft("window_detect.enabled", true);
-  html = root.innerHTML;
+  assert.match(html, /Detect open windows: temperature<div class="hint">A fall of 1 °C within 5 min on one of the room&#39;s temperature sensors is an open window, until it is stable or rises again/);
+  assert.match(html, /data-action="ed-set" data-field="window_detect\.temperature" data-value="true"/);
+  assert.match(html, /<div class="setting dim">\s*<div class="s-label">Detect open windows: CO₂<div class="hint">Needs a CO₂ sensor\./);
   assert.doesNotMatch(html, /Keep a detected window open|window_detect\.(drop|window_min|max_min|keep_min)/);
+});
+
+test("open windows detected from a quick drop of the CO2", () => {
+  assert.match(withDetection("", { enabled: true, temperature: false, co2: true })[1].innerHTML, /title="CO₂ drop · 4 min">Window open · 4 min</);
+  const [p, root] = withDetection("/rooms/r1", { enabled: true, temperature: false, co2: true });
+  p._fold = { sensors: true };
+  p._selType = "window";
+  p._render();
+  const html = root.innerHTML;
+  assert.match(html, /data-type="window">[\s\S]*?CO₂ drop[\s\S]*?<b>Open<\/b>/);
+  assert.match(html, /CO₂ drop <span class="hint">a fall of 150 ppm within 5 min on one of its sensors[^<]*<\/span><\/span><span class="tag">Detected<\/span><b>Open · −180 ppm<\/b>/);
+  assert.doesNotMatch(html, /Temperature drop </);
 });
 
 test("the footer names the version without the build's hash", () => {

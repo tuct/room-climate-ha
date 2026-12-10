@@ -958,7 +958,7 @@ const GROUP_STYLE = `
 
 // --- the room card -----------------------------------------------------------------
 
-const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi", "heating", "window", "presence"];
+const ROOM_SHOW = ["temperature", "humidity", "pm25", "aqi", "heating", "window", "door", "presence"];
 const ROOM_CONTROLS = ["heating", "ac", "humidity", "air_quality"];
 // the room's values: entity key, label, unit (else the sensor's), decimals
 const ROOM_VALUES = {
@@ -1023,6 +1023,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
                 { value: "aqi", label: "AQI" },
                 { value: "heating", label: "Heating" },
                 { value: "window", label: "Open window" },
+                { value: "door", label: "Open door" },
                 { value: "presence", label: "Presence" },
               ],
             },
@@ -1089,6 +1090,7 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       e.pressure,
       e.heating,
       e.window,
+      e.door,
       e.presence,
       r?.thermostat,
       ...(r?.ac_units || []).map((u) => u.entity_id),
@@ -1389,13 +1391,15 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     return parts.join(" · ");
   }
 
-  // an open window and presence, as chips under the room's name
+  // an open window, an open door and presence, as chips under the room's name
   _flags(show) {
     const e = this._room.entities || {};
     const win = show.has("window") && e.window ? this._hass.states[e.window] : null;
+    const door = show.has("door") && e.door ? this._hass.states[e.door] : null;
     const presence = show.has("presence") && e.presence ? this._hass.states[e.presence] : null;
     const chips = [
       win?.state === "on" ? `<button class="flag warn" data-act="more" data-value="${esc(e.window)}">Window open</button>` : "",
+      door?.state === "on" ? `<button class="flag warn" data-act="more" data-value="${esc(e.door)}">Door open</button>` : "",
       ["on", "off"].includes(presence?.state)
         ? `<button class="flag${presence.state === "on" ? " on" : ""}" data-act="more" data-value="${esc(e.presence)}">${
             presence.state === "on" ? "Occupied" : "Empty"

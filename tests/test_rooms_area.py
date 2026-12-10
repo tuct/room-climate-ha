@@ -36,6 +36,7 @@ TEMPERATURE = {
     "unit_of_measurement": "°C",
 }
 HUMIDITY = {"device_class": "humidity", "state_class": "measurement", "unit_of_measurement": "%"}
+CO2 = {"device_class": "carbon_dioxide", "state_class": "measurement", "unit_of_measurement": "ppm"}
 
 
 def _device_of(hass: HomeAssistant, mac: str) -> dr.DeviceEntry:
@@ -258,11 +259,11 @@ async def _room_with_windows(
 
 
 async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
-    """The area's window and presence sensors are picked; the room shows them, nothing more."""
+    """The area's window and presence sensors are picked, its doors offered; the room shows them."""
     client, area, binary = await _room_with_windows(hass, hass_ws_client)
     assert binary == [
         {"entity_id": WINDOW, "type": "window", "picked": True},
-        {"entity_id": DOOR, "type": "window", "picked": True},
+        {"entity_id": DOOR, "type": "door", "picked": False},
         {"entity_id": MOTION, "type": "presence", "picked": True},
     ]
     room = await _save_room(
@@ -272,35 +273,55 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
         sensors=[{**s, "source": "manual"} for s in binary],
     )
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_window")
+    room_window = hass.states.get("binary_sensor.living_room_windows")
     assert room_window.state == "off"
     assert room_window.attributes["device_class"] == "window"
     assert room_window.attributes["open"] == []
+    room_door = hass.states.get("binary_sensor.living_room_doors")
+    assert room_door.state == "off"
+    assert room_door.attributes["device_class"] == "door"
     room_presence = hass.states.get("binary_sensor.living_room_presence")
     assert room_presence.state == "off"
     assert room_presence.attributes["device_class"] == "occupancy"
     # shown only: no combined value of their own
     assert hass.states.get("sensor.living_room_window") is None
 
-    # a door opens
+    # a door opens: the doors, not the windows
     hass.states.async_set(DOOR, "on", {"device_class": "door"})
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_window")
-    assert room_window.state == "on"
-    assert room_window.attributes["open"] == [DOOR]
-    assert room_window.attributes["since"] is not None
+    room_door = hass.states.get("binary_sensor.living_room_doors")
+    assert room_door.state == "on"
+    assert room_door.attributes["open"] == [DOOR]
+    assert room_door.attributes["since"] is not None
+    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
     msg = await _call(client, {"type": "room_climate/rooms/list"})
     (listed,) = msg["result"]["rooms"]
-    assert listed["state"]["window"]["open"] is True
+    assert listed["state"]["door"]["open"] is True
+    assert listed["state"]["window"]["open"] is False
     assert listed["state"]["presence"]["occupied"] is False
-    assert listed["entities"]["window"] == "binary_sensor.living_room_window"
+    assert listed["entities"]["window"] == "binary_sensor.living_room_windows"
+    assert listed["entities"]["door"] == "binary_sensor.living_room_doors"
     assert listed["entities"]["presence"] == "binary_sensor.living_room_presence"
+
+    # the door added as a window instead: a window now
+    await _save_room(
+        client,
+        id=room["id"],
+        area_id=area.id,
+        purifiers=["fan.living"],
+        sensors=[{"entity_id": DOOR, "type": "window", "source": "manual"}],
+    )
+    await _settle(hass)
+    room_window = hass.states.get("binary_sensor.living_room_windows")
+    assert room_window.state == "on"
+    assert room_window.attributes["open"] == [DOOR]
 
     # without them, their entities go
     await _save_room(client, id=room["id"], area_id=area.id, purifiers=["fan.living"])
     await _settle(hass)
     ent_reg = er.async_get(hass)
-    assert ent_reg.async_get("binary_sensor.living_room_window") is None
+    assert ent_reg.async_get("binary_sensor.living_room_windows") is None
+    assert ent_reg.async_get("binary_sensor.living_room_doors") is None
     assert ent_reg.async_get("binary_sensor.living_room_presence") is None
 
 
@@ -341,63 +362,87 @@ async def test_presence_hold(
 async def test_window_detected(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
 ) -> None:
-    """A quick drop of the temperature is an open window: its own sensor, and the room's."""
+    """A quick drop of the temperature, or of the CO2, is an open window among the room's."""
     await _fake_fans(hass)
     _purifiers(hass)
     area = _living_room(hass)
+    _sensor(hass, "sensor.living_co2", "1000", CO2)
     await _setup(hass)
     client = await hass_ws_client(hass)
-    temperature = [
-        {"entity_id": "sensor.living_temperature", "type": "temperature", "source": "manual"}
+    sensors = [
+        {"entity_id": "sensor.living_temperature", "type": "temperature", "source": "manual"},
+        {"entity_id": "sensor.living_co2", "type": "co2", "source": "manual"},
     ]
-    room = await _save_room(client, area_id=area.id, purifiers=["fan.living"], sensors=temperature)
+    room = await _save_room(client, area_id=area.id, purifiers=["fan.living"], sensors=sensors)
     await _settle(hass)
     # off by default: no window at all
-    assert room["window_detect"]["enabled"] is False
-    assert hass.states.get("binary_sensor.living_room_window") is None
-    assert hass.states.get("binary_sensor.living_room_window_detected") is None
+    assert room["window_detect"] == {"enabled": False, "temperature": False, "co2": False}
+    assert hass.states.get("binary_sensor.living_room_windows") is None
 
     await _save_room(
         client,
         id=room["id"],
         area_id=area.id,
         purifiers=["fan.living"],
-        sensors=temperature,
-        window_detect={"enabled": True},
+        sensors=sensors,
+        window_detect={"temperature": True},
     )
     await _settle(hass)
-    detected = hass.states.get("binary_sensor.living_room_window_detected")
-    assert detected.state == "off"
-    assert detected.attributes["device_class"] == "window"
-    assert hass.states.get("binary_sensor.living_room_window").state == "off"
+    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
+    # the earlier sensor of its own is gone
+    assert hass.states.get("binary_sensor.living_room_window_detected") is None
 
     # 1.2 °C colder within a minute: open
     await _later(hass, freezer, 1)
     hass.states.async_set("sensor.living_temperature", "20.3", TEMPERATURE)
     await _settle(hass)
-    detected = hass.states.get("binary_sensor.living_room_window_detected")
-    assert detected.state == "on"
-    assert detected.attributes["drop"] == 1.2
-    room_window = hass.states.get("binary_sensor.living_room_window")
+    room_window = hass.states.get("binary_sensor.living_room_windows")
     assert room_window.state == "on"
     assert room_window.attributes["open"] == ["detected"]
     msg = await _call(client, {"type": "room_climate/rooms/list"})
     (listed,) = msg["result"]["rooms"]
-    assert listed["state"]["window"]["detected"]["open"] is True
+    detected = listed["state"]["window"]["detected"]
+    assert detected["temperature"]["open"] is True
+    assert detected["temperature"]["drop"] == 1.2
+    assert detected["co2"] is None
     # the room page's arrow: the temperature falling fast
     assert listed["state"]["values"]["temperature"]["trend"]["change"] == -1.2
-    assert listed["entities"]["window_detected"] == "binary_sensor.living_room_window_detected"
 
     # colder still: open; warmer again: closed
     await _later(hass, freezer, 2)
     hass.states.async_set("sensor.living_temperature", "20.1", TEMPERATURE)
     await _settle(hass)
-    assert hass.states.get("binary_sensor.living_room_window_detected").state == "on"
+    assert hass.states.get("binary_sensor.living_room_windows").state == "on"
     await _later(hass, freezer, 1)
     hass.states.async_set("sensor.living_temperature", "20.4", TEMPERATURE)
     await _settle(hass)
-    assert hass.states.get("binary_sensor.living_room_window_detected").state == "off"
-    assert hass.states.get("binary_sensor.living_room_window").state == "off"
+    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
+
+    # from the CO2 only: 200 ppm lower within a minute is open
+    await _save_room(
+        client,
+        id=room["id"],
+        area_id=area.id,
+        purifiers=["fan.living"],
+        sensors=sensors,
+        window_detect={"temperature": False, "co2": True},
+    )
+    await _settle(hass)
+    await _later(hass, freezer, 1)
+    hass.states.async_set("sensor.living_co2", "800", CO2)
+    await _settle(hass)
+    room_window = hass.states.get("binary_sensor.living_room_windows")
+    assert room_window.state == "on"
+    assert room_window.attributes["open"] == ["detected_co2"]
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert listed["window_detect"] == {"enabled": True, "temperature": False, "co2": True}
+    assert listed["state"]["window"]["detected"]["co2"] == {
+        "open": True,
+        "since": listed["state"]["window"]["since"],
+        "drop": 200,
+    }
+    assert listed["state"]["window"]["detected"]["temperature"] is None
 
 
 async def test_groups_become_rooms(
