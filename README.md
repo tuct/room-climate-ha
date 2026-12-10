@@ -4,6 +4,12 @@
 
 # Room Climate
 
+**Everything for a room's climate and air in one place.** Assign the room's
+purifiers, humidifiers and thermostat, and go: see its temperature, humidity
+and air quality, and control them all from one page.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-hero.png?v=0.3.1" width="720" alt="A bedroom's page: the temperature with its heating set to Heat at 21 °C, the humidity with its humidifier's modes, the air quality with the purifiers in Quiet, and the history of the air quality, temperature, humidity and heating in two charts">
+
 Purifiers and humidifiers of any brand in Home Assistant as one kind of
 device, and **rooms** that run them together: clean air and the right
 humidity per room, at a glance. Each device has a page with everything it can
@@ -40,6 +46,7 @@ together:
 - **[Humidifier entities](#humidifiers-as-humidifiers):** target humidity and modes for Home Assistant's own humidifier card, voice assistants and HomeKit.
 - **[Rooms](#rooms):** one per Home Assistant area. Its purifiers and humidifiers run on the room's own sensors: Quiet, Normal or Fast for the air, a target for the humidity. Its heating, A/C, windows and presence alongside.
 - **[Dashboard cards](#dashboard-cards):** for rooms, purifiers, humidifiers, and a list of them all.
+- **[Profiles and mappings](#profiles-and-mappings):** other brands found by themselves, or mapped by hand.
 - **[Firmware updates](#firmware-updates):** an update that is out shows on the device, wherever it comes from.
 
 Everything runs inside Home Assistant and works without a cloud. The
@@ -173,6 +180,31 @@ combined PM2.5, the Room AQI, the total CADR and a chip per purifier.
 their room.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.3.1" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
+
+### Profiles and mappings
+
+Room Climate knows a device by its **roles**: which entity is its fan, its
+PM2.5 sensor, its filter, its timer. A **profile** fills them for a whole
+integration: Levoit on VeSync, Xiaomi Home, Bosch Smart Home, and any
+thermostat or A/C unit. A profile matches entities by what survives a rename
+(translation key, unique id, device class), so every device of a model it
+knows shows up by itself. For anything else, **map it by hand**: the editor
+suggests an entity for each role, and you confirm or change it.
+
+The **Mappings** tab shows how each device came in:
+
+- **Profiles,** each with its switch and how many devices it maps.
+- **Mapped devices:** what mapped each one (a profile or *By hand*), its
+  roles, how many you changed, and its status.
+- **Not mapped:** devices with a fan, a humidifier or a temperature to set
+  that no profile knows: *Map by hand* or *Leave out*.
+
+A profile that picked the wrong entity is fixed on the device's page with
+*Correct the mapping*; only what you change is kept. A mapping by hand can be
+copied as a profile (*Copy for a profile*) for the next release.
+[More](docs/mapping.md)
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mappings.png?v=0.3.1" width="720" alt="The Mappings tab: the profiles with their switches and device counts, the mapped devices with their kind, what mapped them, their roles and status, and the devices not mapped with Map by hand and Leave out">
 
 ### Firmware updates
 

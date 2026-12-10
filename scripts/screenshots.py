@@ -12,6 +12,7 @@ it is never written anywhere. Home Assistant has to run the version in this
 repository's manifest (update it first). The pictures go to images/:
 
     rooms.png          Rooms
+    room-hero.png      that room's page down to its charts, for the top of the README
     room-page.png      a room's page, its devices and sensors open (--room, else the first)
     room-editor.png    that room's editor, Setup
     room-editor-config.png  that room's editor, Configuration
@@ -398,6 +399,19 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             (r["id"] for r in rooms if r.get("purifiers") and r.get("humidifiers")),
             rooms[0]["id"] if rooms else None,
         )
+        if room and wanted("room-hero"):
+            # the README's first picture: the room's top cards and its charts
+            await open_(f"/rooms/{room}", ".card.history .hist-plot")
+            await page.mouse.move(0, 0)
+            await page.set_viewport_size({"width": args.width, "height": 1400})
+            await page.wait_for_timeout(500)
+            await hide_names()
+            box = await page.locator(f"{TAG} .card.history").bounding_box()
+            height = int(box["y"] + box["height"] + 16)
+            path = args.out / "room-hero.png"
+            clip = {"x": 0, "y": 0, "width": args.width, "height": height}
+            await page.screenshot(path=str(path), clip=clip)
+            print(f"{path}  ({args.width}x{height})")
         if room and wanted("room-page"):
             await open_(f"/rooms/{room}", '[data-key="devices"]')
             await click('[data-key="devices"]')

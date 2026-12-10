@@ -55,6 +55,8 @@ How Room Climate knows each device, in three parts:
 
 See [Other devices](mapping.md).
 
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mappings.png?v=0.3.1" width="720" alt="The Mappings tab: the profiles with their switches and device counts, the mapped devices with their kind, what mapped them, their roles and status, and the devices not mapped with Map by hand and Leave out">
+
 ## Device page
 
 On top, power, mode and speed with PM2.5, the air quality (its word and

@@ -8,7 +8,11 @@ purifier or humidifier in Home Assistant can join, in one of two ways:
 * **mapping by hand:** you tell Room Climate which of the device's entities
   is its fan, its PM2.5 sensor, its filter and so on.
 
-Either way the device becomes one of Room Climate's devices.
+Either way the device becomes one of Room Climate's devices. The
+**Mappings** tab shows which way each one came in (see
+[Mappings tab](pages.md#mappings-tab)):
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mappings.png?v=0.3.1" width="720" alt="The Mappings tab: the profiles with their switches and device counts, the mapped devices with their kind, what mapped them, their roles and status, and the devices not mapped with Map by hand and Leave out">
 
 ## What a mapped device gets
 
@@ -173,6 +177,8 @@ the whole room, and its target step.
    and *Timer needs power* (a timer can only be set while it is on), for the
    page to show the device right.
 7. **Save.** The device's page opens.
+
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mapping-editor.png?v=0.3.1" width="720" alt="The mapping editor: the device's kind, its required role, and the other roles grouped by page section, each with the device's entities to pick from, the suggestion marked and each entity's state">
 
 **Suggestions** come from what each entity says about itself: its device
 class (pm25, temperature, humidity, update …), its unit (filter life must be
