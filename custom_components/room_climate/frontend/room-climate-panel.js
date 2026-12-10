@@ -1450,7 +1450,7 @@ class RoomClimatePanel extends HTMLElement {
   // a room's main thermostat: its mode (Off first, then its own) and its target
   // (17-26 °C within its own limits, not while off). As buttons on the room's
   // page; as a dropdown after the target on its device card (`select`).
-  _thermoControls(entityId, { step, select = false, title = "" } = {}) {
+  _thermoControls(entityId, { step, select = false, small = false, title = "" } = {}) {
     const st = this._hass?.states?.[entityId];
     if (!st) return "";
     const usable = this._usable(st);
@@ -1477,7 +1477,7 @@ class RoomClimatePanel extends HTMLElement {
       modes = `<div class="segs" role="group" aria-label="${esc(`Mode${of}`)}">${list
         .map(
           (m) =>
-            `<button class="seg${m === mode ? " on" : ""}" ${dis} aria-pressed="${m === mode}" data-action="ac-mode" data-entity="${esc(
+            `<button class="seg${small ? " sm" : ""}${m === mode ? " on" : ""}" ${dis} aria-pressed="${m === mode}" data-action="ac-mode" data-entity="${esc(
               entityId,
             )}" data-value="${esc(m)}">${esc(hvacMode(m))}</button>`,
         )
@@ -2856,7 +2856,7 @@ class RoomClimatePanel extends HTMLElement {
     // the main thermostat's mode and target, set here as on the room's page
     const thermo = heat?.thermostat ? this._thermoInfo(heat.thermostat.device_id) : null;
     const heatCtl = thermo?.climate
-      ? this._thermoControls(thermo.climate, { step: thermo.target_step, title: heat.thermostat.title })
+      ? this._thermoControls(thermo.climate, { step: thermo.target_step, small: true, title: heat.thermostat.title })
       : "";
     const heating = heat
       ? `<div class="rc-sec rc-line">
