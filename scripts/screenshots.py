@@ -162,7 +162,7 @@ def card_sections(snap: dict, states: dict[str, str], room: str | None, humidifi
                 card("room", 6, 4, area=pick(1), controls=["air_quality"]),
                 card("room", 6, 4, area=pick(0), controls=["humidity"]),
                 card("room", 6, 4, area=pick(0), controls=["air_quality", "humidity"]),
-                card("room", 6, 4, area=pick(1), controls=["air_quality", "humidity"]),
+                card("room", 6, 4, area=pick(0), controls=["heating"]),
                 card("room", 12, 1, area=pick(0)),
                 card("room", 12, 1, area=pick(1)),
             ],
