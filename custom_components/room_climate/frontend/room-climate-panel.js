@@ -276,6 +276,10 @@ const THERMO_HISTORY_SERIES = [
 // CADR) on the right, its VOC index on a scale of its own, and its air
 // quality as the band. Temperature and humidity: the temperature on the left,
 // the humidity on the right, with the humidifiers' target in Auto
+// the room's temperature chart: always 15 to 30 °C, its humidity 30 to 80 %
+// (each wider for readings beyond)
+const TEMP_CHART_C = [15, 30];
+const HUM_CHART = [30, 80];
 const ROOM_AIR_SERIES = [
   { key: "pm1", title: "PM1", color: "pm1", axis: "left" },
   { key: "pm25", title: "PM2.5", color: "pm", axis: "left", area: true },
@@ -285,8 +289,8 @@ const ROOM_AIR_SERIES = [
   { key: "cadr", title: "CADR", color: "cadr", axis: "right" },
 ];
 const ROOM_CLIMATE_SERIES = [
-  { key: "temperature", title: "Temperature", color: "temp", axis: "left", span: 6 },
-  { key: "humidity", title: "Humidity", color: "hum", axis: "right", area: true, dashed: false, span: 30 },
+  { key: "temperature", title: "Temperature", color: "temp", axis: "left", span: 6, range: TEMP_CHART_C },
+  { key: "humidity", title: "Humidity", color: "hum", axis: "right", area: true, dashed: false, span: 30, range: HUM_CHART },
 ];
 const HISTORY_GROUPS = [
   ["air", "Air quality"],
@@ -6557,7 +6561,7 @@ class RoomClimatePanel extends HTMLElement {
       const climate = this._thermoInfo(r?.thermostat)?.climate;
       if (climate && entities.temperature)
         series.push(
-          { key: "heat_target", title: "Heating target", color: "temp", axis: "left", dashed: true, group: "climate",
+          { key: "heat_target", title: "Heating target", color: "temp", axis: "left", dashed: true, range: TEMP_CHART_C, group: "climate",
             entity: climate, attr: "temperature", data: `${climate}|temperature` },
           { key: "heat_action", title: "Heating", band: true, heat: true, group: "climate",
             entity: climate, attr: "hvac_action", data: `${climate}|hvac_action` },
@@ -6812,9 +6816,17 @@ class RoomClimatePanel extends HTMLElement {
       a.min = Math.min(a.min, ...values);
       a.max = Math.max(a.max, ...values);
       a.span = Math.max(a.span, s.span || 0);
+      if (s.range) a.range = s.range;
     }
     const scales = {};
+    // a fixed range: the temperature's in °C (59 to 86 in °F)
+    const fahrenheit = this._hass?.config?.unit_system?.temperature === "°F";
     for (const [axis, a] of Object.entries(seen)) {
+      if (a.range) {
+        const [lo, hi] = fahrenheit && a.range === TEMP_CHART_C ? a.range.map((c) => (c * 9) / 5 + 32) : a.range;
+        scales[axis] = [Math.min(lo, Math.floor(a.min)), Math.max(hi, Math.ceil(a.max))];
+        continue;
+      }
       if (!a.span) {
         scales[axis] = [0, niceMax(a.max)];
         continue;

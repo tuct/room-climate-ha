@@ -244,6 +244,8 @@ test("the room's temperature chart: the main thermostat's target, and a strip of
   assert.match(html, /<rect class="h-idle"/);
   // hovered: the chart's own readings, a dot on each line at its value
   assert.match(html, /<div class="hist-sec" data-group="climate">/);
+  // the temperature from 15 to 30 °C
+  assert.match(html, /data-key="heat_target" data-lo="15" data-hi="30"/);
   assert.match(html, /<span class="hdot" data-key="heat_target" data-lo="\d+" data-hi="\d+" style="--c: var\(--lv-temp\)" hidden><\/span>/);
   assert.match(html, /<span class="sw band heat"><\/span><span>Heating<\/span><b>Idle<\/b>/);
   assert.match(p._legendChip(series.find((s) => s.key === "heat_target")), /21 °C/);
