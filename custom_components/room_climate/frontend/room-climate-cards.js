@@ -59,6 +59,8 @@ const qualityOf = (v) => {
 };
 // a purifier's own AQI (its level 1-4, or an index 0-500) in four words,
 // never a number
+// an AQI index level (0-3) in the air quality's colours: Poor is the deepest red
+const indexQ = (level) => (level >= 3 ? 4 : level);
 const INDEX_WORDS = ["Very good", "Good", "Moderate", "Poor"];
 const indexWord = (q) => (q == null ? "" : INDEX_WORDS[q] || "");
 const indexLevelOf = (v) => {
@@ -69,11 +71,11 @@ const indexLevelOf = (v) => {
 };
 // the calculated AQI (US EPA) in five levels: worse than very unhealthy shows as it
 const EPA = [
-  ["good", "Good", "#00e400"],
-  ["moderate", "Moderate", "#ffff00"],
-  ["unhealthy_sensitive", "Unhealthy for sensitive groups", "#ff7e00"],
-  ["unhealthy", "Unhealthy", "#ff0000"],
-  ["very_unhealthy", "Very unhealthy", "#8f3f97"],
+  ["good", "Good", "#2e9e44"],
+  ["moderate", "Moderate", "#e2c22a"],
+  ["unhealthy_sensitive", "Unhealthy for sensitive groups", "#f59a23"],
+  ["unhealthy", "Unhealthy", "#e2402b"],
+  ["very_unhealthy", "Very unhealthy", "#b3171a"],
 ];
 const epaOf = (category, value) => {
   const key = category === "hazardous" ? "very_unhealthy" : category;
@@ -87,7 +89,7 @@ const epaOf = (category, value) => {
 // index's four (its worst for 4)
 const AQI_SCALES = {
   calculated: { words: EPA.map(([, w]) => w), colors: EPA.map(([, , c]) => c) },
-  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${i})`) },
+  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${indexQ(i)})`) },
 };
 // a room's AQI: its air quality in the words and colour of its source (its
 // AQI index where it has a value and the room picks it, else calculated);
@@ -216,7 +218,7 @@ const fanView = (st, topTurbo) => {
 const BASE_STYLE = `
 :host { display: block; height: 100%; }
 ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column;
-  --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
+  --lv-q0: #2e9e44; --lv-q1: #e2c22a; --lv-q2: #f59a23; --lv-q3: #e2402b; --lv-q4: #b3171a;
   --lv-track: var(--secondary-background-color, rgba(127, 127, 127, 0.12));
   --lv-temp: #d84315; --lv-hum: #0288d1;
   --lv-accent: color-mix(in srgb, var(--primary-color) 72%, var(--primary-text-color)); }
@@ -574,7 +576,7 @@ class RoomClimatePurifierCard extends RoomClimateCardBase {
         ${
           pm != null || aqi != null
             ? `<div class="big">${pm != null ? `<b>${whole(pm)}</b><span class="muted">PM2.5 µg/m³</span>` : ""}${
-                aqi != null ? `<span class="lvl"><span class="dot q${aqi}"></span><span class="muted">${esc(indexWord(aqi))}</span></span>` : ""
+                aqi != null ? `<span class="lvl"><span class="dot q${indexQ(aqi)}"></span><span class="muted">${esc(indexWord(aqi))}</span></span>` : ""
               }</div>`
             : ""
         }
@@ -976,12 +978,12 @@ const HUM_SEGS = [
 ];
 // the room's AQI (US EPA) categories
 const AQI_CATEGORIES = {
-  good: ["Good", "#00e400"],
-  moderate: ["Moderate", "#ffff00"],
-  unhealthy_sensitive: ["Unhealthy for sensitive groups", "#ff7e00"],
-  unhealthy: ["Unhealthy", "#ff0000"],
-  very_unhealthy: ["Very unhealthy", "#8f3f97"],
-  hazardous: ["Hazardous", "#7e0023"],
+  good: ["Good", "#2e9e44"],
+  moderate: ["Moderate", "#e2c22a"],
+  unhealthy_sensitive: ["Unhealthy for sensitive groups", "#f59a23"],
+  unhealthy: ["Unhealthy", "#e2402b"],
+  very_unhealthy: ["Very unhealthy", "#b3171a"],
+  hazardous: ["Hazardous", "#7f0f12"],
 };
 const HUM_TARGET = [30, 70];
 // the room's heating sensor, and its A/C units' modes
@@ -2141,7 +2143,7 @@ class RoomClimateListCard extends RoomClimateCardBase {
         .join("")}</select>${icon("chevron")}</span>`;
     const row = (v) => {
       // a room's AQI in its source's words; a purifier's own AQI in the index's four
-      const aq = v.aqi || (v.quality != null ? { word: indexWord(v.quality), color: `var(--lv-q${v.quality})` } : null);
+      const aq = v.aqi || (v.quality != null ? { word: indexWord(v.quality), color: `var(--lv-q${indexQ(v.quality)})` } : null);
       const air = v.offline
         ? "Unavailable"
         : v.humidifier

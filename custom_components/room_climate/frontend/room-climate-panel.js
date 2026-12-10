@@ -151,6 +151,14 @@ const HVAC_ACTIONS = {
 };
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
+// a series' swatch, in the legend and the hover: its colour, a line solid or
+// dashed as drawn, a strip for a band
+const swatchClass = (s) =>
+  s.band
+    ? `sw band${s.heat ? " heat" : ""}`
+    : `sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${
+        (s.dashed ?? s.axis === "right") ? " dashed" : " solid"
+      }`;
 // the room chart's heating strip: what the main thermostat did
 const HEAT_BANDS = ["heating", "preheating", "idle", "cooling", "off"];
 // a climate entity's attribute over time, from its state history: held from
@@ -317,6 +325,8 @@ const aqiIndexLevel = (value) => {
 };
 // a purifier's own AQI (its level 1-4, or the Eleva's index) in four words,
 // never a number
+// an AQI index level (0-3) in the air quality's colours: Poor is the deepest red
+const indexQ = (level) => (level >= 3 ? 4 : level);
 const INDEX_WORDS = ["Very good", "Good", "Moderate", "Poor"];
 const indexWord = (q) => (q == null ? "" : INDEX_WORDS[q] || "");
 // an AQI index sensor's level, 0-3: a level 1-4, else a 0-500 index
@@ -517,12 +527,12 @@ const LEVELS_FROM = [
 const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5, 125.5], pm10: [55, 155, 255, 355] };
 // the room's AQI (US EPA): its categories, with their colours and widths on 0-500
 const AQI_CATEGORIES = {
-  good: { label: "Good", color: "#00e400", span: 50 },
-  moderate: { label: "Moderate", color: "#ffff00", span: 50 },
-  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#ff7e00", span: 50 },
-  unhealthy: { label: "Unhealthy", color: "#ff0000", span: 50 },
-  very_unhealthy: { label: "Very unhealthy", color: "#8f3f97", span: 100 },
-  hazardous: { label: "Hazardous", color: "#7e0023", span: 200 },
+  good: { label: "Good", color: "#2e9e44", span: 50 },
+  moderate: { label: "Moderate", color: "#e2c22a", span: 50 },
+  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#f59a23", span: 50 },
+  unhealthy: { label: "Unhealthy", color: "#e2402b", span: 50 },
+  very_unhealthy: { label: "Very unhealthy", color: "#b3171a", span: 100 },
+  hazardous: { label: "Hazardous", color: "#7f0f12", span: 200 },
 };
 const POLLUTANTS = { pm25: "PM2.5", pm10: "PM10" };
 // the calculated AQI in five levels: worse than very unhealthy shows as it
@@ -537,7 +547,7 @@ const epaCat = (category) => AQI_CATEGORIES[EPA_LEVELS[epaLevel(category) ?? 0]]
 // AQI's five levels, or the AQI index's four (its worst for 4)
 const AQI_SCALES = {
   calculated: { words: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].label), colors: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].color) },
-  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${i})`) },
+  index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${indexQ(i)})`) },
 };
 // a reading's dot (its level 0-4): an AQI index in its own words, a particle
 // type in the calculated AQI's, the rest (CO2's band, TVOC) as they are
@@ -6624,9 +6634,7 @@ class RoomClimatePanel extends HTMLElement {
       now = `${formatNumber(Math.round(parseFloat(st.state)))}${unit ? ` ${unit}` : ""}`;
     }
     const shown = !this._histHidden.has(s.key);
-    const swatch = s.band
-      ? `<span class="sw band${s.heat ? " heat" : ""}"></span>`
-      : `<span class="sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${s.dashed === false ? " solid" : ""}"></span>`;
+    const swatch = `<span class="${swatchClass(s)}"></span>`;
     return `<button class="lg${shown ? "" : " off"}" data-action="toggle-series" data-key="${esc(s.key)}" aria-pressed="${shown}" title="${
       shown ? "Hide" : "Show"
     } ${esc(s.title)}">${swatch}<span>${esc(s.title)}</span><b>${esc(now)}</b></button>`;
@@ -6778,7 +6786,8 @@ class RoomClimatePanel extends HTMLElement {
       .map(({ lvl, start, end }) => {
         const x = this._x(start, h);
         const w = Math.max(0.5, this._x(Math.min(end, h.end), h) - x);
-        return `<rect class="${s.heat ? "h-" : s.scale === "epa" ? "e" : "q"}${lvl}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
+        const cls = s.heat ? `h-${lvl}` : s.scale === "epa" ? `e${lvl}` : `q${s.scale === "index" || !s.quality ? indexQ(lvl) : lvl}`;
+        return `<rect class="${cls}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
       })
       .join("");
     return `<svg class="hist-band" viewBox="0 0 ${CHART.width} 10" preserveAspectRatio="none" role="img" aria-label="${esc(
@@ -7035,7 +7044,10 @@ class RoomClimatePanel extends HTMLElement {
         value.textContent = hit ? this._bandWord(s, this._bandLevel(s, hit[1])) || "—" : "—";
       } else value.textContent = hit ? `${formatNumber(Math.round(hit[1] * 10) / 10)}${unit ? ` ${unit}` : ""}` : "—";
       const label = document.createElement("span");
-      label.textContent = s.title;
+      label.className = "tip-name";
+      const sw = document.createElement("i");
+      sw.className = swatchClass(s);
+      label.append(sw, document.createTextNode(s.title));
       row.append(value, label);
       tip.appendChild(row);
     }
@@ -7098,11 +7110,11 @@ const STYLE = `
   --lv-co2: #2e8b57;
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
-  /* air quality 0-4, very good to hazardous: green to red, then purple */
-  --lv-q0: #43a047; --lv-q1: #c0ca33; --lv-q2: #ffa000; --lv-q3: #c62828; --lv-q4: #7b1fa2;
-  --lv-q0-bg: #e8f5e9; --lv-q0-fg: #1b5e20; --lv-q1-bg: #f1f8e9; --lv-q1-fg: #33691e;
-  --lv-q2-bg: #fff3e0; --lv-q2-fg: #8a4b00; --lv-q3-bg: #ffebee; --lv-q3-fg: #b71c1c;
-  --lv-q4-bg: #f3e5f5; --lv-q4-fg: #4a148c;
+  /* air quality 0-4, very good to hazardous: green, mustard, orange, red, deep red */
+  --lv-q0: #2e9e44; --lv-q1: #e2c22a; --lv-q2: #f59a23; --lv-q3: #e2402b; --lv-q4: #b3171a;
+  --lv-q0-bg: #e8f5e9; --lv-q0-fg: #1b5e20; --lv-q1-bg: #fbf6dc; --lv-q1-fg: #6b5800;
+  --lv-q2-bg: #fff3e0; --lv-q2-fg: #8a4b00; --lv-q3-bg: #fdece8; --lv-q3-fg: #a8321c;
+  --lv-q4-bg: #fbe4e4; --lv-q4-fg: #8e1114;
 }
 :host([dark]) {
   --lv-cadr: #ffa726;
@@ -7112,10 +7124,10 @@ const STYLE = `
   --lv-log-ok: #81c784; --lv-log-warn: #ffb74d;
   --lv-pm1: #8fd3f7;
   --lv-pm10: #5b8fd6;
-  --lv-q3: #e53935; --lv-q4: #ab47bc;
-  --lv-q0-bg: #1b3a1e; --lv-q0-fg: #a5d6a7; --lv-q1-bg: #2b3a1a; --lv-q1-fg: #c5e1a5;
-  --lv-q2-bg: #3d2a10; --lv-q2-fg: #ffcc80; --lv-q3-bg: #421a1a; --lv-q3-fg: #ef9a9a;
-  --lv-q4-bg: #2e1a33; --lv-q4-fg: #e1bee7;
+  --lv-q3: #ef5a3c; --lv-q4: #d32f2f;
+  --lv-q0-bg: #1b3a1e; --lv-q0-fg: #a5d6a7; --lv-q1-bg: #3a3414; --lv-q1-fg: #e8d77a;
+  --lv-q2-bg: #3d2a10; --lv-q2-fg: #ffcc80; --lv-q3-bg: #42201a; --lv-q3-fg: #f4a48f;
+  --lv-q4-bg: #3d1416; --lv-q4-fg: #ef9a9a;
 }
 h2 { margin: 0; font-size: 16px; font-weight: 500; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -7466,8 +7478,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-band .q0 { fill: var(--lv-q0); } .hist-band .q1 { fill: var(--lv-q1); }
 .hist-band .q2 { fill: var(--lv-q2); } .hist-band .q3 { fill: var(--lv-q3); }
 .hist-band .q4 { fill: var(--lv-q4); }
-.hist-band .e0 { fill: #00e400; } .hist-band .e1 { fill: #ffff00; } .hist-band .e2 { fill: #ff7e00; }
-.hist-band .e3 { fill: #ff0000; } .hist-band .e4 { fill: #8f3f97; }
+.hist-band .e0 { fill: #2e9e44; } .hist-band .e1 { fill: #e2c22a; } .hist-band .e2 { fill: #f59a23; }
+.hist-band .e3 { fill: #e2402b; } .hist-band .e4 { fill: #b3171a; }
 .hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
 .hist-band .h-idle { fill: color-mix(in srgb, var(--lv-temp) 22%, transparent); }
 .hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
@@ -7924,7 +7936,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-groups:not(.hist) { margin: 0 20px 8px; }
 .sw.c-temp, .sw.c-voc, .sw.c-co2 { height: 0; border-radius: 0; width: 14px; background: none; border-top: 2px solid; }
 .sw.c-temp { border-color: var(--lv-temp); } .sw.c-voc { border-color: var(--lv-voc); } .sw.c-co2 { border-color: var(--lv-co2); }
-.legend .sw.solid { border-top-style: solid; }
+.tip-name { display: inline-flex; align-items: center; gap: 6px; }
 .hist-plot .line.c-temp { stroke: var(--lv-temp); } .hist-plot .line.c-voc { stroke: var(--lv-voc); }
 .hist-plot .line.c-co2 { stroke: var(--lv-co2); }
 .hist-plot .area.c-hum { fill: var(--lv-hum); fill-opacity: 0.08; }
@@ -8056,6 +8068,9 @@ details.section[open] > summary { padding-bottom: 8px; }
   .sec-row { grid-template-columns: 1fr auto; }
   .sec-row .inp { grid-column: 1 / -1; }
 }
+/* a line swatch as its line is drawn: after each colour's own rule */
+.sw.sw.solid { border-top-style: solid; }
+.sw.sw.dashed { border-top-style: dashed; }
 `;
 
 customElements.get("room-climate-panel") || customElements.define("room-climate-panel", RoomClimatePanel);
