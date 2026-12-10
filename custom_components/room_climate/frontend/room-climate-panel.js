@@ -6738,7 +6738,7 @@ class RoomClimatePanel extends HTMLElement {
                 band ? `<div class="hist-row band-row"><div></div>${this._bandStrip(band, h)}<div></div></div>` : ""
               }${this._timeAxis(h)}`
             : `<div class="hist-empty muted">Pick a reading to see its history.</div>`;
-        return `<div class="hist-sec">
+        return `<div class="hist-sec" data-group="${g}">
           <div class="hist-sub"><h3>${esc(title)}</h3><div class="legend">${series
             .filter((s) => s.group === g)
             .map((s) => this._legendChip(s))
@@ -6872,14 +6872,24 @@ class RoomClimatePanel extends HTMLElement {
     // the areas underneath, then PM2.5: they must not cover the other lines
     const order = (path) => (path.startsWith('<path class="area') ? 0 : path.includes("c-pm") ? 1 : 2);
     paths.sort((a, b) => order(a) - order(b));
+    // the value under the crosshair: a dot on each line (placed on hover)
+    const dots = series
+      .filter((s) => s.constant == null && scales[s.axis] && (h.data[s.data || s.entity] || []).length)
+      .map(
+        (s) =>
+          `<span class="hdot" data-key="${esc(s.key)}" data-lo="${scales[s.axis][0]}" data-hi="${scales[s.axis][1]}" style="--c: var(--lv-${esc(
+            s.color,
+          )})" hidden></span>`,
+      )
+      .join("");
     return `<div class="hist-row"><div class="hist-y left" aria-hidden="true">${axes.left}</div>
-      <svg class="hist-plot" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(
+      <div class="hist-pw"><svg class="hist-plot" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${esc(
         `${label}, ${HISTORY_RANGES[h.range].label}`,
       )}">
         ${grid}
         ${paths.join("")}
         <line class="xhair" y1="0" y2="${height}" x1="0" x2="0" visibility="hidden"></line>
-      </svg><div class="hist-y right" aria-hidden="true">${axes.right}</div></div>`;
+      </svg><div class="hdots" aria-hidden="true">${dots}</div></div><div class="hist-y right" aria-hidden="true">${axes.right}</div></div>`;
   }
 
   // shared time axis under the charts: every few hours, every day at midnight,
@@ -6926,7 +6936,11 @@ class RoomClimatePanel extends HTMLElement {
       const h = this._history;
       return h.start + ((clientX - rect.left) / rect.width) * (h.end - h.start);
     };
-    hist.addEventListener("pointermove", (ev) => this._showHover(timeAt(ev.clientX)));
+    hist.addEventListener("pointermove", (ev) => {
+      // the room's page: the chart under the pointer, its readings only
+      this._hoverGroup = ev.target?.closest?.(".hist-sec")?.dataset.group || null;
+      this._showHover(timeAt(ev.clientX));
+    });
     hist.addEventListener("pointerleave", () => this._showHover(null));
     hist.addEventListener("blur", () => this._showHover(null));
     hist.addEventListener("keydown", (ev) => {
@@ -6944,11 +6958,16 @@ class RoomClimatePanel extends HTMLElement {
     const h = this._history;
     if (!hist || !h) return;
     const tip = hist.querySelector(".hist-tip");
-    const hairs = hist.querySelectorAll(".xhair");
+    // the room's page has a chart per group: the hovered one alone (the
+    // keyboard, without a pointer, steps through all of them)
+    const sec = this._hoverGroup ? hist.querySelector(`.hist-sec[data-group="${this._hoverGroup}"]`) : null;
+    const scope = sec || hist;
+    hist.querySelectorAll(".xhair").forEach((line) => line.setAttribute("visibility", "hidden"));
+    hist.querySelectorAll(".hdot").forEach((dot) => (dot.hidden = true));
+    const hairs = scope.querySelectorAll(".xhair");
     if (t === null || t < h.start || t > h.end) {
       this._hoverT = null;
       tip.hidden = true;
-      hairs.forEach((line) => line.setAttribute("visibility", "hidden"));
       return;
     }
     // snap to the nearest reading of any series
@@ -6978,8 +6997,19 @@ class RoomClimatePanel extends HTMLElement {
           : when.toLocaleString(lang, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     tip.appendChild(time);
     const tolerance = HISTORY_RANGES[h.range].step / 2;
-    for (const s of this._shownSeries()) {
+    const { height, top, bottom } = CHART;
+    for (const s of this._shownSeries().filter((x) => !sec || x.group === this._hoverGroup)) {
       const hit = (h.data[s.data || s.entity] || []).find(([pt]) => Math.abs(pt - snapped) <= tolerance);
+      // its dot on the line, at the value
+      const dot = scope.querySelector(`.hdot[data-key="${s.key}"]`);
+      if (dot && hit) {
+        const lo = Number(dot.dataset.lo);
+        const hi = Number(dot.dataset.hi);
+        const y = top + (1 - (hit[1] - lo) / (hi - lo)) * (height - top - bottom);
+        dot.style.left = `${((x / CHART.width) * 100).toFixed(2)}%`;
+        dot.style.top = `${((y / height) * 100).toFixed(2)}%`;
+        dot.hidden = false;
+      }
       const unit = s.attr
         ? this._hass?.config?.unit_system?.temperature || "°C"
         : this._hass?.states?.[s.entity]?.attributes?.unit_of_measurement || "";
@@ -6996,6 +7026,8 @@ class RoomClimatePanel extends HTMLElement {
       tip.appendChild(row);
     }
     tip.hidden = false;
+    // beside the hovered chart
+    tip.style.top = sec ? `${sec.offsetTop + 28}px` : "";
     // keep the tooltip inside the chart: left of the crosshair past the middle.
     // Positioned in the plot column (an axis of 40px and a gap of 8px each side).
     const share = x / CHART.width;
@@ -7434,6 +7466,12 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-y { position: relative; }
 .ytick { position: absolute; right: 8px; transform: translateY(-50%); font-size: 11px;
   color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+.hist-pw { position: relative; min-width: 0; }
+.hdots { position: absolute; inset: 0; pointer-events: none; }
+.hdot { position: absolute; width: 8px; height: 8px; margin: -6px 0 0 -6px; border-radius: 50%;
+  background: var(--c, var(--primary-color)); border: 2px solid var(--ha-card-background, var(--card-background-color, #fff));
+  box-shadow: 0 0 0 1px var(--c, var(--primary-color)); }
+.hdot[hidden] { display: none; }
 .hist-plot { display: block; width: 100%; height: 150px; overflow: visible; }
 .hist-plot .area.c-pm { fill: var(--lv-pm); fill-opacity: 0.14; }
 .hist-plot .line.c-pm { stroke: var(--lv-pm); }
