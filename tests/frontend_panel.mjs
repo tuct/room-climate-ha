@@ -509,7 +509,7 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
 
 test("the editor's sensors: a card for the climate and one for the air, each type's value, its own Add sensor", () => {
   const [p, root] = renderer("/rooms/r1/edit");
-  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s === ".add-wrap" ? {} : null) } });
+  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s.includes(".menu") ? {} : null) } });
   p._hass.states["sensor.co2"] = { entity_id: "sensor.co2", state: "1200", attributes: { device_class: "carbon_dioxide", unit_of_measurement: "ppm", friendly_name: "CO2 sensor" } };
   p._edit.draft.sensors.push({ entity_id: "sensor.co2", type: "co2", source: "manual" });
   p._edit.preview = {
@@ -548,7 +548,7 @@ test("the editor's sensors: a card for the climate and one for the air, each typ
 test("the editor's devices: added and removed with a click; an empty room shows its choices", () => {
   const [p, root] = renderer("/rooms/r1/edit");
   p._schedulePreview = () => {};
-  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s === ".add-wrap" ? {} : null) } });
+  const click = (dataset) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset } : s.includes(".menu") ? {} : null) } });
   click({ action: "ed-add-toggle", menu: "device" });
   let html = root.innerHTML;
   // the area's first, then the others; one in another room is left out
@@ -707,6 +707,28 @@ test("Add sensor: by type, searched by name, area or device, with its value", ()
   html = root.innerHTML;
   assert.match(html, /class="menu picker"/);
   assert.doesNotMatch(html.split('class="sp-list"')[1], /sensor\.bath_temp|sensor\.attic_temp/);
+});
+
+test("Add sensor: a click beside its button, in the strip around it, closes the menu", () => {
+  const [p] = renderer("/rooms/r1/edit");
+  // what the click is in: the button, the open menu, or just the add strip
+  const click = (inside, dataset = null) =>
+    p._onClick({
+      target: {
+        closest: (s) =>
+          s === "[data-action]"
+            ? dataset && { tagName: "BUTTON", dataset }
+            : s === '.add-wrap .menu, [data-action="ed-add-toggle"]'
+              ? inside
+              : null,
+      },
+    });
+  click({}, { action: "ed-add-toggle", menu: "sensor", group: "climate" });
+  assert.equal(p._edit.addOpen, "sensor");
+  click({}, { action: "sp-type", type: "temperature" }); // in the menu
+  assert.equal(p._edit.addOpen, "sensor");
+  click(null); // the strip beside the button
+  assert.equal(p._edit.addOpen, null);
 });
 
 test("Add sensor: a device's sensor added, its other ones of the card's types are offered", () => {
