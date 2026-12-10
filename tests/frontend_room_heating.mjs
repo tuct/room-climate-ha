@@ -66,7 +66,7 @@ test("a room's page: the heating in the temperature card, the A/C units' control
   p._fold = { devices: true };
   const html = p._roomDetail();
   assert.match(html, /<h2>Temperature<\/h2>/);
-  assert.match(html, /Heating \/ A\/C<span class="rt-sub">Heating<\/span>/);
+  assert.match(html, /Heating \/ A\/C<span class="rt-sub"><span>Heating<\/span><\/span>/);
   assert.match(html, /Set to <b>21 °C<\/b> on <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand/);
   assert.match(html, /A\/C idle · to 23 °C/);
   assert.match(html, /data-key="dev-heating" data-open="true">Heating \/ A\/C <span>2<\/span>/);
@@ -150,7 +150,7 @@ test("the main thermostat set on the room's page: its mode, Off first, and its t
   p._fold = { devices: true };
   const html = p._roomDetail();
   // on top: the modes as buttons, the target, the thermostat named in the line
-  assert.match(html, /Heating \/ A\/C<span class="rt-sub">Heating · <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand<\/span>/);
+  assert.match(html, /Heating \/ A\/C<span class="rt-sub"><span>Heating · <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand<\/span><\/span>/);
   assert.match(html, /<div class="segs" role="group" aria-label="Mode of Office VT"><button class="seg" {2}aria-pressed="false" data-action="ac-mode" data-entity="climate\.office_vt" data-value="off">Off<\/button><button class="seg on"[^>]*data-value="heat">Heat<\/button><button class="seg"[^>]*data-value="auto">Auto<\/button><\/div><div class="stepper">/);
   assert.match(html, /data-action="ac-target" data-entity="climate\.office_vt" data-field="target" data-value="20\.5">−<\/button><span class="val">Target 21 °C<\/span>/);
   assert.doesNotMatch(html, /Set to <b>21 °C<\/b>/);

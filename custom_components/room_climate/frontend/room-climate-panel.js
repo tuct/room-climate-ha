@@ -1463,7 +1463,10 @@ class RoomClimatePanel extends HTMLElement {
     const mode = shown("mode", usable ? st.state : null);
     const dis = usable ? "" : "disabled";
     const own = a.hvac_modes || [];
-    const list = [...own.filter((m) => m === "off"), ...own.filter((m) => m !== "off")];
+    // Off first, then as HVAC_MODES lists them: Heat before Auto
+    const order = Object.keys(HVAC_MODES);
+    const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
+    const list = [...own].sort((x, y) => rank(x) - rank(y));
     const of = title ? ` of ${title}` : "";
     let modes = "";
     if (list.length && select)
@@ -3006,7 +3009,7 @@ class RoomClimatePanel extends HTMLElement {
             "temp",
             main && acs.length ? "Heating / A/C" : main ? "Heating" : "A/C",
             // with its controls: the thermostat's name, and a change by hand
-            `${esc(HEAT_WORDS[heat.state] || "No reading")}${link ? ` · ${link}` : ""}${hand}`,
+            `<span>${esc(HEAT_WORDS[heat.state] || "No reading")}${link ? ` · ${link}` : ""}${hand}</span>`,
             this._heatLine(heat),
             pressureText,
           )
