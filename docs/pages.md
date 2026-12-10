@@ -33,7 +33,7 @@ Under the cards, *Map a device* opens the Mappings tab. A device mapped by
 hand or found by a profile has a notice on its page: *Edit the mapping*, or
 *Correct the mapping* and *Don't map this device*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.3.1" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.3.2" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
 
 ## Mappings tab
 
@@ -55,7 +55,7 @@ How Room Climate knows each device, in three parts:
 
 See [Other devices](mapping.md).
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mappings.png?v=0.3.1" width="720" alt="The Mappings tab: the profiles with their switches and device counts, the mapped devices with their kind, what mapped them, their roles and status, and the devices not mapped with Map by hand and Leave out">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/mappings.png?v=0.3.2" width="720" alt="The Mappings tab: the profiles with their switches and device counts, the mapped devices with their kind, what mapped them, their roles and status, and the devices not mapped with Map by hand and Leave out">
 
 ## Device page
 
@@ -86,7 +86,7 @@ found by their entity names, as the tuct/levoit configs name them, or as the
 device's Device Builder config does when Levoit ESPHome is installed and has
 read it.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.3.1" width="720" alt="A device page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.3.2" width="720" alt="A device page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
 
 ### Humidifiers
 
@@ -156,7 +156,7 @@ entity, so its integration does the work.
   binary sensor and an install button do the same. A device that reports only
   its version shows it under *Info*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.3.1" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.3.2" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 
 ### Custom sections

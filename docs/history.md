@@ -36,8 +36,11 @@ only it does: putting Levoit units on ESPHome and updating them.
     temperature. A Mappings tab for profiles and mapped devices.
   - The main thermostat's mode and target set from the room (17 to 26 °C),
     and arrows on the room's values when they change fast.
-- **0.3.1:** the release of all of 0.3 (0.3.0 got none), and *Add sensor*
-  and *Add device* close on a click beside their button.
+- **0.3.1:** the release of all of 0.3 (0.3.0 got none), with the heating
+  in the room's temperature chart, the AQI from green to red, and *Add
+  sensor* and *Add device* closing on a click beside their button.
+- **0.3.2:** the thermostat on the medium, small and list cards; the README
+  opens with a room's page, and explains profiles and mappings.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
