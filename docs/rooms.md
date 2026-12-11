@@ -31,10 +31,10 @@ restart. They replace the purifier groups of 0.1.0.
   other one. It is the room's air quality, and it shows the same everywhere
   (the room's card and page, its history, the editor and the dashboard
   cards): a word with its dot, never a number. Calculated, the US AQI's
-  five: *Good*, *Moderate*, *Unhealthy for sensitive groups*, *Unhealthy*
-  and *Very unhealthy* (worse counts as very unhealthy). The AQI index, its
-  four: *Very good*, *Good*, *Moderate* and *Poor*. The purifiers run on it
-  too.
+  first four, in the EPA's colours: *Good* (0–50), *Moderate* (51–100),
+  *Unhealthy for sensitive groups* (101–150) and *Unhealthy* (151 and up;
+  *Very unhealthy* and *Hazardous* count as it). The AQI index, its four:
+  *Very good*, *Good*, *Moderate* and *Poor*. The purifiers run on it too.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
 * **Windows, doors and presence:** the area's window and presence sensors
@@ -46,41 +46,43 @@ restart. They replace the purifier groups of 0.1.0.
 
 ## Air quality
 
-*Off* turns the room's purifiers off. *Manual* is hands off: each purifier runs
+*Off* turns the room's purifiers off. *Manual* runs them at the level you
+pick for the room, 1 to 4 (*Speed* on the Rooms tab and the room's page):
+one level for all of them, each on its own speed for it, up to its highest
+(as *Fast*). Without a level picked, Manual is hands off: each purifier runs
 as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
-* **The air quality:** what the air is like, and nothing else, 0 to 4, named
+* **The air quality:** what the air is like, and nothing else, 0 to 3, named
   as the [Room AQI](#devices-and-sensors) is. Each PM type gives one, on the
   room's thresholds or on the US AQI (set in the editor); a purifier's own
   AQI 1–4 (very good to poor) counts as 0–3. The worst type is the room's air
   quality, of the room's AQI source only: the particles (PM2.5 and PM10 on
   the US AQI) or the AQI index. It is the same in every mode, and with the room off.
-* **The level:** what the purifiers do about it, 1 to 5: the air quality
+* **The level:** what the purifiers do about it, 1 to 4: the air quality
   plus one, the same in every profile. It goes up at once
   and down one step per hold time (2 minutes); a fast rise in PM2.5 runs
-  level 5.
+  level 4.
 * **Each purifier its own range:** a lowest step (Off, Sleep or a speed) and
-  a highest speed. The profile sets how far up it goes: *Fast* to the
-  highest, *Normal* one speed below, *Quiet* two below (never below speed 1)
-  and from Sleep. Level 1 runs at the lowest, air quality 3 and 4 at the
-  profile's top, 1 at least one step above the lowest. A Core600S
-  (Sleep and 4 speeds) runs:
+  a highest speed. Level 1 runs at the lowest; level 4 at the profile's top:
+  *Fast* the highest, *Normal* one speed below, *Quiet* two below (never
+  below Sleep). Levels 2 and 3 are spread evenly between. A Core600S (Sleep
+  and 4 speeds, from speed 1) runs:
 
-  | Air quality | 0 | 1 | 2 | 3 | 4 |
-  |---|---|---|---|---|---|
-  | Quiet | Sleep | 1 | 1 | 2 | 2 |
-  | Normal | 1 | 2 | 2 | 3 | 3 |
-  | Fast | 1 | 2 | 3 | 4 | 4 |
+  | Level | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | Quiet | 1 | 2 | 2 | 2 |
+  | Normal | 1 | 2 | 3 | 3 |
+  | Fast | 1 | 2 | 3 | 4 |
 
   and a Core300S (Sleep and 3 speeds):
 
-  | Air quality | 0 | 1 | 2 | 3 | 4 |
-  |---|---|---|---|---|---|
-  | Quiet | Sleep | 1 | 1 | 1 | 1 |
-  | Normal | 1 | 2 | 2 | 2 | 2 |
-  | Fast | 1 | 2 | 2 | 3 | 3 |
+  | Level | 1 | 2 | 3 | 4 |
+  |---|---|---|---|---|
+  | Quiet | 1 | 1 | 1 | 1 |
+  | Normal | 1 | 2 | 2 | 2 |
+  | Fast | 1 | 2 | 3 | 3 |
 
-  Quiet starts at Sleep on a purifier that has it, below a lowest speed. A
+  The editor's *Speeds* table shows each purifier's step per level. A
   purifier with a Sleep preset can use it as its lowest step in every
   profile, and a Turbo preset counts as its top speed, whatever their case
   (VeSync names them `sleep` and `turbo`).
@@ -89,8 +91,11 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
 ## Humidity
 
-*Off* turns the room's humidifiers off. *Manual* is hands off. *Auto* runs them
-on the room's humidity, in their manual mode:
+*Off* turns the room's humidifiers off. *Manual* runs them at the level you
+pick, 1 to 4 (*Mist*, where Auto has its target), each over its own mist
+levels as in the editor's *Mist levels*; an on/off humidifier is on at any
+level. Without a level picked, Manual is hands off. *Auto* runs them on the
+room's humidity, in their manual mode:
 
 * They start 2 % below the target and turn off at it.
 * The further below the target, the higher the level: from 3 %, 6 % and 10 %
@@ -177,15 +182,14 @@ three tiles (temperature, humidity, and PM2.5 or pressure, with min and
 max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 35 and 55 µg/m³.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.3.2" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.5.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
 
 A room's page starts with three cards, each with its value large:
 
 * **Temperature:** with the heating's state, the main thermostat's mode and
   target to set, and the pressure, where the room has them.
 * **Humidity:** with the humidifiers' level, their mode and the target.
-* **Air quality:** the Room AQI's word on its segments (five calculated,
-  four from the AQI index), what rates it (*Room AQI · calculated* or *AQI
+* **Air quality:** the Room AQI's word on its four segments, what rates it (*Room AQI · calculated* or *AQI
   index*), the purifiers' level and their mode, and beside them the room's
   PM2.5 if it has a PM2.5 sensor.
 
@@ -221,7 +225,7 @@ Last, folded at first:
   shown. A tile opens the list of its sensors, with which of them count
   right now.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.3.2" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.5.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:
@@ -246,11 +250,11 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 | Entity | What it shows / does |
 |--------|----------------------|
-| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level (5 speeds). Setting a speed runs every purifier at that level for one hold time |
+| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level (4 speeds). Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
-| **Level** (sensor) | 1–5, the level the purifiers run at, with the reason; 0 while it lets go |
-| **Air quality** (sensor) | 0–4, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Very unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
+| **Level** (sensor) | 1–4, the level the purifiers run at, with the reason; 0 while it lets go |
+| **Air quality** (sensor) | 0–3, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
 | **Windows** (binary sensor) | On while any of its window sensors is open, or an open window is detected, with `open` (which ones: `detected` and `detected_co2` for the room's own detection) and `since`. Only with such a sensor or the detection |
 | **Doors** (binary sensor) | On while any of its door sensors is open, with `open` and `since`. Only with such a sensor |

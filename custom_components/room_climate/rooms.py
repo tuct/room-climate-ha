@@ -4,7 +4,8 @@ The rules (levels, profiles, speed mapping, hold, rising fast, the AQI) are
 in rooms_logic.py. Here each room follows its sensors and purifiers. In
 Quiet, Normal or Fast it puts each purifier at its step for the room's
 level: Off, Sleep, or Manual at a speed (Turbo for the Everest Air's top
-one). In Manual it lets go, and each purifier runs as it is set. Turned off
+one). In Manual it runs them at the level picked for it (1-4), or without
+one lets go, and each purifier runs as it is set. Turned off
 (its switch, its fan, the power button), the room turns its purifiers off.
 Without any air-quality value it lets go too; so it does with a purifier
 that leaves the room, and with every one of a deleted room.
@@ -13,8 +14,9 @@ it controls is a person's, and pauses the room for that purifier.
 
 Humidity in Auto runs each humidifier for the room's humidity: a Levoit
 humidifier through its fan (Off, or Manual at a mist level) and its warm
-mist, any other unit (a switch, a humidifier entity) on or off. A unit whose
-tank is empty is skipped; a change by hand pauses the room for that unit.
+mist, any other unit (a switch, a humidifier entity) on or off; in Manual
+at the level picked for it, as for the purifiers. A unit whose tank is empty
+is skipped; a change by hand pauses the room for that unit.
 
 Window, door and presence sensors are followed and shown (the room's state, its
 binary sensors); nothing acts on them yet. So is heating: the room's main
@@ -258,7 +260,7 @@ AQI_WORDS = {n: INDEX_NAMES[n - 1] for n in range(1, 5)}
 COMBINE_WORDS = {COMBINE_AVG: "average", COMBINE_MEDIAN: "median", COMBINE_MIN: "lowest"}
 
 STATUS_PAUSED = "paused"  # control switch off
-STATUS_MANUAL = "manual"  # hands off: each purifier runs as it is set
+STATUS_MANUAL = "manual"  # the level picked in Manual, or hands off without one
 STATUS_OVERRIDE = "override"  # a level set on the room's fan, for one hold time
 STATUS_IN_CONTROL = "in_control"
 STATUS_WATCHING = "watching"  # air is clean
@@ -1301,7 +1303,7 @@ class RoomManager:
         runner = self._runners.get(config.id)
         history = runner.keeper.history if runner else History()
         result = evaluate(config, readings := readings_of(self.hass, config), history)
-        level = 0 if config.aq_mode == AQ_MANUAL else result.target
+        level = (config.manual_level or 0) if config.aq_mode == AQ_MANUAL else result.target
         values = {r.entity_id: r.value for r in readings}
         by_type = {t.type: t for t in result.types}
         aqi = room_aqi(
@@ -1360,7 +1362,7 @@ class RoomManager:
         """
         humidity = by_type[HUMIDITY].value if HUMIDITY in by_type else None
         deficit = None if humidity is None else config.hum_target - humidity
-        level = 0
+        level = (config.hum_manual_level or 0) if config.hum_mode == HUM_MANUAL else 0
         if config.hum_enabled and config.hum_mode != HUM_MANUAL and deficit is not None:
             level = hum_level(deficit, config.hum_steps)
             runner = self._runners.get(config.id)
@@ -1416,6 +1418,8 @@ def idle_humidity(config: RoomConfig, humidity: float | None) -> dict[str, Any]:
 def describe_humidity(config: RoomConfig, result: HumidityEvaluation | None) -> str | None:
     """Why the humidifiers run as they do."""
     if config.hum_mode == HUM_MANUAL:
+        if config.hum_manual_level:
+            return f"Manual: every humidifier at level {config.hum_manual_level}"
         return "Manual: each humidifier runs as it is set"
     if result is None:
         return None
@@ -1548,6 +1552,8 @@ def describe(hass: HomeAssistant, config: RoomConfig, result: Evaluation | None)
     run the purifiers a level lower or higher for it.
     """
     if config.aq_mode == AQ_MANUAL:
+        if config.manual_level:
+            return f"Manual: every purifier at level {config.manual_level}"
         return "Manual: each purifier runs as it is set"
     if result is None:
         return None
@@ -1789,7 +1795,7 @@ class RoomRunner:
         """Humidity: status, level, why, and each humidifier."""
         config = self.config
         result = self.hum_evaluation
-        level = self.hum_keeper.level
+        level = self.hum_level
         if not config.hum_enabled:
             status = STATUS_PAUSED
         elif config.hum_mode == HUM_MANUAL:
@@ -1922,18 +1928,21 @@ class RoomRunner:
     async def _async_humidity(self, humidity: float | None, now: float, *, now_level: bool) -> None:
         """Humidity: run the humidifiers for the room's humidity, or let go."""
         config = self.config
-        if not config.humidifiers or not config.hum_enabled or config.hum_mode == HUM_MANUAL:
+        manual = config.hum_mode == HUM_MANUAL
+        if not config.humidifiers or not config.hum_enabled or manual:
             self.hum_keeper.release()
             self.hum_evaluation = None
-            self._hum_targets.clear()
-            return
-        self.hum_evaluation = self.hum_keeper.step(config, humidity, now, now_level=now_level)
-        if self.hum_keeper.released:
-            self._hum_targets.clear()
-            return
+            if not (config.humidifiers and config.hum_enabled and config.hum_manual_level):
+                self._hum_targets.clear()
+                return
+        else:
+            self.hum_evaluation = self.hum_keeper.step(config, humidity, now, now_level=now_level)
+            if self.hum_keeper.released:
+                self._hum_targets.clear()
+                return
         units = self.manager.humidifiers()
         for unit in config.humidifiers:
-            await self._async_set_humidifier(unit, units.get(unit), self.hum_keeper.level)
+            await self._async_set_humidifier(unit, units.get(unit), self.hum_level)
 
     def _tank_empty(self, unit: str, info: Humidifier) -> bool:
         """Out of water or the tank removed: the room skips the unit."""
@@ -2028,12 +2037,21 @@ class RoomRunner:
 
     @property
     def level(self) -> int:
-        """The level the purifiers run at: one set on the fan, or the sensors'."""
+        """The level the purifiers run at: one set on the fan, Manual's, or the sensors'."""
         if not self.config.enabled:
             return 0
         if self.override is not None:
             return self.override[0]
+        if self.config.aq_mode == AQ_MANUAL:
+            return self.config.manual_level or 0
         return self.keeper.level
+
+    @property
+    def hum_level(self) -> int:
+        """The level the humidifiers run at: Manual's, or the humidity's."""
+        if self.config.hum_mode == HUM_MANUAL:
+            return self.config.hum_manual_level or 0
+        return self.hum_keeper.level
 
     @callback
     def _smooth_values(self, values: dict[str, float], now: float) -> None:

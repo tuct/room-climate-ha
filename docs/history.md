@@ -51,6 +51,17 @@ only it does: putting Levoit units on ESPHome and updating them.
 - **0.4.1:** the room's windows, doors and presence as strips under the
   temperature chart, beside its heating: when a window was open, and the
   temperature fell.
+- **0.5.0: four levels, and Manual at a level.**
+  - The calculated Room AQI in the US AQI's first four categories, in the
+    EPA's colours: *Very unhealthy* and *Hazardous* count as *Unhealthy*.
+    The air quality is 0 to 3, the room's level 1 to 4; a room's fourth
+    threshold (hazardous) is dropped.
+  - Level 1 runs each purifier's lowest, level 4 the profile's top: Fast
+    the highest, Normal one speed below, Quiet two below but not below
+    Sleep (it no longer starts at Sleep).
+  - Manual runs the room's purifiers (*Speed*) or humidifiers (*Mist*) at a
+    level picked for the room, on the Rooms tab and the room's page; without
+    one it is hands off as before.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

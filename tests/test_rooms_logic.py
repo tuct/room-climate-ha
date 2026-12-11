@@ -88,49 +88,51 @@ def _config(**changes):
 
 def _steps(speeds: int, sleep: bool, lowest=1, highest=None, mode=AQ_FAST) -> list:
     rng = MemberSpeeds(lowest, highest)
-    return [purifier_step(level, speeds, sleep, rng, mode) for level in (1, 2, 3, 4, 5)]
+    return [purifier_step(level, speeds, sleep, rng, mode) for level in (1, 2, 3, 4)]
 
 
 @pytest.mark.parametrize(
     ("speeds", "quiet", "normal", "fast"),
     [
         # Core200S, Core300S (Sleep and 3 speeds)
-        (3, [STEP_SLEEP, 1, 1, 1, 1], [1, 2, 2, 2, 2], [1, 2, 2, 3, 3]),
+        (3, [1, 1, 1, 1], [1, 2, 2, 2], [1, 2, 3, 3]),
         # Core400S, Core600S, Vital (Sleep and 4); Everest Air, Eleva: 4 is Turbo
-        (4, [STEP_SLEEP, 1, 1, 2, 2], [1, 2, 2, 3, 3], [1, 2, 3, 4, 4]),
+        (4, [1, 2, 2, 2], [1, 2, 3, 3], [1, 2, 3, 4]),
         # 6 speeds: spread
-        (6, [STEP_SLEEP, 1, 3, 4, 4], [1, 2, 4, 5, 5], [1, 3, 4, 6, 6]),
-        # too few speeds to step down: never below speed 1
-        (2, [STEP_SLEEP, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 2, 2, 2, 2]),
-        (1, [STEP_SLEEP, 1, 1, 1, 1], [1, 1, 1, 1, 1], [1, 1, 1, 1, 1]),
+        (6, [1, 2, 3, 4], [1, 3, 4, 5], [1, 3, 5, 6]),
+        # too few speeds to step down: never below Sleep
+        (2, [STEP_SLEEP] * 4, [1, 1, 1, 1], [1, 2, 2, 2]),
+        (1, [STEP_SLEEP] * 4, [STEP_SLEEP] * 4, [1, 1, 1, 1]),
     ],
 )
 def test_the_profiles_top_speed(speeds: int, quiet: list, normal: list, fast: list) -> None:
-    """Fast tops out at the highest speed, Normal one below, Quiet two below and from Sleep.
+    """Fast tops out at the highest speed, Normal one below, Quiet two below, not below Sleep.
 
-    Very good air runs the lowest step, bad and hazardous the profile's top.
+    Good air runs the lowest step, unhealthy air the profile's top.
     """
     rng = MemberSpeeds()
     for mode, expected in ((AQ_QUIET, quiet), (AQ_NORMAL, normal), (AQ_FAST, fast)):
-        steps = [purifier_step(air_level(q), speeds, True, rng, mode) for q in range(5)]
+        steps = [purifier_step(air_level(q), speeds, True, rng, mode) for q in range(4)]
         assert steps == expected, mode
     assert purifier_step(0, speeds, True, rng, AQ_NORMAL) is None  # level 0: let go
     assert _steps(speeds, True, mode=AQ_MANUAL) == fast  # a speed set on the room's fan
 
 
 def test_purifier_step_off_and_sleep() -> None:
-    """Off or Sleep as the lowest step: level 1 runs there, level 2 one step above."""
+    """Off or Sleep as the lowest step: level 1 runs there, the rest spread to the top."""
     assert member_ladder(3, True) == [STEP_OFF, STEP_SLEEP, 1, 2, 3]
     assert member_ladder(3, False) == [STEP_OFF, 1, 2, 3]
-    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 1, 2, 4, 4]
-    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 1, 3, 4, 4]
-    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 1, 3, 4, 4]
-    assert _steps(4, True, STEP_SLEEP, mode=AQ_NORMAL) == [STEP_SLEEP, 1, 2, 3, 3]
-    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1, 1]
-    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, STEP_SLEEP, 1, 1]
-    # Quiet starts at Sleep below a lowest speed, not below Off
-    assert _steps(4, True, STEP_OFF, mode=AQ_QUIET) == [STEP_OFF, STEP_SLEEP, 1, 2, 2]
-    assert _steps(4, False, 1, mode=AQ_QUIET) == [1, 2, 2, 2, 2]
+    assert _steps(4, True, STEP_OFF) == [STEP_OFF, 2, 3, 4]
+    assert _steps(4, False, STEP_OFF) == [STEP_OFF, 2, 3, 4]
+    assert _steps(4, True, STEP_SLEEP) == [STEP_SLEEP, 2, 3, 4]
+    assert _steps(4, True, STEP_SLEEP, mode=AQ_NORMAL) == [STEP_SLEEP, 1, 2, 3]
+    assert _steps(3, True, STEP_SLEEP, 1) == [STEP_SLEEP, 1, 1, 1]
+    assert _steps(3, True, STEP_OFF, 1) == [STEP_OFF, STEP_SLEEP, 1, 1]
+    assert _steps(4, True, STEP_OFF, mode=AQ_QUIET) == [STEP_OFF, STEP_SLEEP, 1, 2]
+    assert _steps(4, False, 1, mode=AQ_QUIET) == [1, 2, 2, 2]
+    # Quiet's top never below Sleep, and the lowest never above the top
+    assert _steps(3, True, STEP_SLEEP, mode=AQ_QUIET) == [STEP_SLEEP, 1, 1, 1]
+    assert _steps(2, True, 1, mode=AQ_QUIET) == [STEP_SLEEP] * 4
 
 
 def test_member_step_over_humidity_levels() -> None:
@@ -147,12 +149,12 @@ def test_member_step_over_humidity_levels() -> None:
 
 def test_purifier_step_narrowed() -> None:
     """Sleep without the preset is speed 1; a range above the fan's speeds is cut."""
-    assert _steps(3, False, STEP_SLEEP) == [1, 2, 2, 3, 3]
-    assert _steps(3, True, 2, 6) == [2, 3, 3, 3, 3]
-    assert _steps(3, True, 4) == [3, 3, 3, 3, 3]
+    assert _steps(3, False, STEP_SLEEP) == [1, 2, 3, 3]
+    assert _steps(3, True, 2, 6) == [2, 3, 3, 3]
+    assert _steps(3, True, 4) == [3, 3, 3, 3]
     # the room's highest is Fast's top; Normal one below, down to the lowest
-    assert _steps(4, True, 1, 3, AQ_NORMAL) == [1, 2, 2, 2, 2]
-    assert _steps(4, True, 3, 3, AQ_NORMAL) == [2, 2, 2, 2, 2]
+    assert _steps(4, True, 1, 3, AQ_NORMAL) == [1, 2, 2, 2]
+    assert _steps(4, True, 3, 3, AQ_NORMAL) == [2, 2, 2, 2]
 
 
 def test_speed_count() -> None:
@@ -165,11 +167,11 @@ def test_speed_count() -> None:
 
 
 def test_type_level() -> None:
-    """Very good (0) below the first threshold; the Levoit AQI level 1-4 is 0-3."""
+    """Good (0) below the first threshold; the Levoit AQI level 1-4 is 0-3."""
     config = _config()
     values = (0, 11.9, 12, 35, 54, 55, 124, 125, 783)
-    assert [type_level(config, PM25, v) for v in values] == [0, 0, 1, 2, 2, 3, 3, 4, 4]
-    assert [type_level(config, PM10, v) for v in (54, 55, 155, 300, 355)] == [0, 1, 2, 3, 4]
+    assert [type_level(config, PM25, v) for v in values] == [0, 0, 1, 2, 2, 3, 3, 3, 3]
+    assert [type_level(config, PM10, v) for v in (54, 55, 155, 300, 355)] == [0, 1, 2, 3, 3]
     assert [type_level(config, AQI, v) for v in (0, 1, 2, 3, 4, 5)] == [0, 0, 1, 2, 3, 3]
 
 
@@ -207,7 +209,9 @@ def test_parse_defaults() -> None:
         ({"thresholds": {PM25: [35, 30, 150]}}, ERR_THRESHOLDS),
         ({"thresholds": {PM25: [12, 35]}}, ERR_INVALID),
         ({"thresholds": {PM25: [12, 35, 55, 125, 200]}}, ERR_INVALID),
-        ({"thresholds": {PM25: [12, 35, 55, 50]}}, ERR_THRESHOLDS),
+        ({"thresholds": {PM25: [12, 55, 35]}}, ERR_THRESHOLDS),
+        ({"aq_mode": AQ_MANUAL, "manual_level": 5}, ERR_INVALID),
+        ({"hum_manual_level": 0}, ERR_INVALID),
         ({"thresholds": {PM10: [-1, 35, 50]}}, ERR_INVALID),
         ({"sensors": [{"entity_id": "sensor.x", "type": "radon"}]}, ERR_INVALID),
         ({"combine": {PM25: "sum"}}, ERR_INVALID),
@@ -277,8 +281,8 @@ def test_parse_earlier_version() -> None:
             "mode": "manual",
         }
     )
-    # the first dropped, then hazardous added: good, moderate, bad start where they did
-    assert config.thresholds[PM25] == (35, 55, 100, 125)
+    # the first dropped: moderate, unhealthy for sensitive groups and unhealthy
+    assert config.thresholds[PM25] == (35, 55, 100)
     assert [s.entity_id for s in config.sensors] == ["sensor.hall_pm25"]
     assert config.member_speeds == {
         "fan.bedroom": MemberSpeeds(1, 2),
@@ -286,16 +290,27 @@ def test_parse_earlier_version() -> None:
     }
     assert config.rise.pm25 == 15
     assert config.aq_mode == AQ_MANUAL  # hands off now: the level goes
-    assert "manual_level" not in config.as_dict()
+    assert config.manual_level is None
     # all speeds before: nothing to store
     assert _config(max_speed=4).member_speeds == {}
 
 
+def test_parse_manual_levels() -> None:
+    """Manual's level for the purifiers and for the humidifiers: none, or 1 to 4."""
+    config = _config(aq_mode=AQ_MANUAL)
+    assert (config.manual_level, config.hum_manual_level) == (None, None)
+    config = _config(aq_mode=AQ_MANUAL, manual_level=2, hum_manual_level=4)
+    assert (config.manual_level, config.hum_manual_level) == (2, 4)
+    assert parse_config(config.as_dict()) == config
+
+
 def test_parse_room_before_hazardous() -> None:
-    """A room saved by 0.1.1 has 3 thresholds: hazardous is added, above them."""
+    """A room saved by 0.1.1 has 3 thresholds, as now; 0.2 to 0.4 had hazardous too."""
     config = _config(thresholds={PM25: [10, 30, 50], PM10: [55, 155, 400]})
-    assert config.thresholds[PM25] == (10, 30, 50, 125)
-    assert config.thresholds[PM10] == (55, 155, 400, 400)  # never below bad
+    assert config.thresholds[PM25] == (10, 30, 50)
+    assert config.thresholds[PM10] == (55, 155, 400)
+    # hazardous counts as unhealthy: its threshold is dropped
+    assert _config(thresholds={PM25: [12, 35, 55, 125]}).thresholds[PM25] == (12, 35, 55)
     assert config.thresholds[PM1] == DEFAULT_THRESHOLDS[PM1]
     assert parse_config(config.as_dict()) == config
 
@@ -329,22 +344,22 @@ def test_level_up_at_once_down_one_per_hold() -> None:
     config = _config(rise={"enabled": False}, hold_min=10)
     keeper = LevelKeeper()
     keeper.step(config, _pm(5), 0)
-    assert keeper.level == 1  # very good air: level 1, not let go
+    assert keeper.level == 1  # good air: level 1, not let go
     result = keeper.step(config, _pm(783), 10)
-    assert keeper.level == 5
+    assert keeper.level == 4
     assert result.worst is not None
     assert result.worst.value == 783
     keeper.step(config, _pm(5), 20)
-    assert keeper.level == 5  # holds
+    assert keeper.level == 4  # holds
     keeper.step(config, _pm(5), 10 + 10 * MIN)
-    assert keeper.level == 4  # one step at a time
+    assert keeper.level == 3  # one step at a time
     keeper.step(config, _pm(5), 10 + 15 * MIN)
-    assert keeper.level == 4
-    keeper.step(config, _pm(60), 10 + 16 * MIN)
-    assert keeper.level == 4  # bad air, level 4: stays, timer not reset
-    keeper.step(config, _pm(5), 10 + 20 * MIN)
     assert keeper.level == 3
-    for minutes in (30, 40, 50, 60):
+    keeper.step(config, _pm(40), 10 + 16 * MIN)
+    assert keeper.level == 3  # moderate air, level 3: stays, timer not reset
+    keeper.step(config, _pm(5), 10 + 20 * MIN)
+    assert keeper.level == 2
+    for minutes in (30, 40, 50):
         keeper.step(config, _pm(5), 10 + minutes * MIN)
     assert keeper.level == 1  # never below level 1 while a sensor has a value
 
@@ -409,7 +424,7 @@ def test_combine(how: str, value: float, quality: int, level: int) -> None:
 
 
 def test_rising_fast() -> None:
-    """A PM2.5 climb of rise.pm25 within the window counts as hazardous: level 5."""
+    """A PM2.5 climb of rise.pm25 within the window counts as unhealthy: level 4."""
     config = _config()
     keeper = LevelKeeper()
     keeper.step(config, _pm(8), 0)
@@ -417,7 +432,7 @@ def test_rising_fast() -> None:
     assert keeper.level == 2
     assert result.rising is None
     result = keeper.step(config, _pm(28), 4 * MIN)  # +20 in 4 minutes
-    assert keeper.level == 5
+    assert keeper.level == 4
     assert result.rising is not None
 
 
@@ -428,7 +443,7 @@ def test_rising_counts_from_value_before_window() -> None:
     keeper.step(config, _pm(5), 0)
     keeper.step(config, _pm(5), 60 * MIN)  # same value, no new sample needed
     keeper.step(config, _pm(30), 61 * MIN)
-    assert keeper.level == 5
+    assert keeper.level == 4
 
 
 def test_slow_climb_is_not_rising() -> None:
@@ -466,7 +481,7 @@ def test_release_then_auto_takes_the_level_at_once() -> None:
 
 
 def test_air_quality() -> None:
-    """The worst type on the room's thresholds, 0 very good to 4 hazardous."""
+    """The worst type on the room's thresholds, 0 good to 3 unhealthy."""
     config = _config(aqi_from=AQI_FROM_INDEX)
     quality = air_quality(
         config,
@@ -481,18 +496,18 @@ def test_air_quality() -> None:
     assert quality.worst.top == "sensor.b"
     assert quality.levels == {"sensor.a": 2, "sensor.b": 3}
     assert air_quality(config, [Reading("sensor.a", PM25, 3)]).level == 0
-    assert air_quality(config, [Reading("sensor.a", PM25, 200)]).level == 4
+    assert air_quality(config, [Reading("sensor.a", PM25, 200)]).level == 3
     assert air_quality(config, [Reading("sensor.a", PM25, None)]).level is None
     assert air_quality(config, []).level is None
 
 
 def test_air_level() -> None:
-    """Very good air is level 1, hazardous 5; none lets go."""
-    assert [air_level(quality) for quality in (None, 0, 1, 2, 3, 4)] == [0, 1, 2, 3, 4, 5]
+    """Good air is level 1, unhealthy 4; none lets go."""
+    assert [air_level(quality) for quality in (None, 0, 1, 2, 3)] == [0, 1, 2, 3, 4]
 
 
 def test_the_level_is_the_same_in_every_profile() -> None:
-    """The air picks the level, the profile only the purifiers' top; rising fast is 5."""
+    """The air picks the level, the profile only the purifiers' top; rising fast is 4."""
     for mode in (AQ_QUIET, AQ_NORMAL, AQ_FAST):
         result = evaluate(_config(aq_mode=mode), _pm(40), History())
         assert (result.sensor_level, result.target) == (2, 3)  # moderate
@@ -501,15 +516,15 @@ def test_the_level_is_the_same_in_every_profile() -> None:
     for mode in (AQ_QUIET, AQ_NORMAL, AQ_FAST):
         result = evaluate(_config(aq_mode=mode), _pm(30), history)
         assert result.rising is not None
-        assert (result.sensor_level, result.target) == (4, 5)
+        assert (result.sensor_level, result.target) == (3, 4)
 
 
 def test_levels_from_the_aqi() -> None:
     """With levels from the AQI, PM2.5 and PM10 use the AQI categories, PM1 its own."""
-    config = _config(levels_from=LEVELS_AQI, thresholds={PM25: [1, 2, 3, 4], PM1: [1, 2, 3, 4]})
-    values = (9, 9.1, 35.4, 35.5, 55.5, 125.4, 125.5)
-    assert [type_level(config, PM25, v) for v in values] == [0, 1, 1, 2, 3, 3, 4]
-    assert [type_level(config, PM10, v) for v in (54, 55, 255, 355)] == [0, 1, 3, 4]
+    config = _config(levels_from=LEVELS_AQI, thresholds={PM25: [1, 2, 3], PM1: [1, 2, 3]})
+    values = (9, 9.1, 35.4, 35.5, 55.4, 55.5, 125.5)
+    assert [type_level(config, PM25, v) for v in values] == [0, 1, 1, 2, 2, 3, 3]
+    assert [type_level(config, PM10, v) for v in (54, 55, 155, 255, 355)] == [0, 1, 2, 3, 3]
     assert type_level(config, PM1, 2) == 2
     assert parse_config(config.as_dict()) == config
 
@@ -518,7 +533,7 @@ def test_the_room_aqi_source_rates_the_air_on_the_aqi() -> None:
     """Only the room AQI's source rates the air, on the AQI's categories and on thresholds."""
     readings = [
         Reading("sensor.pm25", PM25, 40),  # AQI: unhealthy for sensitive groups, moderate
-        Reading("sensor.pm1", PM1, 200),  # own thresholds: hazardous
+        Reading("sensor.pm1", PM1, 200),  # own thresholds: unhealthy
         Reading("sensor.index", AQI, 4),  # the purifier's poor: bad
     ]
     calculated = _config(levels_from=LEVELS_AQI)
@@ -527,13 +542,14 @@ def test_the_room_aqi_source_rates_the_air_on_the_aqi() -> None:
     index = _config(levels_from=LEVELS_AQI, aqi_from=AQI_FROM_INDEX)
     assert air_quality(index, readings).level == 3  # the AQI index alone
     assert evaluate(index, readings, History()).target == 4
+    assert evaluate(calculated, readings, History()).target == 3
     # without a value of its source, the other one
     assert air_quality(index, readings[:2]).level == 2
     assert air_quality(calculated, readings[2:]).level == 3
-    # on the room's thresholds every particle type: PM1 is hazardous
-    assert air_quality(_config(), readings).level == 4
-    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings).level == 3
-    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings[:2]).level == 4
+    # on the room's thresholds every particle type: PM1 is unhealthy
+    assert air_quality(_config(), readings).level == 3
+    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings[1:2]).level == 3
+    assert air_quality(_config(aqi_from=AQI_FROM_INDEX), readings[:1]).level == 2
     assert parse_config(index.as_dict()) == index
     with pytest.raises(RoomError):
         parse_config({**index.as_dict(), "aqi_from": "x"})
@@ -601,9 +617,9 @@ def test_room_aqi() -> None:
         "moderate",
         "unhealthy_sensitive",
         "unhealthy",
-        "very_unhealthy",
-        "hazardous",
-        "hazardous",
+        "unhealthy",
+        "unhealthy",
+        "unhealthy",
     ]
 
 

@@ -54,10 +54,10 @@ const numberOf = (st) => {
   return Number.isFinite(v) ? v : null;
 };
 const whole = (v) => (v == null ? "—" : String(Math.round(v)));
-// a room's air quality, 0-4
+// a room's air quality, 0-3 (a 4 from before 0.5 is unhealthy too)
 const qualityOf = (v) => {
   const n = Math.round(Number(v));
-  return v != null && n >= 0 && n <= 4 ? n : null;
+  return v != null && n >= 0 && n <= 4 ? Math.min(n, 3) : null;
 };
 // a purifier's own AQI (its level 1-4, or an index 0-500) in four words,
 // never a number
@@ -71,24 +71,24 @@ const indexLevelOf = (v) => {
   if (Number.isInteger(n) && n >= 1 && n <= 4) return n - 1;
   return n <= 50 ? 0 : n <= 100 ? 1 : n <= 150 ? 2 : 3;
 };
-// the calculated AQI (US EPA) in five levels: worse than very unhealthy shows as it
+// the calculated AQI (US EPA) in four levels, the EPA's colours: Very
+// unhealthy and Hazardous count as Unhealthy
 const EPA = [
-  ["good", "Good", "#2e9e44"],
-  ["moderate", "Moderate", "#e2c22a"],
-  ["unhealthy_sensitive", "Unhealthy for sensitive groups", "#f59a23"],
-  ["unhealthy", "Unhealthy", "#e2402b"],
-  ["very_unhealthy", "Very unhealthy", "#b3171a"],
+  ["good", "Good", "#00e400"],
+  ["moderate", "Moderate", "#ffff00"],
+  ["unhealthy_sensitive", "Unhealthy for sensitive groups", "#ff7e00"],
+  ["unhealthy", "Unhealthy", "#ff0000"],
 ];
 const epaOf = (category, value) => {
-  const key = category === "hazardous" ? "very_unhealthy" : category;
+  const key = category === "very_unhealthy" || category === "hazardous" ? "unhealthy" : category;
   const found = EPA.find(([k]) => k === key);
   if (found) return found;
   const v = Number(value);
-  return Number.isFinite(v) ? EPA[v <= 50 ? 0 : v <= 100 ? 1 : v <= 150 ? 2 : v <= 200 ? 3 : 4] : null;
+  return Number.isFinite(v) ? EPA[v <= 50 ? 0 : v <= 100 ? 1 : v <= 150 ? 2 : 3] : null;
 };
-// a room's air quality (0-4, what its purifiers run on) as its AQI source
-// (Room AQI from) names it: the calculated AQI's five levels, or the AQI
-// index's four (its worst for 4)
+// a room's air quality (0-3, what its purifiers run on) as its AQI source
+// (Room AQI from) names it: the calculated AQI's four levels, or the AQI
+// index's four
 const AQI_SCALES = {
   calculated: { words: EPA.map(([, w]) => w), colors: EPA.map(([, , c]) => c) },
   index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${indexQ(i)})`) },
@@ -639,7 +639,7 @@ const CARD_STYLE = `
 
 const GROUP_SHOW = ["pm25", "aqi", "cadr", "members"];
 const GROUP_CONTROLS = ["mode", "level"];
-const GROUP_LEVELS = [1, 2, 3, 4, 5];
+const GROUP_LEVELS = [1, 2, 3, 4];
 const LEVEL_PCT = 100 / GROUP_LEVELS.length;
 const COMBINE_SHORT = { max: "highest", avg: "avg", median: "median", min: "lowest" };
 
@@ -650,8 +650,8 @@ const groupFans = (hass) =>
   );
 
 // A room's air quality as the cards show it, from its fan (on = in control;
-// Manual (hands off) or Auto in Quiet, Normal or Fast; 5 levels as 20 % steps)
-// and its air quality sensor (0-4).
+// Manual (a level picked, or hands off) or Auto in Quiet, Normal or Fast;
+// 4 levels as 25 % steps) and its air quality sensor (0-3).
 const ROOM_MODES = ["Quiet", "Normal", "Fast", "Manual"];
 const groupView = (hass, group) => {
   const e = group?.entities || {};
@@ -978,15 +978,6 @@ const HUM_SEGS = [
   ["Manual", "Manual"],
   ["Auto", "Auto"],
 ];
-// the room's AQI (US EPA) categories
-const AQI_CATEGORIES = {
-  good: ["Good", "#2e9e44"],
-  moderate: ["Moderate", "#e2c22a"],
-  unhealthy_sensitive: ["Unhealthy for sensitive groups", "#f59a23"],
-  unhealthy: ["Unhealthy", "#e2402b"],
-  very_unhealthy: ["Very unhealthy", "#b3171a"],
-  hazardous: ["Hazardous", "#7f0f12"],
-};
 const HUM_TARGET = [30, 70];
 // the room's heating sensor, and its A/C units' modes
 const HEAT_WORDS = { heating: "Heating", cooling: "Cooling", idle: "Idle", off: "Off" };
@@ -1193,7 +1184,9 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
       : !aqOn
         ? "Off"
         : aqMode === "Manual"
-          ? "Manual · as set"
+          ? level
+            ? `Manual · speed ${level}`
+            : "Manual · as set"
           : level
             ? `${aqMode} · level ${level}`
             : `${aqMode} · no air value`;
@@ -1201,13 +1194,15 @@ class RoomClimateRoomCard extends RoomClimateCardBase {
     const hum = e.humidifier ? hass.states[e.humidifier] : null;
     const humOn = hum?.state === "on";
     const humMode = humOn ? hum.attributes.mode || "Auto" : "off";
-    const humLevel = humOn && humMode === "Auto" ? Number(hum.attributes.level) || 0 : 0;
+    const humLevel = humOn ? Number(hum.attributes.level) || 0 : 0;
     const humStatus = !usable(hum)
       ? "Offline"
       : !humOn
         ? "Off"
         : humMode === "Manual"
-          ? "Manual · as set"
+          ? humLevel
+            ? `Manual · mist ${humLevel}`
+            : "Manual · as set"
           : humLevel
             ? `Auto · level ${humLevel}`
             : "Auto · at target";

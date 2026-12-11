@@ -104,7 +104,7 @@ def _as_group(room: dict[str, Any]) -> dict[str, Any]:
         **room,
         "members": room["purifiers"],
         "mode": AQ_MANUAL if room["aq_mode"] == AQ_MANUAL else LEGACY_AUTO,
-        "manual_level": 1,
+        "manual_level": room.get("manual_level") or 1,
     }
 
 
@@ -115,7 +115,11 @@ def _from_group(manager: RoomManager, data: dict[str, Any]) -> dict[str, Any]:
     does not have stay as they are.
     """
     data = dict(data)
+    # a group's Manual is hands off; the room's level is kept as it is
+    data.pop("manual_level", None)
     existing = manager.rooms.get(str(data.get("id") or ""))
+    if existing is not None:
+        data["manual_level"] = existing.manual_level
     if "aq_mode" not in data:
         if data.get("mode") == AQ_MANUAL:
             data["aq_mode"] = AQ_MANUAL

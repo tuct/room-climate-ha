@@ -48,7 +48,7 @@ the words of the room's *Room AQI from* (see
 [Room AQI](rooms.md#devices-and-sensors)):
 
 - **Calculated from the particles** (US EPA): *Good*, *Moderate*, *Unhealthy
-  for sensitive groups*, *Unhealthy*, *Very unhealthy*.
+  for sensitive groups*, *Unhealthy* (worse counts as Unhealthy).
 - **The AQI index** of its purifiers: *Very good*, *Good*, *Moderate*,
   *Poor*.
 
@@ -58,8 +58,9 @@ way. Every value is a small tile: the type's icon, the value with its unit,
 the name with its dot. PM2.5 gets its dot from fixed cut-offs (12, 35 and
 55 µg/m³).
 
-A room's purifiers run at a **level**, from 1 to 5: the room's air quality
-plus one. The cards show it as bars and as "level 3", never with air words.
+A room's purifiers run at a **level**, from 1 to 4: the room's air quality
+plus one, or the level picked in Manual. The cards show it as bars and as
+"level 3" ("Manual · speed 2", "Manual · mist 3"), never with air words.
 
 ## Room card
 
@@ -119,7 +120,7 @@ out. An open window detected from the temperature or the CO₂ (see
 [Windows, doors and presence](rooms.md#windows-doors-and-presence)) counts
 as *Window open* too.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.2" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only, both and heating only; small in one row with the values, the AQI and the modes">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.5.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only, both and heating only; small in one row with the values, the AQI and the modes">
 
 ## Purifier card
 
@@ -187,7 +188,7 @@ The power button (on small cards the icon) turns the room's purifiers off
 and greys out the controls. A level switches the room to Manual at that
 level.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.3.2" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, the modes and the levels; medium; small with Auto and the levels in one row; compact">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.5.0" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, the modes and the levels; medium; small with Auto and the levels in one row; compact">
 
 ## Humidifier card
 
@@ -262,7 +263,7 @@ A row per room, purifier and humidifier:
 With both kinds, purifiers (and their rooms) and humidifiers each get a
 section. The name opens the dialog; the power button turns it on and off.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.3.2" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power; narrow at 6 columns, the rooms only, with the lists on a second line">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.5.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power; narrow at 6 columns, the rooms only, with the lists on a second line">
 
 ## An example dashboard
 

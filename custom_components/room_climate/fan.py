@@ -89,14 +89,14 @@ class RoomFan(RoomEntity, FanEntity):
 
     @property
     def percentage(self) -> int | None:
-        """The level the purifiers run at; none in Manual, where they run as set."""
+        """The level the purifiers run at; none in Manual without a level, where they run as set."""
         room = self.room
         if room is None:
             return None
         if not room.enabled:
             return 0
         state = self.room_state
-        if room.aq_mode == AQ_MANUAL and not state["override_until"]:
+        if room.aq_mode == AQ_MANUAL and not state["override_until"] and not room.manual_level:
             return None
         level = state["level"]
         return ranged_value_to_percentage(SPEED_RANGE, level) if level else 0
@@ -135,9 +135,16 @@ class RoomFan(RoomEntity, FanEntity):
         await self._async_change(enabled=False)
 
     async def async_set_percentage(self, percentage: int) -> None:
-        """Run every purifier at this level for one hold time; 0 turns the room off."""
+        """Run every purifier at this level: Manual's level, else for one hold time.
+
+        0 turns the room off.
+        """
         if percentage == 0:
             await self.async_turn_off()
+            return
+        room = self.room
+        if room is not None and room.aq_mode == AQ_MANUAL:
+            await self._async_change(enabled=True, manual_level=self._level(percentage))
             return
         try:
             await self._manager.async_set_level(self._room_id, self._level(percentage))

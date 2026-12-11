@@ -248,7 +248,7 @@ test("a room's speed bars: the speed it runs, the ones its profile never reaches
   const [p, root] = renderer("/rooms/r1");
   const bars = () => root.innerHTML.match(/Purifiers<span class="rt-sub">(<span class="lvl"[^>]*>(?:<i[^>]*><\/i>)*<\/span>)/)[1];
   const room = p._rooms.rooms[0];
-  p._rooms.rooms = [{ ...room, aq_mode: "normal", state: { ...room.state, aq_mode: "normal", level: 5 } }];
+  p._rooms.rooms = [{ ...room, aq_mode: "normal", state: { ...room.state, aq_mode: "normal", level: 4 } }];
   p._render();
   assert.equal(
     bars(),
@@ -273,7 +273,7 @@ test("a room's card: its tiles, both modes with Off, the target, no device list"
   const html = rendered("");
   // the AQI pill: its dot and word, never a number; the room's air quality
   // (what its purifiers run on) in the selected source's words
-  assert.match(html, /<span class="aqi-pill" title="Calculated from the particles"><i style="background: #2e9e44"><\/i>Good<\/span>/);
+  assert.match(html, /<span class="aqi-pill" title="Calculated from the particles"><i style="background: #00e400"><\/i>Good<\/span>/);
   assert.doesNotMatch(html, /AQI 29/);
   // three tiles: the value with its unit under it, the name, min · max
   assert.match(html, /<b>21\.4<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Temperature<\/span><\/span><span class="stile-range">min 20\.8 · max 22\.1<\/span>/);
@@ -281,9 +281,11 @@ test("a room's card: its tiles, both modes with Off, the target, no device list"
   for (const mode of ["off", "manual", "quiet", "normal", "fast"])
     assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
   assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
-  assert.match(html, /Air quality · <i class="gd-dot" style="background: #2e9e44" title="Calculated from the particles"><\/i> Good/);
-  // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier in Sleep (half a bar), never above 2
-  assert.match(html, /aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
+  assert.match(html, /Air quality · <i class="gd-dot" style="background: #00e400" title="Calculated from the particles"><\/i> Good/);
+  // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier from its lowest, never above 2
+  assert.match(html, /aria-label="Speed 1 of 4, Quiet up to 2"><i class="f"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
+  // no level picker outside Manual
+  assert.doesNotMatch(html, /data-action="room-level"/);
   // the modes and the level only: no line of what and why under them
   assert.doesNotMatch(html, /rc-why"><span class="pill/);
   assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
@@ -292,6 +294,38 @@ test("a room's card: its tiles, both modes with Off, the target, no device list"
   assert.match(html, /aria-label="Level 3 of 4"/);
   assert.doesNotMatch(html, /gc-member/);
   assert.match(html, /<div class="gc-foot"><button class="btn text" data-action="navigate" data-path="\/room-climate\/rooms\/r1\/edit">Edit<\/button>/);
+});
+
+test("Manual: a Speed and a Mist picker, 1-4, one level for the room's purifiers or humidifiers", async () => {
+  const [p, root] = renderer("");
+  const room = p._rooms.rooms[0];
+  const saved = [];
+  p._hass.callWS = async (msg) => saved.push(msg);
+  p._rooms.rooms = [{ ...room, aq_mode: "manual", manual_level: 2, hum_mode: "manual", hum_manual_level: null, state: { ...room.state, level: 2 } }];
+  p._render();
+  let html = root.innerHTML;
+  assert.match(html, /<span class="muted">Speed<\/span><div class="segs" role="group" aria-label="Purifier speed for Living room">/);
+  assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-level" data-id="r1" data-field="manual_level" data-value="2">2<\/button>/);
+  assert.equal((html.match(/data-field="manual_level"/g) || []).length, 4);
+  // the humidifiers' picker where Auto has its target; none picked yet: hands off
+  assert.match(html, /<span class="muted">Mist<\/span>/);
+  assert.doesNotMatch(html, /data-field="hum_manual_level"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-field="hum_manual_level"/);
+  assert.doesNotMatch(html, /Target 50 %/);
+  assert.match(p._aqPill(p._rooms.rooms[0]), /Manual · speed 2/);
+  assert.match(p._aqReason(p._rooms.rooms[0]), /All purifiers at level 2/);
+  assert.match(p._humPill(p._rooms.rooms[0]), /Manual · hands off/);
+  // a pick saves the room with its level
+  await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "room-level", id: "r1", field: "hum_manual_level", value: "3" } } : null) } });
+  assert.equal(saved.at(-1).type, "room_climate/rooms/save");
+  assert.equal(saved.at(-1).room.hum_manual_level, 3);
+  assert.equal(saved.at(-1).room.manual_level, 2);
+  assert.match(p._humPill({ ...p._rooms.rooms[0], hum_manual_level: 3 }), /Manual · mist 3/);
+  // on/off humidifiers only: no Mist picker
+  p._rooms.rooms = [{ ...p._rooms.rooms[0], humidifiers: ["switch.mist_plug"] }];
+  p._render();
+  html = root.innerHTML;
+  assert.doesNotMatch(html, /<span class="muted">Mist<\/span>/);
+  assert.match(html, /<span class="muted">Speed<\/span>/);
 });
 
 test("Room AQI from the AQI index: the page's bar, its word, the badge and the history's band follow it", () => {
@@ -318,13 +352,15 @@ test("Room AQI from the AQI index: the page's bar, its word, the badge and the h
   assert.deepEqual([band.title, band.entity, band.scale], ["Room AQI", ROOM.entities.air_quality, "index"]);
   assert.equal(p._bandWord(band, p._bandLevel(band, "4")), "Poor");
   assert.equal(p._bandWord(band, p._bandLevel(band, "1")), "Good");
-  // calculated: the EPA's five, its worst for hazardous
-  const calc = { ...ROOM, state: { ...ROOM.state, air_quality: 4 } };
-  assert.match(p._roomAqiBadge(calc), /<i style="background: #b3171a"><\/i>Very unhealthy<\/span>/);
+  // calculated: the EPA's first four, Unhealthy for worse; a 4 from before 0.5 too
+  const calc = { ...ROOM, state: { ...ROOM.state, air_quality: 3 } };
+  assert.match(p._roomAqiBadge(calc), /<i style="background: #ff0000"><\/i>Unhealthy<\/span>/);
   p._detailRoom = () => calc;
   const epa = p._historySeries().find((x) => x.band);
   assert.deepEqual([epa.entity, epa.scale], [ROOM.entities.air_quality, "epa"]);
-  assert.equal(p._bandWord(epa, p._bandLevel(epa, "4")), "Very unhealthy");
+  assert.match(p._legendChip(epa), /<span class="sw band epa"><\/span>/);
+  assert.equal(p._bandWord(epa, p._bandLevel(epa, "3")), "Unhealthy");
+  assert.equal(p._bandWord(epa, p._bandLevel(epa, "4")), "Unhealthy");
   assert.equal(p._bandWord(epa, p._bandLevel(epa, "2")), "Unhealthy for sensitive groups");
 });
 
@@ -400,11 +436,11 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   assert.match(html, /Humidifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 3 of 4">/);
   assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
   // what the air is like, and apart from it what the purifiers do
-  // the bar and its word: the room's AQI (calculated here), in its five levels
-  assert.match(html, /aria-label="Room AQI Good, 1 of 5" title="Calculated from the particles \(Room AQI from, in the editor\)"><i class="" style="background: #2e9e44"><\/i><i class="dim" style="background: #e2c22a"><\/i>/);
+  // the bar and its word: the room's AQI (calculated here), in its four levels
+  assert.match(html, /aria-label="Room AQI Good, 1 of 4" title="Calculated from the particles \(Room AQI from, in the editor\)"><i class="" style="background: #00e400"><\/i><i class="dim" style="background: #ffff00"><\/i><i class="dim" style="background: #ff7e00"><\/i><i class="dim" style="background: #ff0000"><\/i><\/span>/);
   assert.match(html, /<span class="rt-src" title="Calculated from the particles \(Room AQI from, in the editor\)">Room AQI · calculated<\/span>/);
-  assert.match(html, /<span class="rt-word"><i class="gd-dot" style="background: #2e9e44"><\/i>Good<\/span>/);
-  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Sleep, Quiet up to 2"><i class="half"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
+  assert.match(html, /<span class="rt-word"><i class="gd-dot" style="background: #00e400"><\/i>Good<\/span>/);
+  assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Speed 1 of 4, Quiet up to 2"><i class="f"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
   assert.match(html, /data-action="room-aq" data-id="r1" data-value="fast"/);
   // the history in two charts, each with its readings; the target in Auto
   assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
@@ -491,14 +527,17 @@ test("the editor: devices, sensors, the purifiers' and the humidifiers' settings
   assert.match(html, /Air quality from/);
   // the air picks the level, the same in every profile; the profile sets the top speed
   // in the words of the room's AQI (calculated here)
-  assert.match(html, /<div class="lmaps"><span class="lmap"><i style="background: #2e9e44"><\/i>Good → level 1<\/span>/);
-  assert.match(html, /<span class="lmap"><i style="background: #b3171a"><\/i>Very unhealthy → level 5<\/span><\/div>/);
-  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="hint">Up to two speeds below each purifier&#39;s highest, from Sleep<\/span>/);
-  // Quiet: up to two speeds below the highest, from Sleep; the top from bad air (level 4)
-  assert.match(html, /<div class="cur">Sleep<\/div><div class="">1<\/div><div class="">1<\/div><div class="">2<\/div><div class="">2<\/div><div class="gl"><span class="mem-name">Living purifier/);
+  assert.match(html, /<div class="lmaps"><span class="lmap"><i style="background: #00e400"><\/i>Good → level 1<\/span>/);
+  assert.match(html, /<span class="lmap"><i style="background: #ff0000"><\/i>Unhealthy → level 4<\/span><\/div>/);
+  assert.doesNotMatch(html, /level 5/);
+  assert.match(html, /<span class="pf-name">Quiet<\/span><span class="hint">Up to two speeds below each purifier&#39;s highest, not below Sleep<\/span>/);
+  // four levels; Quiet: from the lowest up to two speeds below the highest (level 4)
+  assert.match(html, /The room works in 4 levels/);
+  assert.match(html, /<div class="gh lvh">Level 4<\/div><div class="gl">/);
+  assert.match(html, /<div class="cur">1<\/div><div class="">2<\/div><div class="">2<\/div><div class="">2<\/div><div class="gl"><span class="mem-name">Living purifier/);
   assert.match(html, /Now: level 1</);
   // one Room AQI, in its source's words (calculated here)
-  assert.match(html, /<div class="now-row"><span>Room AQI<\/span><b><i class="gd-dot" style="background: #2e9e44"><\/i> Good<\/b>/);
+  assert.match(html, /<div class="now-row"><span>Room AQI<\/span><b><i class="gd-dot" style="background: #00e400"><\/i> Good<\/b>/);
   assert.equal((html.match(/<span>Room AQI<\/span>/g) || []).length, 1);
   assert.doesNotMatch(html, /<span>Air quality<\/span><b>/);
   // the preview: a line per sensor type, how its sensors combine
@@ -527,13 +566,13 @@ test("the editor's sensors: a card for the climate and one for the air, each typ
   let html = root.innerHTML;
   // PM2.5 under Particles: its air quality's dot, the value above its unit
   assert.match(html, /<div class="pgh-t">Particles<\/div>/);
-  assert.match(html, /<span class="nv below"><span class="nvv"><i class="gd-dot" style="background: #e2c22a" title="Moderate"><\/i><b>20<\/b><\/span><span class="nu">µg\/m³<\/span><\/span>/);
+  assert.match(html, /<span class="nv below"><span class="nvv"><i class="gd-dot" style="background: #ffff00" title="Moderate"><\/i><b>20<\/b><\/span><span class="nu">µg\/m³<\/span><\/span>/);
   assert.match(html, /PM10<div class="hint">µg\/m³<\/div><\/div>\s*<div class="stype-chips"><span class="hint">None: this type is not used<\/span>/);
   // CO2 in its band, shown only
   assert.match(html, /<i class="gd-dot q2" title="Moderate"><\/i><b>1200<\/b><\/span><span class="nu">ppm · Moderate<\/span>/);
   // the room's AQI from PM2.5, as its category; the room's AQI here
   assert.match(html, /Room AQI<div class="hint">calculated<\/div><span class="tag sug">Room AQI<\/span>/);
-  assert.match(html, /<span class="nv below word"><span class="nvv"><i class="gd-dot" style="background: #e2c22a"><\/i><b>Moderate<\/b>/);
+  assert.match(html, /<span class="nv below word"><span class="nvv"><i class="gd-dot" style="background: #ffff00"><\/i><b>Moderate<\/b>/);
   // a card's Add sensor offers its types only
   p._hass.states["sensor.hall_pm10"] = { entity_id: "sensor.hall_pm10", state: "30", attributes: { device_class: "pm10", unit_of_measurement: "µg/m³", friendly_name: "Hall PM10" } };
   click({ action: "ed-add-toggle", menu: "sensor", group: "climate" });

@@ -164,7 +164,7 @@ VOC_DEVICE_CLASSES = {
 
 
 class RoomLevelSensor(RoomEntity, SensorEntity):
-    """A room's level: 1-5, or 0 while it lets go (no sensor value, Manual, off).
+    """A room's level: 1-4, or 0 while it lets go (no sensor value, Manual, off).
 
     What the purifiers do: the profile's level for the air quality.
     """
@@ -201,9 +201,11 @@ class RoomLevelSensor(RoomEntity, SensorEntity):
 
 
 class RoomAirQualitySensor(RoomEntity, SensorEntity):
-    """A room's air quality, 0-4: its worst sensor type on the room's thresholds.
+    """A room's air quality, 0-3: its worst sensor type on the room's thresholds.
 
-    0 very good, 1 good, 2 moderate, 3 bad, 4 hazardous.
+    In the words of the room's AQI source: 0 good, 1 moderate, 2 unhealthy for
+    sensitive groups, 3 unhealthy (calculated); or very good, good, moderate,
+    poor (the AQI index).
 
     Unlike the level, no hold time, no rising-fast jump and no profile, and it
     reads the same in Manual or with the room off.
@@ -221,7 +223,7 @@ class RoomAirQualitySensor(RoomEntity, SensorEntity):
 
     @property
     def native_value(self) -> int | None:
-        """0-4; unknown while no sensor has a number."""
+        """0-3; unknown while no sensor has a number."""
         return self.room_state["air_quality"] if self.room is not None else None
 
     @property

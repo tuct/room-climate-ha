@@ -155,7 +155,7 @@ const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || St
 // dashed as drawn, a strip for a band
 const swatchClass = (s) =>
   s.band
-    ? `sw band${s.heat ? " heat" : ""}${s.binary ? ` b-${s.binary}` : ""}`
+    ? `sw band${s.heat ? " heat" : ""}${s.binary ? ` b-${s.binary}` : ""}${s.scale === "epa" ? " epa" : ""}`
     : `sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${
         (s.dashed ?? s.axis === "right") ? " dashed" : " solid"
       }`;
@@ -345,10 +345,11 @@ const HISTORY_GROUPS = [
   ["climate", "Temperature and humidity"],
 ];
 
-// the air quality, 0 (very good) to 4 (hazardous): what the air is like, and
-// nothing else (the room's level, 1-5, is what its purifiers do about it)
+// a level 0 (very good) to 4 in five words: CO2's bands and the like. The
+// room's air quality, 0-3, takes its AQI source's words (AQI_SCALES); the
+// room's level, 1-4, is what its purifiers do about it
 const AIR_WORDS = ["Very good", "Good", "Moderate", "Bad", "Hazardous"];
-const AIR_QUALITIES = [0, 1, 2, 3, 4];
+const AIR_QUALITIES = [0, 1, 2, 3];
 const airWord = (q) => (q == null ? "" : AIR_WORDS[q] || "");
 // a purifier's own AQI level, 1 (very good) to 4 (poor), is air quality 0-3
 const aqiLevel = (value) => {
@@ -385,8 +386,8 @@ const BINARY_TYPES = ["window", "door", "presence"];
 // windows and doors: any contact can be added as either
 const CONTACT_TYPES = ["window", "door"];
 const ROOM_SENSOR_TYPES = [...SENSOR_TYPES, ...BINARY_TYPES];
-// the PM types have thresholds (where good, moderate, bad and hazardous air
-// start); a purifier's AQI level is its air quality
+// the PM types have thresholds (where moderate, unhealthy for sensitive groups
+// and unhealthy air start); a purifier's AQI level is its air quality
 const THRESHOLD_TYPES = ["pm1", "pm25", "pm10"];
 const ROOM_DEFAULTS = {
   name: "",
@@ -396,7 +397,7 @@ const ROOM_DEFAULTS = {
   sensors: [],
   removed_sensors: [],
   combine: Object.fromEntries(SENSOR_TYPES.map((t) => [t, AIR_TYPES.includes(t) ? "max" : "avg"])),
-  thresholds: { pm1: [12, 35, 55, 125], pm25: [12, 35, 55, 125], pm10: [55, 155, 255, 355] },
+  thresholds: { pm1: [12, 35, 55], pm25: [12, 35, 55], pm10: [55, 155, 255] },
   levels_from: "thresholds",
   aqi_from: "calculated",
   rise: { enabled: true, pm25: 20, window_min: 5 },
@@ -423,9 +424,9 @@ const ROOM_DEFAULTS = {
   ac_units: [],
 };
 const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
-// the room's level: what its purifiers do, 1 (lowest) to 5 (highest)
-const ROOM_LEVELS = [1, 2, 3, 4, 5];
-const MAX_LEVEL = 5;
+// the room's level: what its purifiers do, 1 (lowest) to 4 (the profile's top)
+const ROOM_LEVELS = [1, 2, 3, 4];
+const MAX_LEVEL = 4;
 // the parts that scroll on their own, kept where they were across a render
 const SCROLLERS = ".sp-list, .menu, .log pre, .tbl-scroll";
 // how long such a part is still before the page renders again
@@ -569,7 +570,7 @@ const AQ_WORDS = { off: "Off", manual: "Manual", quiet: "Quiet", normal: "Normal
 // how many speeds below a purifier's highest each profile tops out (as rooms_logic.PROFILE_DROP)
 const PROFILE_DROP = { quiet: 2, normal: 1 };
 const PROFILE_TOPS = {
-  quiet: "Up to two speeds below each purifier's highest, from Sleep",
+  quiet: "Up to two speeds below each purifier's highest, not below Sleep",
   normal: "Up to one speed below each purifier's highest",
   fast: "Up to each purifier's highest",
 };
@@ -577,27 +578,25 @@ const LEVELS_FROM = [
   ["thresholds", "Own thresholds"],
   ["aqi", "US AQI"],
 ];
-const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5, 125.5], pm10: [55, 155, 255, 355] };
-// the room's AQI (US EPA): its categories, with their colours and widths on 0-500
+const AQI_THRESHOLDS = { pm25: [9.1, 35.5, 55.5], pm10: [55, 155, 255] };
+// the room's AQI (US EPA) in four levels, with the EPA's colours: 0-50, 51-100,
+// 101-150 and 151 up (Very unhealthy and Hazardous count as Unhealthy)
 const AQI_CATEGORIES = {
-  good: { label: "Good", color: "#2e9e44", span: 50 },
-  moderate: { label: "Moderate", color: "#e2c22a", span: 50 },
-  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#f59a23", span: 50 },
-  unhealthy: { label: "Unhealthy", color: "#e2402b", span: 50 },
-  very_unhealthy: { label: "Very unhealthy", color: "#b3171a", span: 100 },
-  hazardous: { label: "Hazardous", color: "#7f0f12", span: 200 },
+  good: { label: "Good", color: "#00e400" },
+  moderate: { label: "Moderate", color: "#ffff00" },
+  unhealthy_sensitive: { label: "Unhealthy for sensitive groups", color: "#ff7e00" },
+  unhealthy: { label: "Unhealthy", color: "#ff0000" },
 };
 const POLLUTANTS = { pm25: "PM2.5", pm10: "PM10" };
-// the calculated AQI in five levels: worse than very unhealthy shows as it
-const EPA_LEVELS = ["good", "moderate", "unhealthy_sensitive", "unhealthy", "very_unhealthy"];
+const EPA_LEVELS = ["good", "moderate", "unhealthy_sensitive", "unhealthy"];
 const epaLevel = (category) => {
-  const i = EPA_LEVELS.indexOf(category === "hazardous" ? "very_unhealthy" : category);
+  const i = EPA_LEVELS.indexOf(category === "very_unhealthy" || category === "hazardous" ? "unhealthy" : category);
   return i < 0 ? null : i;
 };
-// a category as it shows: its word and colour, hazardous as very unhealthy
+// a category as it shows: its word and colour, worse than unhealthy as it
 const epaCat = (category) => AQI_CATEGORIES[EPA_LEVELS[epaLevel(category) ?? 0]];
-// a room's air quality (0-4) as its AQI source names it: the calculated
-// AQI's five levels, or the AQI index's four (its worst for 4)
+// a room's air quality (0-3) as its AQI source names it: the calculated
+// AQI's four levels, or the AQI index's four
 const AQI_SCALES = {
   calculated: { words: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].label), colors: EPA_LEVELS.map((k) => AQI_CATEGORIES[k].color) },
   index: { words: INDEX_WORDS, colors: INDEX_WORDS.map((_, i) => `var(--lv-q${indexQ(i)})`) },
@@ -634,18 +633,18 @@ const memberLadder = (p) => [
   ...(p?.sleep ? ["sleep"] : []),
   ...Array.from({ length: Math.max(1, p?.speeds || 4) }, (_, i) => i + 1),
 ];
-// a device's lowest and highest step as the room uses them: Sleep without the
-// preset is speed 1, a speed above its fastest is its fastest; a profile tops
-// out `drop` speeds lower (never below 1); Quiet starts at Sleep where the
-// device has it
-const memberRange = (p, rng, { quiet = false, drop = 0 } = {}) => {
+// a device's lowest and highest step as the room uses them (as
+// rooms_logic._member_steps): Sleep without the preset is speed 1, a speed
+// above its fastest is its fastest; a profile tops out `drop` speeds lower,
+// never below Sleep (or speed 1 without it); the lowest never above the top
+const memberRange = (p, rng, { drop = 0 } = {}) => {
   const ladder = memberLadder(p);
   const top = ladder[ladder.length - 1];
-  const high = Math.max(1, Math.min(rng?.highest || top, top) - drop);
+  const t = Math.min(rng?.highest || top, top) - drop;
+  const high = t >= 1 ? t : p?.sleep ? "sleep" : 1;
   let low = rng?.lowest ?? 1;
   if (low === "sleep" && !p?.sleep) low = 1;
-  if (quiet && p?.sleep && typeof low === "number") low = "sleep";
-  if (typeof low === "number") low = Math.min(low, high);
+  if (!ladder.includes(low) || ladder.indexOf(low) > ladder.indexOf(high)) low = high;
   return { ladder, low, high };
 };
 // a step's speed, doubled: Off 0, Sleep 1 (speed 0.5), speed n 2n
@@ -653,30 +652,21 @@ const stepValue = (s) => (s === "off" ? 0 : s === "sleep" ? 1 : 2 * s);
 // a humidifier's mist step for a humidity level 1-4 (as rooms_logic.member_step):
 // lowest at 1, highest at the last; up to as many steps as levels one per
 // level, the rest at the highest. More steps spread evenly by speed, rounded up
-const memberStep = (level, p, rng, levels) => {
+const memberStep = (level, p, rng, levels, drop = 0) => {
   if (level <= 0) return null;
-  const { ladder, low, high } = memberRange(p, rng);
+  const { ladder, low, high } = memberRange(p, rng, { drop });
   const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
-  const i = Math.min(level, levels) - 1;
+  const i = Math.min(Math.max(level, 1), levels) - 1;
   if (steps.length <= levels) return steps[Math.min(i, steps.length - 1)];
   const v0 = stepValue(steps[0]);
   const gaps = levels - 1;
   const target = v0 * gaps + i * (stepValue(steps[steps.length - 1]) - v0);
   return steps.find((s) => stepValue(s) * gaps >= target);
 };
-// a purifier's step for a room level 1-5 in a profile (as rooms_logic.purifier_step):
-// the lowest at level 1, the profile's top at 4 and 5 (bad and hazardous air),
-// level 2 at least one step above the lowest, 2 and 3 spread evenly between
-const purifierStep = (level, p, rng, mode) => {
-  if (level <= 0) return null;
-  const { ladder, low, high } = memberRange(p, rng, { quiet: mode === "quiet", drop: PROFILE_DROP[mode] || 0 });
-  const steps = ladder.slice(ladder.indexOf(low), ladder.indexOf(high) + 1);
-  const i = Math.min(level, MAX_LEVEL) - 1;
-  const top = MAX_LEVEL - 2;
-  if (i === 0) return steps[0];
-  if (i >= top) return steps[steps.length - 1];
-  return steps[Math.min(steps.length - 1, Math.max(1, Math.round((i * (steps.length - 1)) / top)))];
-};
+// a purifier's step for a room level 1-4 in a profile (as rooms_logic.purifier_step):
+// the lowest at level 1, the profile's top at 4 (Fast the highest, Normal one
+// speed below, Quiet two below), 2 and 3 spread between as a humidifier's mist
+const purifierStep = (level, p, rng, mode) => memberStep(level, p, rng, MAX_LEVEL, PROFILE_DROP[mode] || 0);
 // a data-value attribute: true / false, a number, or text
 const parseValue = (text) =>
   text === "true" ? true : text === "false" ? false : /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : text;
@@ -1199,6 +1189,10 @@ class RoomClimatePanel extends HTMLElement {
       }
       case "room-target":
         await this._setRoom(target.dataset.id, "hum_target", Number(target.dataset.value));
+        break;
+      // Manual's level: one for all the room's purifiers, or its humidifiers
+      case "room-level":
+        await this._setRoom(target.dataset.id, target.dataset.field, Number(target.dataset.value));
         break;
       case "sug-dismiss":
         await this._dismissArea(target.dataset.area);
@@ -2564,7 +2558,8 @@ class RoomClimatePanel extends HTMLElement {
     const rng = ranges?.[p.entity_id] || {};
     const count = Math.max(1, p.speeds || 4);
     const profile = PROFILE_TOPS[mode] ? mode : "fast";
-    const { high } = memberRange(p, rng, { drop: PROFILE_DROP[profile] || 0 });
+    const range = memberRange(p, rng, { drop: PROFILE_DROP[profile] || 0 });
+    const high = typeof range.high === "number" ? range.high : 0;
     const step = mode === "off" || !level ? null : purifierStep(level, p, rng, profile);
     const speed = typeof step === "number" ? step : 0;
     const bars = Array.from(
@@ -2663,7 +2658,9 @@ class RoomClimatePanel extends HTMLElement {
       mode === "off"
         ? ["paused", "Off · purifiers off"]
         : mode === "manual"
-          ? ["paused", "Manual · hands off"]
+          ? r.manual_level
+            ? ["act", `Manual · speed ${r.manual_level}`]
+            : ["paused", "Manual · hands off"]
           : st.status === "override"
             ? ["act", `Level ${level} of ${MAX_LEVEL} · set on the fan`]
             : level > 0
@@ -2678,7 +2675,10 @@ class RoomClimatePanel extends HTMLElement {
     const st = r.state || {};
     const mode = this._aqMode(r);
     if (mode === "off") return "";
-    if (mode === "manual") return "Each purifier runs as you set it";
+    if (mode === "manual")
+      return r.manual_level
+        ? `All purifiers at level ${r.manual_level}, each on its own speed for it`
+        : "Each purifier runs as you set it";
     if ((st.level || 0) > 0) return st.reason || "";
     if (st.status === "no_sensors")
       return r.sensors.some((s) => AIR_TYPES.includes(s.type))
@@ -2695,7 +2695,9 @@ class RoomClimatePanel extends HTMLElement {
       mode === "off"
         ? ["paused", "Off · humidifiers off"]
         : mode === "manual"
-          ? ["paused", "Manual · hands off"]
+          ? r.hum_manual_level
+            ? ["act", `Manual · mist ${r.hum_manual_level}`]
+            : ["paused", "Manual · hands off"]
           : level > 0
             ? ["act", `Humidifying · level ${level} of 4`]
             : h.status === "no_sensors"
@@ -2708,7 +2710,10 @@ class RoomClimatePanel extends HTMLElement {
     const h = r.state?.humidity || {};
     const mode = this._humMode(r);
     if (mode === "off") return "";
-    if (mode === "manual") return "Each humidifier runs as you set it";
+    if (mode === "manual")
+      return r.hum_manual_level
+        ? `All humidifiers at level ${r.hum_manual_level}, each on its own mist for it`
+        : "Each humidifier runs as you set it";
     return h.reason || "";
   }
 
@@ -2777,6 +2782,35 @@ class RoomClimatePanel extends HTMLElement {
           r.id,
         )}" data-value="${k}">${l}</button>`,
     ).join("")}</div>`;
+  }
+
+  // Manual's level, 1-4, for all the room's purifiers (Speed) or humidifiers
+  // (Mist); each turns it into its own step (the editor's Speeds and Mist
+  // levels). None picked: hands off. Not for on/off humidifiers only.
+  _levelPicker(r, field, label) {
+    const value = r[field] || 0;
+    const what = field === "manual_level" ? "Purifier speed" : "Mist level";
+    return `<div class="lvl-pick"><span class="muted">${label}</span><div class="segs" role="group" aria-label="${esc(
+      `${what} for ${r.name}`,
+    )}">${ROOM_LEVELS.map(
+      (l) =>
+        `<button class="seg sm${l === value ? " on" : ""}" aria-pressed="${l === value}" data-action="room-level" data-id="${esc(
+          r.id,
+        )}" data-field="${field}" data-value="${l}">${l}</button>`,
+    ).join("")}</div></div>`;
+  }
+
+  _aqPicker(r) {
+    return this._aqMode(r) === "manual" && r.purifiers.length ? this._levelPicker(r, "manual_level", "Speed") : "";
+  }
+
+  // the humidifiers' picker beside the mode, where Auto has its target
+  _humControl(r) {
+    const mode = this._humMode(r);
+    if (mode === "auto") return this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`);
+    if (mode === "manual" && (r.humidifiers || []).some((h) => this._humidifierInfo(h)))
+      return this._levelPicker(r, "hum_manual_level", "Mist");
+    return "";
   }
 
   // the humidity target: − Target 50 % + (Auto only)
@@ -2900,7 +2934,7 @@ class RoomClimatePanel extends HTMLElement {
     return hasCalc || !hasIndex ? "calculated" : "index";
   }
 
-  // the room's AQI: its air quality (0-4, what its purifiers run on) in its
+  // the room's AQI: its air quality (0-3, what its purifiers run on) in its
   // source's words and colours, everywhere it is shown
   _roomAqi(r) {
     const st = r.state || {};
@@ -2957,15 +2991,14 @@ class RoomClimatePanel extends HTMLElement {
       ? `<div class="rc-sec">
           <div class="rc-sh"><span>Air quality${this._roomAqiWord(r) ? ` · ${this._roomAqiWord(r)}` : ""}</span>${this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds)}</div>
           ${this._aqSegs(r, true)}
+          ${this._aqPicker(r)}
         </div>`
       : "";
     const hum = st.humidity || {};
     const humidity = humidifiers.length
       ? `<div class="rc-sec rc-line">
           <div class="rc-sh"><span>Humidity</span>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
-          <div class="rc-row">${this._humSegs(r, true)}${
-            this._humMode(r) === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${id}"`) : ""
-          }</div>
+          <div class="rc-row">${this._humSegs(r, true)}${this._humControl(r)}</div>
         </div>`
       : "";
     const heat = st.heating;
@@ -3153,7 +3186,7 @@ class RoomClimatePanel extends HTMLElement {
           )
         : row("water", "hum", "Sensors", esc(from("humidity")));
       const ctl = humidifiers.length
-        ? `${this._humSegs(r, true)}${mode === "auto" ? this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`) : ""}`
+        ? `${this._humSegs(r, true)}${this._humControl(r)}`
         : "";
       cards.push(card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl));
     }
@@ -3161,7 +3194,7 @@ class RoomClimatePanel extends HTMLElement {
     const quality = st.air_quality;
     if (r.purifiers.length || quality != null) {
       // the room's AQI (Room AQI from): a segment per level of its source,
-      // lit up to it, and its word; without one, the air quality (0-4)
+      // lit up to it, and its word; without one, the air quality (0-3)
       const a = this._roomAqi(r);
       const colors = AQI_SCALES[this._aqiSourceOf(r)].colors;
       const segs = colors
@@ -3192,7 +3225,7 @@ class RoomClimatePanel extends HTMLElement {
             pmBox,
           )
         : row("purifier", "air", "Sensors", "No purifier in this room", "", pmBox);
-      cards.push(card("Air quality", value, body, r.purifiers.length ? this._aqSegs(r, true) : ""));
+      cards.push(card("Air quality", value, body, r.purifiers.length ? `${this._aqSegs(r, true)}${this._aqPicker(r)}` : ""));
     }
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
   }
@@ -4419,7 +4452,9 @@ class RoomClimatePanel extends HTMLElement {
       mode === "off"
         ? "Off: the purifiers are turned off"
         : mode === "manual"
-          ? "Manual: each purifier runs as you set it"
+          ? d.manual_level
+            ? `Manual: every purifier at level ${d.manual_level}, up to its highest`
+            : "Manual: each purifier runs as you set it"
           : `${AQ_WORDS[mode]}: the sensors pick the level. ${PROFILE_TOPS[mode]}`;
     const head = `<div class="grp">
       <h2><span class="gi">${icon("purifier")}</span>Air purifiers</h2>
@@ -4428,7 +4463,7 @@ class RoomClimatePanel extends HTMLElement {
 
     // Speeds: each purifier's lowest and highest step, and its step per level
     const ranges = d.member_speeds || {};
-    const now = d.enabled && !handsOff && e.preview ? e.preview.level || 0 : 0;
+    const now = mode === "manual" ? d.manual_level || 0 : d.enabled && !handsOff && e.preview ? e.preview.level || 0 : 0;
     const mapRows = members
       .map((p) => {
         const rng = ranges[p.entity_id] || {};
@@ -4458,7 +4493,7 @@ class RoomClimatePanel extends HTMLElement {
       <div class="tbl-scroll"><div class="grid-tbl speeds" style="--cols:${ROOM_LEVELS.length + 2}"><div class="gh gl">Purifier</div><div class="gh">Lowest</div><div class="gh">Highest</div>${ROOM_LEVELS.map(
         (l) => `<div class="gh lvh${l === now ? " cur" : ""}">Level ${l}</div>`,
       ).join("")}${mapRows}</div></div>
-      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed. The profile sets the top: Fast runs up to the highest, Normal one speed below, Quiet two below and from Sleep. Each reaches its top on bad air (level 4); the levels below are spread between. The table shows ${esc(AQ_WORDS[PROFILE_TOPS[mode] ? mode : "fast"])}.</div>
+      <div class="hint pad">Pick what each purifier runs at on level 1 (Off, Sleep or a speed) and its highest speed. Level 4 is the profile's top: Fast runs up to the highest, Normal one speed below, Quiet two below but not below Sleep; levels 2 and 3 are spread between. Manual runs up to the highest, as Fast. The table shows ${esc(AQ_WORDS[PROFILE_TOPS[mode] ? mode : "fast"])}.</div>
     </div>`;
 
     // When to step in: the room's thresholds or the AQI's, and the profiles,
@@ -4514,7 +4549,7 @@ class RoomClimatePanel extends HTMLElement {
       ${this._setting(
         "Air quality from",
         aqi
-          ? "The US AQI's categories (EPA 2024), worse than Very unhealthy counting as it"
+          ? "The US AQI's categories (EPA 2024), Very unhealthy and Hazardous counting as Unhealthy"
           : "The room's own thresholds, below",
         this._edSegs("levels_from", LEVELS_FROM, d.levels_from || "thresholds", "Air quality from"),
       )}
@@ -4571,7 +4606,9 @@ class RoomClimatePanel extends HTMLElement {
       mode === "off"
         ? "Off: the humidifiers are turned off"
         : mode === "manual"
-          ? "Manual: each humidifier runs as you set it"
+          ? d.hum_manual_level
+            ? `Manual: every humidifier at level ${d.hum_manual_level}`
+            : "Manual: each humidifier runs as you set it"
           : "Auto: the room's humidity picks the level";
     const head = `<div class="grp h">
       <h2><span class="gi">${icon("water")}</span>Humidifiers</h2>
@@ -4586,7 +4623,7 @@ class RoomClimatePanel extends HTMLElement {
 
     // Mist levels: each Levoit humidifier's lowest and highest mist, warm mist per level
     const ph = e.preview?.humidity;
-    const now = !handsOff && ph ? ph.level || 0 : 0;
+    const now = mode === "manual" ? d.hum_manual_level || 0 : !handsOff && ph ? ph.level || 0 : 0;
     const rows = units
       .map((h) => {
         const p = this._humidifierInfo(h);
@@ -6661,7 +6698,7 @@ class RoomClimatePanel extends HTMLElement {
         entity: entities[s.key],
       }));
       // the band is the room's AQI from its source (Room AQI from): the
-      // calculated AQI or the AQI index; else the air quality (0-4). Never
+      // calculated AQI or the AQI index; else the air quality (0-3). Never
       // the level the purifiers ran at.
       if (entities.air_quality)
         series.push({
@@ -6707,15 +6744,15 @@ class RoomClimatePanel extends HTMLElement {
     return series;
   }
 
-  // the band's level of a reading: the room's air quality (0-4; 0-3 in the
-  // AQI index's words), a purifier's 1-4 level or its 0-500 index's (0-3)
+  // the band's level of a reading: the room's air quality (0-3; a 4 from
+  // before 0.5 is unhealthy), a purifier's 1-4 level or its 0-500 index's (0-3)
   _bandLevel(s, value) {
     if (s.heat) return HEAT_BANDS.includes(value) ? value : null;
     if (s.binary) return value === "on" || value === "off" ? value : null;
     if (s.quality) {
       const q = Math.round(Number(value));
       if (!Number.isFinite(q) || q < 0 || q > 4) return null;
-      return s.scale === "index" ? Math.min(q, 3) : q;
+      return Math.min(q, 3);
     }
     return s.fromIndex ? aqiIndexLevel(value) : aqiLevel(value);
   }
@@ -7609,13 +7646,15 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
 .sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, var(--lv-idle) 50%); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
-  background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
+  background: linear-gradient(90deg, var(--lv-q0) 25%, var(--lv-q1) 25% 50%, var(--lv-q2) 50% 75%, var(--lv-q4) 75%); }
+.sw.band.epa { background: linear-gradient(90deg, #00e400 25%, #ffff00 25% 50%, #ff7e00 50% 75%, #ff0000 75%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
 .hist-band .q0 { fill: var(--lv-q0); } .hist-band .q1 { fill: var(--lv-q1); }
 .hist-band .q2 { fill: var(--lv-q2); } .hist-band .q3 { fill: var(--lv-q3); }
 .hist-band .q4 { fill: var(--lv-q4); }
-.hist-band .e0 { fill: #2e9e44; } .hist-band .e1 { fill: #e2c22a; } .hist-band .e2 { fill: #f59a23; }
-.hist-band .e3 { fill: #e2402b; } .hist-band .e4 { fill: #b3171a; }
+/* the calculated AQI in its four levels, the EPA's colours */
+.hist-band .e0 { fill: #00e400; } .hist-band .e1 { fill: #ffff00; } .hist-band .e2 { fill: #ff7e00; }
+.hist-band .e3 { fill: #ff0000; }
 .hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
 .hist-band .h-idle { fill: var(--lv-idle); }
 .hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
@@ -7738,6 +7777,10 @@ details.section[open] > summary { padding-bottom: 8px; }
 .rc-sh h2 { margin: 0; }
 .rc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .rc-row .stepper .val { min-width: 96px; }
+/* Manual's level: Speed or Mist, 1-4 */
+.lvl-pick { display: inline-flex; align-items: center; gap: 12px; font-size: 13px; }
+.lvl-pick .seg { min-width: 36px; }
+.rt-ctl .lvl-pick { flex: 1 1 100%; }
 .rc-why { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--secondary-text-color); }
 .grp { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 24px 0 12px; }
 .grp h2 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 18px; font-weight: 500; }
