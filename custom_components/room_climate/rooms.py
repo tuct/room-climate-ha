@@ -16,7 +16,7 @@ humidifier through its fan (Off, or Manual at a mist level) and its warm
 mist, any other unit (a switch, a humidifier entity) on or off. A unit whose
 tank is empty is skipped; a change by hand pauses the room for that unit.
 
-Window and presence sensors are followed and shown (the room's state, its
+Window, door and presence sensors are followed and shown (the room's state, its
 binary sensors); nothing acts on them yet. So is heating: the room's main
 thermostat and its A/C units, their state and readings (their readings join
 the room's temperature).
@@ -92,9 +92,14 @@ from .rooms_logic import (
     AQ_QUIET,
     AQI,
     CO2,
+    CO2_WINDOW_DROP,
+    CO2_WINDOW_FALL,
+    CO2_WINDOW_RISE,
     COMBINE_AVG,
     COMBINE_MEDIAN,
     COMBINE_MIN,
+    DETECTED_CO2,
+    DOOR,
     ERR_AREA,
     ERR_MEMBERS,
     HUM_MANUAL,
@@ -129,12 +134,12 @@ from .rooms_logic import (
     RoomConfig,
     RoomError,
     RoomSensor,
+    SensorWindows,
     Smoother,
     Step,
     Thermo,
     Trend,
     TrendTracker,
-    WindowDetector,
     WindowState,
     air_quality,
     evaluate,
@@ -209,7 +214,8 @@ TYPE_LABELS = {
     PRESSURE: "Pressure",
     CO2: "CO2",
     VOC: "VOC",
-    WINDOW: "Windows & doors",
+    WINDOW: "Windows",
+    DOOR: "Doors",
     PRESENCE: "Presence",
 }
 # the device classes of an area's sensors the room suggests
@@ -225,12 +231,14 @@ DEVICE_CLASS_TYPES = {
     "volatile_organic_compounds": VOC,
     "volatile_organic_compounds_parts": VOC,
 }
-# the device classes of an area's binary sensors: windows and presence
+# the device classes of an area's binary sensors: windows, doors and presence.
+# Only its windows and presence are picked: a door, or any other opening, is
+# offered, to add as a door or as a window.
 BINARY_CLASS_TYPES = {
     "window": WINDOW,
-    "door": WINDOW,
-    "opening": WINDOW,
-    "garage_door": WINDOW,
+    "door": DOOR,
+    "opening": DOOR,
+    "garage_door": DOOR,
     "occupancy": PRESENCE,
     "presence": PRESENCE,
     "motion": PRESENCE,
@@ -992,8 +1000,8 @@ class RoomManager:
         yet, and its main thermostat (suggest_thermostat); and the area's sensors
         (their own area, or their device's) of a type a room knows, that
         measure (state class measurement). The area's assigned temperature
-        and humidity sensors are picked already, and so are its window, door
-        and presence binary sensors.
+        and humidity sensors are picked already, and so are its window and
+        presence binary sensors (not its doors).
         """
         fans = self.purifiers()
         in_rooms = {p for config in self.rooms.values() for p in config.purifiers}
@@ -1054,7 +1062,8 @@ class RoomManager:
                 continue
             device_class = state.attributes.get("device_class")
             if entity.domain == "binary_sensor":
-                kind, picked = BINARY_CLASS_TYPES.get(device_class), True
+                kind = BINARY_CLASS_TYPES.get(device_class)
+                picked = kind in (WINDOW, PRESENCE)
             elif state.attributes.get("state_class") != "measurement":
                 continue
             else:
@@ -1226,14 +1235,22 @@ class RoomManager:
             if runner is not None
             else idle_humidity(config, humidity)
         )
-        # windows and presence, shown only; an open window detected among the windows
-        detected = (
-            runner.window.state if runner is not None and config.window_detect.enabled else None
+        # windows, doors and presence, shown only; an open window detected
+        # (from the temperature, from the CO2) among the windows
+        detect = config.window_detect
+        by_temp = runner.window.state if runner is not None and detect.temperature else None
+        by_co2 = runner.window_co2.state if runner is not None and detect.co2 else None
+        window = with_detected(window_state(contacts_of(self.hass, config, WINDOW)), by_temp)
+        state["window"] = window_dict(with_detected(window, by_co2, DETECTED_CO2))
+        state["window"]["detected"] = (
+            {
+                "temperature": detected_dict(by_temp) if by_temp is not None else None,
+                "co2": detected_dict(by_co2) if by_co2 is not None else None,
+            }
+            if runner is not None and detect.enabled
+            else None
         )
-        state["window"] = window_dict(
-            with_detected(window_state(contacts_of(self.hass, config, WINDOW)), detected)
-        )
-        state["window"]["detected"] = detected_dict(detected) if detected is not None else None
+        state["door"] = window_dict(window_state(contacts_of(self.hass, config, DOOR)))
         presence = (
             runner.presence.state
             if runner is not None
@@ -1252,7 +1269,7 @@ class RoomManager:
 
     @callback
     def detects_windows(self, room_id: str) -> bool:
-        """Whether a room detects open windows from its temperature."""
+        """Whether a room detects open windows from its temperature or CO2."""
         config = self.rooms.get(room_id)
         return config is not None and config.window_detect.enabled
 
@@ -1578,7 +1595,9 @@ class RoomRunner:
         self._hum_targets: dict[str, Step | bool] = {}
         self._hum_watch: dict[str, str] = {}  # followed entity -> its humidifier
         self.presence = PresenceKeeper()  # occupied, with its hold time
-        self.window = WindowDetector()  # an open window from a quick drop of the temperature
+        # an open window from a quick drop of a temperature sensor, and of a CO2 one
+        self.window = SensorWindows()
+        self.window_co2 = SensorWindows(CO2_WINDOW_DROP, CO2_WINDOW_RISE, CO2_WINDOW_FALL, 0)
         self.trend = TrendTracker()  # values changing fast, shown on the room's page
         self.trends: dict[str, Trend] = {}
         self.cadr_sensors: tuple[str, ...] = ()  # its purifiers' CADR, for the total
@@ -1849,6 +1868,18 @@ class RoomRunner:
         for member in members:
             self._targets.pop(member, None)
 
+    def _detect_windows(self, readings: list[Reading], now: float) -> None:
+        """An open window from a quick drop of a temperature or CO2 sensor, as set."""
+        detect = self.config.window_detect
+        for on, detector, kind in (
+            (detect.temperature, self.window, TEMPERATURE),
+            (detect.co2, self.window_co2, CO2),
+        ):
+            if on:
+                detector.step({r.entity_id: r.value for r in readings if r.type == kind}, now)
+            else:
+                detector.reset()
+
     async def async_evaluate(self, *, now_level: bool = False) -> None:
         """Move the level and apply it, or let go at level 0 (and in Manual).
 
@@ -1873,10 +1904,7 @@ class RoomRunner:
             self.presence.step(
                 contacts_of(self.hass, config, PRESENCE), now, config.presence_hold_min * 60
             )
-            if config.window_detect.enabled:
-                self.window.step(values.get(TEMPERATURE), now, config.window_detect)
-            else:
-                self.window.reset()
+            self._detect_windows(readings, now)
             if not config.enabled or config.aq_mode == AQ_MANUAL:
                 self.keeper.release()
                 self.evaluation = None

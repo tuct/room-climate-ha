@@ -66,7 +66,7 @@ plus one. The cards show it as bars and as "level 3", never with air words.
 ```yaml
 type: custom:room-climate-room-card
 area: living_room   # the room's area (or room: <its id>)
-show: [temperature, humidity, pm25, aqi, heating, window, presence]   # no key: all
+show: [temperature, humidity, pm25, aqi, heating, window, door, presence]   # no key: all
 controls: [heating, ac, humidity, air_quality]                        # no key: all
 ```
 
@@ -74,13 +74,13 @@ controls: [heating, ac, humidity, air_quality]                        # no key: 
 |---|---|---|
 | `area` | an area id | the room by its area (the card editor picks it) |
 | `room` | a room id | instead of `area` |
-| `show` | `temperature`, `humidity`, `pm25`, `aqi`, `heating`, `window`, `presence` | the values and chips shown |
+| `show` | `temperature`, `humidity`, `pm25`, `aqi`, `heating`, `window`, `door`, `presence` | the values and chips shown |
 | `controls` | `heating`, `ac`, `humidity`, `air_quality` | the blocks with controls; `heating`: the main thermostat's mode and target (17 to 26 °C) |
 
 **Large** (12 columns):
 
 - **On top:** the room's name and icon, what it has ("4 purifiers · 1
-  humidifier"), *Window open* and *Occupied* or *Empty* as chips, and the
+  humidifier"), *Window open*, *Door open* and *Occupied* or *Empty* as chips, and the
   Room AQI as a pill. Each opens its sensor's dialog.
 - **Tiles** for temperature and humidity (with their min and max) and PM2.5.
 - **A block each,** in this order: *Heating / AC*, *Humidifiers*,
@@ -114,9 +114,10 @@ modes ("Heat 21 °C · Auto 45 % · Quiet"). A click opens the room's fan.
 | Heating / AC | *Heating*, *Cooling*, *Idle* or *Off*, with the target |
 
 A room without purifiers, humidifiers, a thermostat or A/C unit leaves that
-block out; one without a window or presence sensor leaves the chip out. An
-open window detected from the temperature (see
-[Windows and presence](rooms.md#heating)) counts as *Window open* too.
+block out; one without a window, door or presence sensor leaves the chip
+out. An open window detected from the temperature or the CO₂ (see
+[Windows, doors and presence](rooms.md#windows-doors-and-presence)) counts
+as *Window open* too.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.3.2" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only, both and heating only; small in one row with the values, the AQI and the modes">
 

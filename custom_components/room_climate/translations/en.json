@@ -25,10 +25,10 @@
         "name": "Active"
       },
       "room_window": {
-        "name": "Window"
+        "name": "Windows"
       },
-      "room_window_detected": {
-        "name": "Window detected"
+      "room_door": {
+        "name": "Doors"
       },
       "room_presence": {
         "name": "Presence"

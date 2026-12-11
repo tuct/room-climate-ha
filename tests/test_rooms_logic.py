@@ -13,12 +13,16 @@ from custom_components.room_climate.rooms_logic import (
     AQI_FROM_CALCULATED,
     AQI_FROM_INDEX,
     CO2,
+    CO2_WINDOW_DROP,
+    CO2_WINDOW_FALL,
+    CO2_WINDOW_RISE,
     COMBINE_AVG,
     COMBINE_MAX,
     COMBINE_MEDIAN,
     COMBINE_MIN,
     DEFAULT_THRESHOLDS,
     DETECTED,
+    DETECTED_CO2,
     ERR_AREA,
     ERR_INVALID,
     ERR_THRESHOLDS,
@@ -46,6 +50,7 @@ from custom_components.room_climate.rooms_logic import (
     Reading,
     RoomError,
     RoomSensor,
+    SensorWindows,
     Smoother,
     Thermo,
     TrendTracker,
@@ -762,17 +767,24 @@ def test_window_state() -> None:
 
 
 def test_window_detect_is_saved() -> None:
-    """Off by default, nothing else to set; earlier settings are dropped."""
+    """Off by default; from the temperature, the CO2 or both; earlier settings are dropped."""
     assert _config().window_detect == WindowDetect()
-    config = _config(window_detect={"enabled": True})
-    assert config.window_detect == WindowDetect(True)
+    assert not WindowDetect().enabled
+    config = _config(window_detect={"temperature": True})
+    assert config.window_detect == WindowDetect(temperature=True)
+    assert config.window_detect.enabled
     assert parse_config(config.as_dict()) == config
-    assert config.as_dict()["window_detect"] == {"enabled": True}
+    assert config.as_dict()["window_detect"] == {"enabled": True, "temperature": True, "co2": False}
+    co2 = _config(window_detect={"co2": True})
+    assert co2.window_detect == WindowDetect(co2=True)
+    assert parse_config(co2.as_dict()) == co2
+    # before: "enabled" alone, both now
     old = _config(window_detect={"enabled": True, "drop": 1.5, "max_min": 20, "keep_min": 9})
-    assert old.window_detect == WindowDetect(True)
+    assert old.window_detect == WindowDetect(temperature=True, co2=True)
+    assert _config(window_detect={"enabled": False}).window_detect == WindowDetect()
 
 
-@pytest.mark.parametrize("detect", ["x", {"enabled": "yes"}])
+@pytest.mark.parametrize("detect", ["x", {"enabled": "yes"}, {"co2": "yes"}])
 def test_window_detect_rejects(detect: object) -> None:
     with pytest.raises(RoomError) as err:
         _config(window_detect=detect)
@@ -781,34 +793,71 @@ def test_window_detect_rejects(detect: object) -> None:
 
 def test_window_detector() -> None:
     """Open on a quick fall; closed once the temperature is stable or rises again."""
-    detect = WindowDetect(True)
     w = WindowDetector()
     assert w.state == DetectedWindow(None)
-    assert w.step(None, 0, detect).open is None
-    assert w.step(21.0, 0, detect) == DetectedWindow(False)
+    assert w.step(None, 0).open is None
+    assert w.step(21.0, 0) == DetectedWindow(False)
     # a slow fall is no window: 0.5 per 5 minutes
     for i in range(1, 5):
-        assert w.step(21.0 - 0.5 * i, i * 5 * MIN, detect).open is False
+        assert w.step(21.0 - 0.5 * i, i * 5 * MIN).open is False
     # a quick one is: 1.5 within 7 minutes
     now = 20 * MIN
-    assert w.step(18.6, now + 1 * MIN, detect).open is False
-    state = w.step(18.0, now + 2 * MIN, detect)
+    assert w.step(18.6, now + 1 * MIN).open is False
+    state = w.step(18.0, now + 2 * MIN)
     # from 19.5, the value when the window began
     assert state == DetectedWindow(True, now + 2 * MIN, 1.5)
     # open while it keeps falling, however long
-    assert w.step(17.2, now + 6 * MIN, detect) == DetectedWindow(True, now + 2 * MIN, 2.3)
-    assert w.step(17.1, now + 10 * MIN, detect).open is True
-    assert w.step(17.0, now + 14 * MIN, detect).open is True
+    assert w.step(17.2, now + 6 * MIN) == DetectedWindow(True, now + 2 * MIN, 2.3)
+    assert w.step(17.1, now + 10 * MIN).open is True
+    assert w.step(17.0, now + 14 * MIN).open is True
     # stable: not 0.1 lower for 5 minutes, a little up and down included
-    assert w.step(17.1, now + 16 * MIN, detect).open is True
-    assert w.step(17.0, now + 18 * MIN, detect).open is True
-    assert w.step(17.0, now + 19 * MIN, detect) == DetectedWindow(False)
+    assert w.step(17.1, now + 16 * MIN).open is True
+    assert w.step(17.0, now + 18 * MIN).open is True
+    assert w.step(17.0, now + 19 * MIN) == DetectedWindow(False)
     # the drop has to happen again
-    assert w.step(16.9, now + 20 * MIN, detect).open is False
-    assert w.step(15.9, now + 22 * MIN, detect).open is True
+    assert w.step(16.9, now + 20 * MIN).open is False
+    assert w.step(15.9, now + 22 * MIN).open is True
     # and it closes once it rises 0.3 from its lowest
-    assert w.step(16.1, now + 23 * MIN, detect).open is True
-    assert w.step(16.2, now + 24 * MIN, detect) == DetectedWindow(False)
+    assert w.step(16.1, now + 23 * MIN).open is True
+    assert w.step(16.2, now + 24 * MIN) == DetectedWindow(False)
+    w.reset()
+    assert w.state == DetectedWindow(None)
+
+
+def test_window_detector_co2() -> None:
+    """The same from the CO2: 150 ppm within 5 minutes, in whole ppm."""
+    w = WindowDetector(CO2_WINDOW_DROP, CO2_WINDOW_RISE, CO2_WINDOW_FALL, 0)
+    assert w.step(1200, 0) == DetectedWindow(False)
+    # people breathing it down slowly is no window
+    assert w.step(1150, 5 * MIN).open is False
+    assert w.step(1100, 10 * MIN).open is False
+    # a window: from 1150 five minutes before
+    assert w.step(1020, 12 * MIN).open is False
+    assert w.step(940, 13 * MIN) == DetectedWindow(True, 13 * MIN, 210)
+    # open while it keeps falling, closed once it is 50 above its lowest
+    assert w.step(700, 18 * MIN) == DetectedWindow(True, 13 * MIN, 450)
+    assert w.step(740, 19 * MIN).open is True
+    assert w.step(750, 20 * MIN) == DetectedWindow(False)
+    w.reset()
+    assert w.state == DetectedWindow(None)
+    # its settings stay
+    assert w.step(900, 30 * MIN).open is False
+    assert w.step(800, 31 * MIN).open is False
+
+
+def test_sensor_windows() -> None:
+    """Each sensor on its own: the one by the window opens it, the average would not."""
+    w = SensorWindows()
+    wall, thermostat = "sensor.wall", "climate.thermostat"
+    assert w.step({wall: None, thermostat: None}, 0) == DetectedWindow(None)
+    assert w.step({wall: 22.4, thermostat: 21.8}, 0) == DetectedWindow(False)
+    # the wall sensor falls 1.2 in 4 minutes, the thermostat hardly: their average 0.65
+    assert w.step({wall: 21.8, thermostat: 21.8}, 2 * MIN).open is False
+    assert w.step({wall: 21.2, thermostat: 21.7}, 4 * MIN) == DetectedWindow(True, 4 * MIN, 1.2)
+    # one without a value for a while keeps its own
+    assert w.step({wall: None, thermostat: 21.7}, 5 * MIN).open is True
+    # a sensor taken out of the room goes with its window
+    assert w.step({thermostat: 21.7}, 6 * MIN) == DetectedWindow(False)
     w.reset()
     assert w.state == DetectedWindow(None)
 
@@ -826,6 +875,9 @@ def test_window_with_detected() -> None:
         True, ("binary_sensor.a", DETECTED), 300
     )
     assert with_detected(contact, DetectedWindow(False)) == contact
+    # the CO2's under its own name, beside the temperature's
+    both = with_detected(opened, DetectedWindow(True, 400, 180), DETECTED_CO2)
+    assert both == WindowState(True, (DETECTED, DETECTED_CO2), 400)
 
 
 def test_presence_holds_after_the_last_sensor_goes_off() -> None:

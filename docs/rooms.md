@@ -37,9 +37,10 @@ restart. They replace the purifier groups of 0.1.0.
   too.
 * **Heating and A/C:** the room's main thermostat and its A/C units, shown
   only. See [Heating](#heating).
-* **Windows and presence:** the area's window, door and presence sensors are
-  picked for a new room; a room made before gets them in one click in the
-  editor. See [Windows and presence](#windows-and-presence).
+* **Windows, doors and presence:** the area's window and presence sensors
+  are picked for a new room; a room made before gets them in one click in
+  the editor. Its door sensors are offered, to add as a door or a window.
+  See [Windows, doors and presence](#windows-doors-and-presence).
 * **Suggestions:** areas with a purifier or humidifier that aren't a room yet
   are suggested on the Rooms tab.
 
@@ -97,30 +98,44 @@ on the room's humidity, in their manual mode:
   levels over its mist range, and the warm mist too where it has one.
 * It goes down one level per hold time (2 minutes).
 
-## Windows and presence
+## Windows, doors and presence
 
-A room shows whether a window is open and whether someone is in. Nothing in
-the room acts on them yet, but automations can use the room's two binary
-sensors.
+A room shows whether a window or a door is open and whether someone is in.
+Nothing in the room acts on them yet, but automations can use the room's
+three binary sensors: *Windows*, *Doors* and *Presence*.
 
-* **Windows & doors:** binary sensors with the device class `window`, `door`,
-  `opening` or `garage_door`. The room's window is open while any of them is.
+* **Windows:** the room's windows are open while any of them is, or while
+  it detects an open window (below). The area's sensors with the device
+  class `window` come in by themselves.
+* **Doors:** open while any of them is. An area's `door`, `garage_door` or
+  `opening` sensor is not added by itself: *Add sensor* offers it, and any
+  other contact, with *Window* and *Door*, its own class first. A door to
+  the balcony can count as a window.
 * **Presence:** binary sensors with the device class `occupancy`, `presence`
   or `motion`. The room is occupied while any of them is on. *Occupied for
   … min after* keeps it occupied after the last one goes off (1 by default,
   0 to 240): a few minutes suit motion sensors, which go off between
   movements.
-* **Auto-detect open windows:** an option of the room (in the editor,
-  under *Configuration*), off by default, with nothing to set. A quick fall
-  of the room's temperature (1 °C within 5 minutes) is an open window. It
-  stays open while the temperature keeps falling, and closes once it rises
-  again (0.3 °C from its lowest) or is stable (not 0.1 °C lower for 5
-  minutes); a new quick fall opens it again. The room gets a *Window detected* binary
-  sensor (with `since` and `drop`), listed with the room's window sensors
-  in the editor's *Setup*, and its *Window* counts it as one of its windows
-  (`detected` in `open`), also without a window sensor.
-* **Shown:** a chip on the room's card (*Window open · 12 min*, *Occupied* or
-  *Empty*), the same chips on the room's page, and each sensor in its list.
+* **Detect open windows:** two options of the room (in the editor, under
+  *Configuration*), off by default, with nothing else to set:
+  * **from the temperature:** a quick fall of one of the room's temperature
+    sensors (1 °C within 5 minutes) is an open window. It stays open while
+    that sensor keeps falling, and closes once it rises again (0.3 °C from
+    its lowest) or is stable (not 0.1 °C lower for 5 minutes); a new quick
+    fall opens it again.
+  * **from CO₂:** the same from one of its CO₂ sensors: 150 ppm within 5
+    minutes, closed once 50 ppm above its lowest or not 20 ppm lower for 5
+    minutes. Needs a CO₂ sensor.
+
+  Each sensor counts on its own: the one by the window sees the drop, which
+  the room's value (an average with sensors further away) can halve. The
+  room's *Windows* counts a detected window as one of its windows
+  (`detected` or `detected_co2` in `open`), also without a window sensor;
+  the editor's *Setup* lists it with the window sensors, and the room's
+  page with how far the value fell.
+* **Shown:** a chip on the room's card (*Window open · 12 min*, *Door open*,
+  *Occupied* or *Empty*), the same chips on the room's page, and each
+  sensor in its list; a sensor's name there opens it in Home Assistant.
 
 ## Heating
 
@@ -212,13 +227,13 @@ it on both tabs:
   thermostats; added from a menu, removed with ×) and the sensors in two
   cards, climate and air quality, each with its own *Add sensor*. Each type
   lists its sensors with their area and value, how they combine and the
-  room's value. Windows and presence have their own card; with
-  *Auto-detect open windows* on, its *Window detected* sensor is among the
+  room's value. Windows, doors and presence have their own card; with
+  open windows detected, *Temperature drop* or *CO₂ drop* is among the
   windows.
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.3.2" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
 
-* **Configuration:** the room's AQI source and *Auto-detect open
-  windows*, the purifiers' profile settings
+* **Configuration:** the room's AQI source and *Detect open windows*
+  (temperature, CO₂), the purifiers' profile settings
   and levels, the humidifiers' levels and warm mist, and the heating. The
   humidity target is set on the room's page, in Auto.
 
@@ -234,8 +249,8 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **Level** (sensor) | 1–5, the level the purifiers run at, with the reason; 0 while it lets go |
 | **Air quality** (sensor) | 0–4, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Very unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
-| **Window** (binary sensor) | On while any of its window and door sensors is open, or an open window is detected, with `open` (which ones) and `since`. Only with such a sensor or the detection |
-| **Window detected** (binary sensor) | On while the room's temperature dropped quickly, with `since` and `drop` (°C). Only with *Auto-detect open windows* on |
+| **Windows** (binary sensor) | On while any of its window sensors is open, or an open window is detected, with `open` (which ones: `detected` and `detected_co2` for the room's own detection) and `since`. Only with such a sensor or the detection |
+| **Doors** (binary sensor) | On while any of its door sensors is open, with `open` and `since`. Only with such a sensor |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
 | **AQI** (sensor) | The room's US AQI over 10 minutes, the number (the page and cards show the Room AQI's word) |
 | **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
