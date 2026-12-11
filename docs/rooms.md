@@ -182,7 +182,7 @@ three tiles (temperature, humidity, and PM2.5 or pressure, with min and
 max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 35 and 55 µg/m³.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.3.2" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.5.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
 
 A room's page starts with three cards, each with its value large:
 
@@ -225,7 +225,7 @@ Last, folded at first:
   shown. A tile opens the list of its sensors, with which of them count
   right now.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.3.2" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.5.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:
