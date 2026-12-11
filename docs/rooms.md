@@ -46,11 +46,13 @@ restart. They replace the purifier groups of 0.1.0.
 
 ## Air quality
 
-*Off* turns the room's purifiers off. *Manual* runs them at the level you
-pick for the room, 1 to 4 (*Speed* on the Rooms tab and the room's page):
-one level for all of them, each on its own speed for it, up to its highest
-(as *Fast*). Without a level picked, Manual is hands off: each purifier runs
-as you set it. *Quiet*, *Normal* and *Fast* follow the air:
+Power turns the room's purifiers on and off. *Manual* runs them at the
+level you pick for the room, 1 to 4: one level for all of them, each on its
+own speed for it, up to its highest (as *Fast*). Without a level picked,
+Manual is hands off: each purifier runs as you set it. *Auto* follows the
+air, in the profile you pick: *Quiet*, *Normal* or *Fast*. The room keeps
+the profile while it is in Manual or off. Its controls are one row, as
+everywhere (see [Controls](pages.md#controls)):
 
 * **The air quality:** what the air is like, and nothing else, 0 to 3, named
   as the [Room AQI](#devices-and-sensors) is. Each PM type gives one, on the
@@ -91,11 +93,12 @@ as you set it. *Quiet*, *Normal* and *Fast* follow the air:
 
 ## Humidity
 
-*Off* turns the room's humidifiers off. *Manual* runs them at the level you
-pick, 1 to 4 (*Mist*, where Auto has its target), each over its own mist
+Power turns the room's humidifiers on and off. *Manual* runs them at the
+level you pick, 1 to 4, each over its own mist
 levels as in the editor's *Mist levels*; an on/off humidifier is on at any
-level. Without a level picked, Manual is hands off. *Auto* runs them on the
-room's humidity, in their manual mode:
+level, and the room shows no levels when all of its humidifiers are
+on/off ones. Without a level picked, Manual is hands off. *Auto* runs them
+on the room's humidity, to the target set with − and +, in their manual mode:
 
 * They start 2 % below the target and turn off at it.
 * The further below the target, the higher the level: from 3 %, 6 % and 10 %
@@ -179,19 +182,23 @@ editor), then the room takes it back.
 
 On the *Rooms* tab each room is a card: its Room AQI (the dot and word),
 three tiles (temperature, humidity, and PM2.5 or pressure, with min and
-max), its two modes and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
+max), a block each for air quality, humidity and heating with their control
+row, and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 35 and 55 µg/m³.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.5.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.6.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, and a row each for the air quality, humidity and heating">
 
 A room's page starts with three cards, each with its value large:
 
-* **Temperature:** with the heating's state, the main thermostat's mode and
-  target to set, and the pressure, where the room has them.
-* **Humidity:** with the humidifiers' level, their mode and the target.
+* **Temperature:** with the heating's state and the pressure, where the
+  room has them, and the main thermostat's row: power, *Heat* or *Auto*
+  (its own schedule), and the target.
+* **Humidity:** with the humidifiers' level and their row.
 * **Air quality:** the Room AQI's word on its four segments, what rates it (*Room AQI · calculated* or *AQI
-  index*), the purifiers' level and their mode, and beside them the room's
+  index*), the purifiers' level and their row, and beside them the room's
   PM2.5 if it has a PM2.5 sensor.
+
+Each card ends in one control row, from its left edge.
 
 While a value changes fast, an arrow up or down shows it, and hovering it gives
 the change (*Rising fast: +0.8 °C in 15 min*): under the unit for the
@@ -214,9 +221,8 @@ with a dot on each line.
 
 Last, folded at first:
 
-* **Devices:** by kind, each as a card as on the Devices tab: power, speed or
-  mist level, mode, and a humidifier's own target while it runs on it. A/C
-  units and the main thermostat have their controls.
+* **Devices:** by kind, each as a card as on the Devices tab, with its
+  control row. A/C units and the main thermostat have theirs.
 * **Sensors:** a tile per type with the room's value, how it is combined and
   the spread (min, average, max), always in the same order: a row for the
   climate (temperature, humidity, pressure), then one for the air quality
@@ -225,7 +231,7 @@ Last, folded at first:
   shown. A tile opens the list of its sensors, with which of them count
   right now.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.5.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.6.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and each card's row of power, mode and options, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:

@@ -12,7 +12,7 @@ and automations: a lot of work, and the result still looks like a set of
 entities. Room Climate does it for you, with pages and dashboard cards made
 for it.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-hero.png?v=0.5.0" width="720" alt="A bedroom's page: the temperature with its heating set to Heat at 21 °C, the humidity with its humidifier's modes, the air quality with the purifiers in Quiet, and the history of the air quality, temperature, humidity and heating in two charts">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-hero.png?v=0.6.0" width="720" alt="A bedroom's page: the temperature with its heating in Auto at 21.5 °C, the humidity with its humidifier off, in Manual, the air quality with the purifiers in Auto, Quiet, each as a row of power, mode and options, and the history of the air quality, temperature, humidity and heating in two charts">
 
 Purifiers and humidifiers of any brand in Home Assistant as one kind of
 device, and **rooms** that run them together: clean air and the right
@@ -20,7 +20,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.5.0, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level.** Levoit units running the
+**Status: 0.6.0, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level; one control row everywhere.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -73,7 +73,7 @@ line on top counts the devices running, off and offline, and names the one
 with the worst air. Thermostats and A/C units get a card too.
 [More](docs/pages.md#devices-tab)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.3.2" width="720" alt="The Devices tab: purifiers as cards, each with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.6.0" width="720" alt="The Devices tab: purifiers as cards, each with a row of power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers, each with power, humidity, target, mist level and mode">
 
 ### A page per device
 
@@ -82,7 +82,7 @@ over 12 hours to 30 days in one chart, and all the settings grouped:
 automatic, sleep, timer, display, filter, self clean. Any setting the page
 doesn't show can get a section of your own. [More](docs/pages.md#device-page)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.3.2" width="720" alt="A purifier's page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.6.0" width="720" alt="A purifier's page: its status with a row of power, mode and speed, PM2.5, AQI and CADR, the 24 hour history and the settings">
 
 ### Humidifiers as humidifiers
 
@@ -98,7 +98,7 @@ humidifying. A new target switches a running unit to the mode that follows it
 humidifier card, voice assistants and HomeKit.
 [More](docs/entities.md#humidifier)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.3.2" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.6.0" width="720" alt="The Classic 300S page: off, with its row of power, Manual and the mist levels 1–9, humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 ### Rooms
 
@@ -143,14 +143,14 @@ The sidebar page opens on the **Rooms** tab: a card per room with its Room
 AQI, its temperature, humidity and PM2.5 as tiles, the two modes and its
 heating.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.5.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, the air quality and humidity modes, and the heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.6.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, and a row each for the air quality, humidity and heating">
 
 A room's page has temperature, humidity and air quality on top, the history
 in two charts, its devices as cards and its sensors as tiles. The editor sets
 it up in two tabs, with what the room would do right now beside it.
 [More](docs/rooms.md)
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.5.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and modes, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.6.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and each card's row of power, mode and options, the history in two charts, the room's devices and its sensors as tiles">
 
 ### Dashboard cards
 
@@ -165,12 +165,12 @@ list**. Each follows its size in a sections view.
 do (*Quiet · level 2*, *Auto · at target*). Medium at 6 columns (air,
 humidity, or both), one line at 1 row.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.5.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.6.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks, each with its row; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
 
 **Purifier card:** one purifier, with PM2.5, AQI and CADR, the speeds and the
 modes.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.3.2" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR, speeds and mode; medium; small with the speeds; compact with the state only">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.6.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR and a row of power, mode and speeds; medium with the row; small with the speeds; compact with the state only">
 
 **Humidifier card:** humidity, target with a slider, temperature, tank
 warnings, the mist levels and the modes.
@@ -185,7 +185,7 @@ combined PM2.5, the Room AQI, the total CADR and a chip per purifier.
 **List card:** a row per room, purifier and humidifier, the purifiers under
 their room.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.5.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5, mode, speed or level and power, then the humidifiers with humidity, target, mode, mist level and power">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-list.png?v=0.6.0" width="720" alt="The list card: a room with its purifier under it, then the other purifiers, each with PM2.5 and a row of power, mode, and speed, level or profile, then the humidifiers with humidity and the same row">
 
 ### Profiles and mappings
 
