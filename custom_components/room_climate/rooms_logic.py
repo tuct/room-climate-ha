@@ -3,17 +3,18 @@
 A room is a Home Assistant area with its purifiers and sensors. The sensors
 of one type are combined into one value (by default the highest for air
 quality, the average for the rest). The air-quality types (PM1, PM2.5, PM10,
-the Levoit AQI level) each give an air quality from 0 to 4 (very good, good,
-moderate, bad, hazardous), and the worst type is the room's air quality. That
-is what the air is like, and nothing else.
+the Levoit AQI level) each give an air quality from 0 to 3 (very good, good,
+moderate, bad), and the worst type is the room's air quality. That is what the
+air is like, and nothing else.
 
-What the purifiers do is the room's level, 1 to 5, one for each air quality
-(air_level): 1 for very good air up to 5 for hazardous. Each purifier runs at
-a step between its lowest (Off, Sleep or a speed) and the profile's top for
-that level (purifier_step): Fast tops out at the purifier's highest speed,
-Normal one speed below, Quiet two below. The level goes up at once and down
-one step per hold time; without any air-quality value the room lets go and
-leaves the purifiers as they are. In Manual the room lets go too.
+What the purifiers do is the room's level, 1 to 4, one for each air quality
+(air_level): 1 for very good air up to 4 for bad. Each purifier runs at a step
+between its lowest (Off, Sleep or a speed) and the profile's top
+(purifier_step): Fast tops out at the purifier's highest speed, Normal one
+speed below, Quiet two below. The level goes up at once and down one step per
+hold time; without any air-quality value the room lets go and leaves the
+purifiers as they are. In Manual the room runs at the level picked for it
+(manual_level), from 1 to 4 over the whole range, or lets go without one.
 
 The room also has a US AQI (0-500) from its PM2.5 and PM10, as the EPA
 defines it, over a 10-minute average (room_aqi, Smoother). It is shown only.
@@ -118,7 +119,7 @@ SOURCE_MANUAL = "manual"  # added by the user
 
 # air quality: hands off, or Auto in one of three profiles
 AQ_MANUAL = "manual"  # the room lets go: each purifier runs as it is set
-AQ_QUIET = "quiet"  # up to two speeds below the highest; from Sleep
+AQ_QUIET = "quiet"  # up to two speeds below the highest, never below Sleep
 AQ_NORMAL = "normal"  # up to one speed below the highest
 AQ_FAST = "fast"  # up to the highest
 AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
@@ -167,41 +168,34 @@ STEP_OFF = "off"
 STEP_SLEEP = "sleep"
 type Step = int | str
 
-# the air quality, 0-4: what the air is like
-VERY_GOOD, GOOD, MODERATE, BAD, HAZARDOUS = range(5)
+# the air quality, 0-3: what the air is like
+VERY_GOOD, GOOD, MODERATE, BAD = range(4)
 # its words follow the room's AQI source (Room AQI from): the calculated US
-# AQI's five categories, or the AQI index's four (its worst for 4)
-CALCULATED_NAMES = (
-    "Good",
-    "Moderate",
-    "Unhealthy for sensitive groups",
-    "Unhealthy",
-    "Very unhealthy",
-)
+# AQI's first four categories (its Very unhealthy and Hazardous count as
+# Unhealthy), or the AQI index's four
+CALCULATED_NAMES = ("Good", "Moderate", "Unhealthy for sensitive groups", "Unhealthy")
 INDEX_NAMES = ("Very good", "Good", "Moderate", "Poor")
-MAX_AIR_QUALITY = HAZARDOUS
-# the room's level, 1-5: what the purifiers do; 0 lets go
-MAX_LEVEL = 5
+MAX_AIR_QUALITY = BAD
+# the room's level, 1-4: what the purifiers do; 0 lets go
+MAX_LEVEL = 4
 MAX_FAN_SPEEDS = 10
 DEFAULT_SPEEDS = 4  # a fan whose speeds are unknown
 LEGACY_MAX_SPEED = 4  # a group's top speed, before rooms
 
-# Where good, moderate, bad and hazardous air start per sensor type, in µg/m³;
-# below the first it is very good. PM2.5 as the Levoit AQI ring (very good to
-# 12, good to 35, moderate to 55), PM10 as the US AQI bands; hazardous where
-# the US AQI's Very unhealthy starts.
+# Where good, moderate and bad air (levels 2, 3 and 4) start per sensor type,
+# in µg/m³; below the first it is very good. PM2.5 as the Levoit AQI ring
+# (very good to 12, good to 35, moderate to 55), PM10 as the US AQI bands.
 DEFAULT_THRESHOLDS: dict[str, tuple[float, ...]] = {
-    PM1: (12, 35, 55, 125),
-    PM25: (12, 35, 55, 125),
-    PM10: (55, 155, 255, 355),
+    PM1: (12, 35, 55),
+    PM25: (12, 35, 55),
+    PM10: (55, 155, 255),
 }
 THRESHOLD_COUNT = MAX_AIR_QUALITY
 # from the US AQI: Good is very good, Moderate good, Unhealthy for sensitive
-# groups moderate, Unhealthy bad, Very unhealthy and Hazardous hazardous
-# (PM2.5 as revised in 2024)
+# groups moderate, Unhealthy and worse bad (PM2.5 as revised in 2024)
 AQI_THRESHOLDS: dict[str, tuple[float, ...]] = {
-    PM25: (9.1, 35.5, 55.5, 125.5),
-    PM10: (55, 155, 255, 355),
+    PM25: (9.1, 35.5, 55.5),
+    PM10: (55, 155, 255),
 }
 
 ERR_INVALID = "invalid"
@@ -238,7 +232,7 @@ class RoomSensor:
 
 @dataclass(frozen=True)
 class Rise:
-    """Rising fast: a PM2.5 climb this big within the window counts as hazardous."""
+    """Rising fast: a PM2.5 climb this big within the window counts as bad air."""
 
     enabled: bool = True
     pm25: float = 20
@@ -311,12 +305,16 @@ class RoomConfig:
     respect_manual: bool = True
     manual_pause_min: int = 30
     aq_mode: str = AQ_NORMAL
+    # Manual: the level the purifiers run at, 1-4 (None: each runs as it is set)
+    manual_level: int | None = None
     # per purifier: its lowest and highest step (absent: speed 1 to its fastest)
     member_speeds: Mapping[str, MemberSpeeds] = field(default_factory=dict)
     # humidity: humidifier entities (Room Climate's, or any on/off entity)
     humidifiers: tuple[str, ...] = ()
     hum_enabled: bool = True  # the humidity control: off turns the humidifiers off
     hum_mode: str = HUM_AUTO
+    # Manual: the level the humidifiers run at, 1-4 (None: each runs as it is set)
+    hum_manual_level: int | None = None
     hum_target: int = 50
     hum_steps: tuple[float, ...] = DEFAULT_HUM_STEPS
     # per humidifier: its lowest and highest mist (absent: mist 1 to its highest)
@@ -349,7 +347,7 @@ class RoomConfig:
         return warm[min(max(level, 1), HUM_MAX_LEVEL) - 1]
 
     def thresholds_for(self, kind: str) -> tuple[float, ...]:
-        """Where good to hazardous air start for a PM type: the room's, or the AQI's."""
+        """Where good, moderate and bad air start for a PM type: the room's, or the AQI's."""
         if self.levels_from == LEVELS_AQI and kind in AQI_THRESHOLDS:
             return AQI_THRESHOLDS[kind]
         return self.thresholds[kind]
@@ -378,10 +376,12 @@ class RoomConfig:
             "respect_manual": self.respect_manual,
             "manual_pause_min": self.manual_pause_min,
             "aq_mode": self.aq_mode,
+            "manual_level": self.manual_level,
             "member_speeds": {m: s.as_dict() for m, s in self.member_speeds.items()},
             "humidifiers": list(self.humidifiers),
             "hum_enabled": self.hum_enabled,
             "hum_mode": self.hum_mode,
+            "hum_manual_level": self.hum_manual_level,
             "hum_target": self.hum_target,
             "hum_steps": list(self.hum_steps),
             "mist_ranges": {h: s.as_dict() for h, s in self.mist_ranges.items()},
@@ -420,6 +420,13 @@ def _bool(data: Mapping[str, Any], key: str, default: bool) -> bool:
     return value
 
 
+def _level(data: Mapping[str, Any], key: str) -> int | None:
+    """A level picked in Manual, 1 to MAX_LEVEL, or None (none picked)."""
+    if data.get(key) is None:
+        return None
+    return _int(data, key, 1, 1, MAX_LEVEL)
+
+
 def _choice(data: Mapping[str, Any], key: str, default: str, choices: Iterable[str]) -> str:
     value = data.get(key, default)
     if value not in choices:
@@ -428,11 +435,11 @@ def _choice(data: Mapping[str, Any], key: str, default: str, choices: Iterable[s
 
 
 def _thresholds(data: Any, *, group: bool = False) -> dict[str, tuple[float, ...]]:
-    """Where good, moderate, bad and hazardous air start per PM type.
+    """Where good, moderate and bad air start per PM type.
 
-    Rooms saved by 0.1.1 kept 3 values (no hazardous): the default hazardous is
-    added, above the last. A purifier group (before rooms) kept 4, the first
-    where it started at all: that one is dropped first.
+    Rooms saved by 0.2 to 0.4 kept a fourth value, where hazardous air
+    started: it is dropped. A purifier group (before rooms) kept 4, the first
+    where it started at all: that one is dropped instead.
     """
     if data is None:
         data = {}
@@ -441,14 +448,8 @@ def _thresholds(data: Any, *, group: bool = False) -> dict[str, tuple[float, ...
     result: dict[str, tuple[float, ...]] = {}
     for kind in THRESHOLD_TYPES:
         values = data.get(kind, DEFAULT_THRESHOLDS[kind])
-        if group and kind in data and isinstance(values, list | tuple) and len(values) == 4:
-            values = values[1:]
-        if (
-            isinstance(values, (list, tuple))
-            and len(values) == THRESHOLD_COUNT - 1
-            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
-        ):
-            values = (*values, max(DEFAULT_THRESHOLDS[kind][-1], *values))
+        if isinstance(values, list | tuple) and len(values) == THRESHOLD_COUNT + 1:
+            values = values[1:] if group and kind in data else values[:THRESHOLD_COUNT]
         if (
             not isinstance(values, (list, tuple))
             or len(values) != THRESHOLD_COUNT
@@ -458,7 +459,7 @@ def _thresholds(data: Any, *, group: bool = False) -> dict[str, tuple[float, ...
                 ERR_INVALID, f"thresholds.{kind} must be {THRESHOLD_COUNT} numbers of 0 or more"
             )
         if any(b < a for a, b in pairwise(values)):
-            raise RoomError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from good to hazardous")
+            raise RoomError(ERR_THRESHOLDS, f"thresholds.{kind} must rise from good to bad")
         result[kind] = tuple(values)
     return result
 
@@ -665,10 +666,13 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         respect_manual=_bool(data, "respect_manual", True),
         manual_pause_min=_int(data, "manual_pause_min", 30, 1, 1440),
         aq_mode=_aq_mode(data),
+        # a group's Manual held a level of its own (1-5): a room's starts with none
+        manual_level=_level(data, "manual_level") if "aq_mode" in data else None,
         member_speeds=_member_speeds(data, purifiers),
         humidifiers=humidifiers,
         hum_enabled=_bool(data, "hum_enabled", True),
         hum_mode=_choice(data, "hum_mode", HUM_AUTO, HUM_MODES),
+        hum_manual_level=_level(data, "hum_manual_level"),
         hum_target=_int(data, "hum_target", 50, *HUM_TARGET),
         hum_steps=_hum_steps(data.get("hum_steps")),
         mist_ranges=_mist_ranges(data.get("mist_ranges"), humidifiers),
@@ -738,9 +742,9 @@ def _step_value(step: Step) -> int:
 
 
 def air_level(quality: int | None) -> int:
-    """The room's level (1-5) for an air quality (0-4), the same in every profile.
+    """The room's level (1-4) for an air quality (0-3), the same in every profile.
 
-    Very good air is level 1, hazardous 5; the profile only sets how fast
+    Very good air is level 1, bad 4; the profile only sets how fast
     the purifiers run at the top (purifier_step). No air quality (None) is
     level 0: the room lets go.
     """
@@ -749,52 +753,60 @@ def air_level(quality: int | None) -> int:
     return min(max(quality, VERY_GOOD), MAX_AIR_QUALITY) + 1
 
 
-def _member_steps(
-    ladder: list[Step], has_sleep: bool, rng: MemberSpeeds, high: int, *, quiet: bool = False
-) -> list[Step]:
+def _member_steps(ladder: list[Step], has_sleep: bool, rng: MemberSpeeds, high: Step) -> list[Step]:
     """A member's steps from its lowest to `high`, slowest first.
 
     A range the device cannot do is narrowed: Sleep without a Sleep preset is
-    speed 1, a lowest speed above `high` is `high`. `quiet`: the room's Quiet
-    starts at Sleep where the purifier has it, below a lowest speed.
+    speed 1, a lowest step above `high` is `high`.
     """
     low: Step = rng.lowest
     if low == STEP_SLEEP and not has_sleep:
         low = 1
-    if quiet and has_sleep and isinstance(low, int):
-        low = STEP_SLEEP
-    if isinstance(low, int):
-        low = min(low, high)
+    if low not in ladder:
+        low = high
+    if ladder.index(low) > ladder.index(high):
+        low = high
     return ladder[ladder.index(low) : ladder.index(high) + 1]
+
+
+def _spread(steps: list[Step], level: int, levels: int) -> Step:
+    """The step for a level (1 to `levels`) over steps from the lowest to the top.
+
+    Level 1 runs at the lowest step and the last level at the top. With as
+    many steps as levels or fewer, each level takes the next step and the
+    rest the top (1..3 over 4 levels: 1, 2, 3, 3). With more, the levels in
+    between are spread evenly by speed, Sleep counting as 0.5, and rounded up
+    to a step (1..9: 1, 4, 7, 9).
+    """
+    index = min(max(level, 1), levels) - 1
+    if len(steps) <= levels:
+        return steps[min(index, len(steps) - 1)]
+    # the step at or above lowest + index * (top - lowest) / (levels - 1)
+    v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), levels - 1
+    target = v0 * gaps + index * (v1 - v0)
+    return next(step for step in steps if _step_value(step) * gaps >= target)
 
 
 def purifier_step(
     level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, aq_mode: str = AQ_FAST
 ) -> Step | None:
-    """A purifier's step for a room level (1-5); None at level 0 (let go).
+    """A purifier's step for a room level (1-4); None at level 0 (let go).
 
-    The profile sets the top: Fast the purifier's highest speed, Normal one
-    speed below, Quiet two below (never below speed 1), and Quiet starts at
-    Sleep where the purifier has it. Level 1 (very good air) runs at the
-    lowest step, levels 4 and 5 (bad and hazardous) at the top. Level 2 runs
-    at least one step above the lowest, and 2 and 3 spread evenly over the
-    steps between. A Core600S (Sleep and speeds 1-4): Quiet Sleep, 1, 1, 2, 2;
-    Normal 1, 2, 2, 3, 3; Fast 1, 2, 3, 4, 4. Manual (a speed set on the
-    room's fan) runs the whole range, as Fast.
+    Level 1 (good air) runs at its lowest step (Off, Sleep or a speed),
+    level 4 (unhealthy air) at the profile's top: Fast the purifier's highest speed,
+    Normal one speed below, Quiet two below (never below Sleep, or speed 1
+    without it). Levels 2 and 3 are spread between, as a humidifier's mist
+    (_spread). A Core600S from speed 1 (Sleep and speeds 1-4): Quiet 1, 2, 2,
+    2; Normal 1, 2, 3, 3; Fast 1, 2, 3, 4. Manual (its level, or a speed set
+    on the room's fan) runs the whole range, as Fast.
     """
     if level <= 0:
         return None
     ladder = member_ladder(speeds, has_sleep)
     fastest = int(ladder[-1])
-    high = max(1, min(rng.highest or fastest, fastest) - PROFILE_DROP.get(aq_mode, 0))
-    steps = _member_steps(ladder, has_sleep, rng, high, quiet=aq_mode == AQ_QUIET)
-    index = min(level, MAX_LEVEL) - 1
-    top = MAX_LEVEL - 2  # bad air runs the top already
-    if index == 0:
-        return steps[0]
-    if index >= top:
-        return steps[-1]
-    return steps[min(len(steps) - 1, max(1, round(index * (len(steps) - 1) / top)))]
+    top = min(rng.highest or fastest, fastest) - PROFILE_DROP.get(aq_mode, 0)
+    high: Step = top if top >= 1 else (STEP_SLEEP if has_sleep else 1)
+    return _spread(_member_steps(ladder, has_sleep, rng, high), level, MAX_LEVEL)
 
 
 def member_step(
@@ -814,20 +826,14 @@ def member_step(
     ladder = member_ladder(speeds, has_sleep)
     fastest = int(ladder[-1])
     steps = _member_steps(ladder, has_sleep, rng, min(rng.highest or fastest, fastest))
-    index = min(level, levels) - 1
-    if len(steps) <= levels:
-        return steps[min(index, len(steps) - 1)]
-    # the step at or above lowest + index * (highest - lowest) / (levels - 1)
-    v0, v1, gaps = _step_value(steps[0]), _step_value(steps[-1]), levels - 1
-    target = v0 * gaps + index * (v1 - v0)
-    return next(step for step in steps if _step_value(step) * gaps >= target)
+    return _spread(steps, level, levels)
 
 
 def type_level(config: RoomConfig, kind: str, value: float) -> int:
-    """The air quality, 0-4, an air-quality value of this type gives.
+    """The air quality, 0-3, an air-quality value of this type gives.
 
-    The Levoit AQI level 1-4 (very good to poor) is 0-3: a purifier never
-    says hazardous. A PM value is the number of the type's thresholds it meets.
+    The Levoit AQI level 1-4 (very good to poor) is 0-3. A PM value is the
+    number of the type's thresholds it meets.
     """
     if kind == AQI:
         return min(max(round(value), 1), 4) - 1
@@ -926,7 +932,7 @@ def _rated(config: RoomConfig, types: list[TypeValue]) -> list[TypeValue]:
 
 
 def quality_name(level: int | None, kind: str | None) -> str | None:
-    """An air quality (0-4) in the words of what rated it: the AQI index or the calculated AQI."""
+    """An air quality (0-3) in the words of what rated it: the AQI index or the calculated AQI."""
     if level is None:
         return None
     names = INDEX_NAMES if kind == AQI else CALCULATED_NAMES
@@ -953,7 +959,7 @@ class Evaluation:
     worst: TypeValue | None  # the type that sets the target
     rising: Reading | None  # a PM2.5 sensor climbing fast, if any
     usable: int  # air-quality sensors with a number
-    # the air quality the level is for (hazardous rising fast); None without a value
+    # the air quality the level is for (bad rising fast); None without a value
     sensor_level: int | None = None
 
 
@@ -1020,7 +1026,7 @@ def air_quality(config: RoomConfig, readings: Iterable[Reading]) -> AirQuality:
 def evaluate(config: RoomConfig, readings: Iterable[Reading], history: History) -> Evaluation:
     """The level the sensors ask for (Auto), in the room's profile.
 
-    Rising fast counts as hazardous: level 5.
+    Rising fast counts as bad air: level 4.
     """
     readings = list(readings)
     types = type_values(config, readings)
@@ -1503,14 +1509,13 @@ AQI_BANDS: dict[str, tuple[tuple[float, float, int, int], ...]] = {
 AQI_MAX = 500
 AQI_WINDOW_S = 600  # the room's AQI averages the last 10 minutes
 
-# the AQI categories, by their highest AQI
+# the AQI categories, by their highest AQI: the EPA's first four, its Very
+# unhealthy and Hazardous counting as Unhealthy
 AQI_CATEGORIES = (
     (50, "good"),
     (100, "moderate"),
     (150, "unhealthy_sensitive"),
-    (200, "unhealthy"),
-    (300, "very_unhealthy"),
-    (AQI_MAX, "hazardous"),
+    (AQI_MAX, "unhealthy"),
 )
 
 
@@ -1533,7 +1538,7 @@ def aqi_index(kind: str, concentration: float) -> int:
 
 
 def aqi_category(aqi: int) -> str:
-    """The category of an AQI: good to hazardous."""
+    """The category of an AQI: good to unhealthy."""
     return next(name for top, name in AQI_CATEGORIES if aqi <= top or top == AQI_MAX)
 
 

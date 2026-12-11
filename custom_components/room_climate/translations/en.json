@@ -89,9 +89,7 @@
               "good": "Good",
               "moderate": "Moderate",
               "unhealthy_sensitive": "Unhealthy for sensitive groups",
-              "unhealthy": "Unhealthy",
-              "very_unhealthy": "Very unhealthy",
-              "hazardous": "Hazardous"
+              "unhealthy": "Unhealthy"
             }
           },
           "main_pollutant": {

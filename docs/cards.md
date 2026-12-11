@@ -48,7 +48,7 @@ the words of the room's *Room AQI from* (see
 [Room AQI](rooms.md#devices-and-sensors)):
 
 - **Calculated from the particles** (US EPA): *Good*, *Moderate*, *Unhealthy
-  for sensitive groups*, *Unhealthy*, *Very unhealthy*.
+  for sensitive groups*, *Unhealthy* (worse counts as Unhealthy).
 - **The AQI index** of its purifiers: *Very good*, *Good*, *Moderate*,
   *Poor*.
 
@@ -58,8 +58,9 @@ way. Every value is a small tile: the type's icon, the value with its unit,
 the name with its dot. PM2.5 gets its dot from fixed cut-offs (12, 35 and
 55 µg/m³).
 
-A room's purifiers run at a **level**, from 1 to 5: the room's air quality
-plus one. The cards show it as bars and as "level 3", never with air words.
+A room's purifiers run at a **level**, from 1 to 4: the room's air quality
+plus one, or the level picked in Manual. The cards show it as bars and as
+"level 3" ("Manual · speed 2", "Manual · mist 3"), never with air words.
 
 ## Room card
 

@@ -20,7 +20,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.4.1, rooms as designed: one Room AQI, new pages and cards; windows, doors and presence.** Levoit units running the
+**Status: 0.5.0, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
@@ -111,16 +111,18 @@ closed and after a restart.
 - **One Room AQI:** what rates the room's air is your pick: its AQI
   calculated from the particles (US EPA), or the AQI index of its
   purifiers. The room shows it everywhere as one word with its dot, never a
-  number: *Good* to *Very unhealthy*, or *Very good* to *Poor*.
+  number: *Good* to *Unhealthy*, or *Very good* to *Poor*.
 - **Air quality:** the purifiers run on that AQI, a level from 1 (the best
-  air) to 5, each over its own speeds. *Quiet*, *Normal* and *Fast* set how
+  air) to 4, each over its own speeds. *Quiet*, *Normal* and *Fast* set how
   fast: Fast up to a purifier's highest speed, Normal up to one below, Quiet
-  up to two below and from Sleep. A fast rise in PM2.5 runs level 5.
+  up to two below. A fast rise in PM2.5 runs level 4.
 - **Humidity:** *Auto* runs the humidifiers on the room's humidity. They
   start 2 % below the target and turn off at it; the further below, the
   higher the mist. A humidifier on a smart plug is switched on and off.
-- **Manual is hands off:** each device runs as you set it. **Off is off:** it
-  turns the room's purifiers or humidifiers off.
+- **Manual at a level, or hands off:** pick a level 1–4 for the room's
+  purifiers (*Speed*) or humidifiers (*Mist*), or none and each device runs
+  as you set it. **Off is off:** it turns the room's purifiers or
+  humidifiers off.
 - **Hands off when you take over.** Change a device by hand and the room
   leaves it alone for 30 minutes.
 - **Heating and A/C:** the room's main thermostat (a Bosch room, a

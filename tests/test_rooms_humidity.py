@@ -247,6 +247,22 @@ async def test_on_off_units_tank_and_manual(
     assert calls == []
     assert hass.states.get(ROOM).attributes["status"] == "manual"
 
+    # Manual at a level: every humidifier at its step for it, the plug on
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/rooms/save",
+            "room": {**room, "hum_mode": "manual", "hum_manual_level": 2},
+        },
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert calls == [("switch.turn_on", PLUG, {})]
+    attributes = hass.states.get(ROOM).attributes
+    assert (attributes["status"], attributes["level"]) == ("manual", 2)
+    assert attributes["reason"] == "Manual: every humidifier at level 2"
+    calls.clear()
+
     # without a humidifier the room has no humidifier entity
     msg = await _call(
         client,
