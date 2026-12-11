@@ -155,7 +155,7 @@ const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || St
 // dashed as drawn, a strip for a band
 const swatchClass = (s) =>
   s.band
-    ? `sw band${s.heat ? " heat" : ""}`
+    ? `sw band${s.heat ? " heat" : ""}${s.binary ? ` b-${s.binary}` : ""}`
     : `sw c-${s.color}${s.axis === "right" || s.dashed === true ? " line" : ""}${
         (s.dashed ?? s.axis === "right") ? " dashed" : " solid"
       }`;
@@ -186,6 +186,44 @@ const attrHistory = (rows, attr, start, end, step) => {
     if (v != null && v !== "") points.push([t, v]);
   }
   return points;
+};
+// a binary sensor's state over time, from its history: "on" for a step with
+// any time on in it (a door opened for a minute still shows), else "off";
+// nothing while it is unavailable
+const binaryHistory = (rows, start, end, step) => {
+  const changes = (rows || [])
+    .map((row) => {
+      const at = row.lu != null ? row.lu * 1000 : Date.parse(row.last_updated ?? row.last_changed);
+      const state = row.s ?? row.state;
+      return [at, state === "on" || state === "off" ? state : null];
+    })
+    .filter(([at]) => Number.isFinite(at))
+    .sort((x, y) => x[0] - y[0]);
+  const points = [];
+  let i = -1;
+  for (let t = Math.ceil(start / step) * step; t <= end; t += step) {
+    while (i + 1 < changes.length && changes[i + 1][0] <= t) i++;
+    let v = i >= 0 ? changes[i][1] : null;
+    for (let j = i + 1; j < changes.length && changes[j][0] < t + step; j++)
+      if (changes[j][1] === "on") v = "on";
+      else v ??= changes[j][1];
+    if (v != null) points.push([t, v]);
+  }
+  return points;
+};
+// the room chart's strips under the temperature: the heating, and when a
+// window or door was open and someone was there (the room's binary sensors)
+const ROOM_STRIPS = [
+  { key: "window", title: "Windows", words: ["Closed", "Open"] },
+  { key: "door", title: "Doors", words: ["Closed", "Open"] },
+  { key: "presence", title: "Presence", words: ["Empty", "Occupied"] },
+];
+// a strip's sign in the axis column: which one it is
+const STRIP_ICONS = {
+  heat: "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0z",
+  window: "M6 3h12v17H6zM12 3v17M6 11.5h12M4 20.5h16",
+  door: "M6 21V3.5h12V21M3.5 21h17M14.5 12.5h.01",
+  presence: "M3 10.5 12 3l9 7.5M5 9v12h14V9M12 13.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8.5 21v-1a3.5 3.5 0 0 1 7 0v1",
 };
 // a thermostat's drawing: an A/C unit or a valve
 const thermoShape = (d) => (d?.options?.type === "ac" || d?.type === "ac" ? "ac" : "thermostat");
@@ -3203,7 +3241,7 @@ class RoomClimatePanel extends HTMLElement {
 
     const history = this._historyCard();
     const historyNote = history
-      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality.</div>`
+      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strips show its air quality, and when it heated, a window or door was open, and someone was there.</div>`
       : "";
 
     // the devices, by kind, as cards with their controls (as on the Devices tab)
@@ -6648,9 +6686,14 @@ class RoomClimatePanel extends HTMLElement {
         series.push(
           { key: "heat_target", title: "Heating target", color: "temp", axis: "left", dashed: true, range: TEMP_CHART_C, group: "climate",
             entity: climate, attr: "temperature", data: `${climate}|temperature` },
-          { key: "heat_action", title: "Heating", band: true, heat: true, group: "climate",
+          { key: "heat_action", title: "Heating", band: true, heat: true, group: "climate", strip: "heat",
             entity: climate, attr: "hvac_action", data: `${climate}|hvac_action` },
         );
+      // the windows, doors and presence, each a strip of its own below
+      for (const b of ROOM_STRIPS)
+        if (entities[b.key])
+          series.push({ key: b.key, title: b.title, band: true, binary: b.key, strip: b.key, words: b.words, group: "climate",
+            entity: entities[b.key], attr: "state", data: `${entities[b.key]}|state` });
       return series;
     }
     const controls = this._page?.controls || {};
@@ -6668,6 +6711,7 @@ class RoomClimatePanel extends HTMLElement {
   // AQI index's words), a purifier's 1-4 level or its 0-500 index's (0-3)
   _bandLevel(s, value) {
     if (s.heat) return HEAT_BANDS.includes(value) ? value : null;
+    if (s.binary) return value === "on" || value === "off" ? value : null;
     if (s.quality) {
       const q = Math.round(Number(value));
       if (!Number.isFinite(q) || q < 0 || q > 4) return null;
@@ -6680,6 +6724,7 @@ class RoomClimatePanel extends HTMLElement {
   _bandWord(s, level) {
     if (level == null) return "";
     if (s.heat) return hvacAction(level);
+    if (s.binary) return s.words[level === "on" ? 1 : 0];
     if (s.scale === "epa") return AQI_SCALES.calculated.words[level] || "";
     if (s.quality && s.scale !== "index") return airWord(level);
     return indexWord(level);
@@ -6697,7 +6742,7 @@ class RoomClimatePanel extends HTMLElement {
     let now = "—";
     if (s.constant != null) now = `${formatNumber(s.constant)} ${s.unit || ""}`.trim();
     else if (ok && s.attr) {
-      const v = st.attributes[s.attr];
+      const v = s.attr === "state" ? st.state : st.attributes[s.attr];
       now = s.band ? this._bandWord(s, this._bandLevel(s, v)) || "—" : v == null ? "—" : this._degrees(v);
     } else if (ok && s.band) {
       // its word, never a number
@@ -6752,7 +6797,11 @@ class RoomClimatePanel extends HTMLElement {
         data[id] = (result?.[id] || [])
           .map((p) => [typeof p.start === "number" ? p.start : Date.parse(p.start), p.mean])
           .filter(([t, v]) => Number.isFinite(t) && v !== null && v !== undefined);
-      for (const s of attrs) data[s.data] = attrHistory(states?.[s.entity], s.attr, start, end, range.step);
+      for (const s of attrs)
+        data[s.data] =
+          s.attr === "state"
+            ? binaryHistory(states?.[s.entity], start, end, range.step)
+            : attrHistory(states?.[s.entity], s.attr, start, end, range.step);
       this._history = { name, range: rangeKey, start, end, at: Date.now(), data };
       this._historyError = null;
     } catch (err) {
@@ -6816,14 +6865,12 @@ class RoomClimatePanel extends HTMLElement {
     const sections = HISTORY_GROUPS.filter(([g]) => series.some((s) => s.group === g))
       .map(([g, title]) => {
         const on = shown.filter((s) => s.group === g);
-        const band = on.find((s) => s.band);
+        const bands = on.filter((s) => s.band);
         const lines = on.filter((s) => !s.band);
         let chart = "";
         if (h)
           chart = on.length
-            ? `${lines.length ? this._plot(lines, h) : ""}${
-                band ? `<div class="hist-row band-row"><div></div>${this._bandStrip(band, h)}<div></div></div>` : ""
-              }${this._timeAxis(h)}`
+            ? `${lines.length ? this._plot(lines, h) : ""}${bands.map((s) => this._bandRow(s, h)).join("")}${this._timeAxis(h)}`
             : `<div class="hist-empty muted">Pick a reading to see its history.</div>`;
         return `<div class="hist-sec" data-group="${g}">
           <div class="hist-sub"><h3>${esc(title)}</h3><div class="legend">${series
@@ -6839,6 +6886,17 @@ class RoomClimatePanel extends HTMLElement {
     return `<div class="hist hist-groups${stale ? " stale" : ""}" tabindex="0" aria-label="${esc(
       `History, ${HISTORY_RANGES[h.range].label}`,
     )}; arrow keys move through the readings">${sections}<div class="hist-tip" hidden></div></div>`;
+  }
+
+  // a strip below a chart; the temperature's (heating, windows, doors,
+  // presence) with a sign of which one it is in the axis column
+  _bandRow(s, h) {
+    const sign = s.strip
+      ? `<span class="strip-sign s-${s.strip}" title="${esc(s.title)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${
+          STRIP_ICONS[s.strip]
+        }"></path></svg></span>`
+      : "";
+    return `<div class="hist-row band-row"><div class="strip-y">${sign}</div>${this._bandStrip(s, h)}<div></div></div>`;
   }
 
   // the air quality over time: a strip coloured by it (words in the tooltip)
@@ -6859,7 +6917,7 @@ class RoomClimatePanel extends HTMLElement {
       .map(({ lvl, start, end }) => {
         const x = this._x(start, h);
         const w = Math.max(0.5, this._x(Math.min(end, h.end), h) - x);
-        const cls = s.heat ? `h-${lvl}` : s.scale === "epa" ? `e${lvl}` : `q${s.scale === "index" || !s.quality ? indexQ(lvl) : lvl}`;
+        const cls = s.heat ? `h-${lvl}` : s.binary ? `b-${s.binary}-${lvl}` : s.scale === "epa" ? `e${lvl}` : `q${s.scale === "index" || !s.quality ? indexQ(lvl) : lvl}`;
         return `<rect class="${cls}" x="${x.toFixed(1)}" y="0" width="${w.toFixed(2)}" height="10"></rect>`;
       })
       .join("");
@@ -7181,6 +7239,10 @@ const STYLE = `
   --lv-temp: #d84315;
   --lv-voc: #8e5bb5;
   --lv-co2: #2e8b57;
+  /* the strips: a window or door open, someone there */
+  --lv-window: #26a69a; --lv-door: #8d6e63; --lv-presence: #5c6bc0;
+  /* the heating strip: idle in grey, heating in the temperature's colour */
+  --lv-idle: color-mix(in srgb, var(--secondary-text-color) 40%, transparent);
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
   /* air quality 0-4, very good to hazardous: green, mustard, orange, red, deep red */
@@ -7194,6 +7256,7 @@ const STYLE = `
   --lv-temp: #ff8a65;
   --lv-voc: #c7a3e6;
   --lv-co2: #7fd1a1;
+  --lv-window: #4db6ac; --lv-door: #bcaaa4; --lv-presence: #9fa8da;
   --lv-log-ok: #81c784; --lv-log-warn: #ffb74d;
   --lv-pm1: #8fd3f7;
   --lv-pm10: #5b8fd6;
@@ -7544,7 +7607,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lg.off .sw { background: none !important; box-shadow: inset 0 0 0 1.5px var(--secondary-text-color); }
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
-.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, color-mix(in srgb, var(--lv-temp) 22%, transparent) 50%); }
+.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, var(--lv-idle) 50%); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
   background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
@@ -7554,8 +7617,19 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-band .e0 { fill: #2e9e44; } .hist-band .e1 { fill: #e2c22a; } .hist-band .e2 { fill: #f59a23; }
 .hist-band .e3 { fill: #e2402b; } .hist-band .e4 { fill: #b3171a; }
 .hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
-.hist-band .h-idle { fill: color-mix(in srgb, var(--lv-temp) 22%, transparent); }
+.hist-band .h-idle { fill: var(--lv-idle); }
 .hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
+.hist-band .b-window-on { fill: var(--lv-window); } .hist-band .b-door-on { fill: var(--lv-door); }
+.hist-band .b-presence-on { fill: var(--lv-presence); }
+.hist-band [class$="-off"] { fill: transparent; }
+.sw.band.b-window { background: var(--lv-window); } .sw.band.b-door { background: var(--lv-door); }
+.sw.band.b-presence { background: var(--lv-presence); }
+.strip-y { display: flex; justify-content: flex-end; align-items: center; }
+.strip-sign { display: flex; }
+.strip-sign svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.strip-sign.s-heat { color: var(--lv-temp); } .strip-sign.s-window { color: var(--lv-window); }
+.strip-sign.s-door { color: var(--lv-door); } .strip-sign.s-presence { color: var(--lv-presence); }
 .hist-band .xhair { stroke: var(--primary-text-color); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .hist { position: relative; margin: 0 20px 14px; outline: none; transition: opacity 0.2s; }
 .hist:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 4px; border-radius: 4px; }

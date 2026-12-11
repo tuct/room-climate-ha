@@ -48,6 +48,9 @@ only it does: putting Levoit units on ESPHome and updating them.
   an option, on each sensor alone (the room's average missed them). The
   *Window detected* sensor is gone: the detection counts among the room's
   *Windows*. A sensor's name in the room's lists opens it in Home Assistant.
+- **0.4.1:** the room's windows, doors and presence as strips under the
+  temperature chart, beside its heating: when a window was open, and the
+  temperature fell.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

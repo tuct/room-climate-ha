@@ -200,7 +200,10 @@ Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
 temperature and humidity (with the humidifiers' target in Auto). With a main
 thermostat, the temperature chart also shows its target as a dashed line and
-a strip of what it did: heating, idle or off. Its scales stay at 15 to
+a strip of what it did: heating, idle or off. Below it, a strip each for the
+room's windows, doors and presence: when one was open, when someone was
+there (a door open for a minute still shows, as one step of the chart). A
+sign beside each strip says which it is. Its scales stay at 15 to
 30 °C and 30 to 80 %, wider only for a reading beyond. Each reading switches
 on and off in its legend; hovering a chart shows its readings at that time,
 with a dot on each line.

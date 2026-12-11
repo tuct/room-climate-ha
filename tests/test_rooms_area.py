@@ -273,11 +273,11 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
         sensors=[{**s, "source": "manual"} for s in binary],
     )
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_windows")
+    room_window = hass.states.get("binary_sensor.living_room_window")
     assert room_window.state == "off"
     assert room_window.attributes["device_class"] == "window"
     assert room_window.attributes["open"] == []
-    room_door = hass.states.get("binary_sensor.living_room_doors")
+    room_door = hass.states.get("binary_sensor.living_room_door")
     assert room_door.state == "off"
     assert room_door.attributes["device_class"] == "door"
     room_presence = hass.states.get("binary_sensor.living_room_presence")
@@ -289,18 +289,18 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
     # a door opens: the doors, not the windows
     hass.states.async_set(DOOR, "on", {"device_class": "door"})
     await _settle(hass)
-    room_door = hass.states.get("binary_sensor.living_room_doors")
+    room_door = hass.states.get("binary_sensor.living_room_door")
     assert room_door.state == "on"
     assert room_door.attributes["open"] == [DOOR]
     assert room_door.attributes["since"] is not None
-    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
+    assert hass.states.get("binary_sensor.living_room_window").state == "off"
     msg = await _call(client, {"type": "room_climate/rooms/list"})
     (listed,) = msg["result"]["rooms"]
     assert listed["state"]["door"]["open"] is True
     assert listed["state"]["window"]["open"] is False
     assert listed["state"]["presence"]["occupied"] is False
-    assert listed["entities"]["window"] == "binary_sensor.living_room_windows"
-    assert listed["entities"]["door"] == "binary_sensor.living_room_doors"
+    assert listed["entities"]["window"] == "binary_sensor.living_room_window"
+    assert listed["entities"]["door"] == "binary_sensor.living_room_door"
     assert listed["entities"]["presence"] == "binary_sensor.living_room_presence"
 
     # the door added as a window instead: a window now
@@ -312,7 +312,7 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
         sensors=[{"entity_id": DOOR, "type": "window", "source": "manual"}],
     )
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_windows")
+    room_window = hass.states.get("binary_sensor.living_room_window")
     assert room_window.state == "on"
     assert room_window.attributes["open"] == [DOOR]
 
@@ -320,8 +320,8 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
     await _save_room(client, id=room["id"], area_id=area.id, purifiers=["fan.living"])
     await _settle(hass)
     ent_reg = er.async_get(hass)
-    assert ent_reg.async_get("binary_sensor.living_room_windows") is None
-    assert ent_reg.async_get("binary_sensor.living_room_doors") is None
+    assert ent_reg.async_get("binary_sensor.living_room_window") is None
+    assert ent_reg.async_get("binary_sensor.living_room_door") is None
     assert ent_reg.async_get("binary_sensor.living_room_presence") is None
 
 
@@ -377,7 +377,7 @@ async def test_window_detected(
     await _settle(hass)
     # off by default: no window at all
     assert room["window_detect"] == {"enabled": False, "temperature": False, "co2": False}
-    assert hass.states.get("binary_sensor.living_room_windows") is None
+    assert hass.states.get("binary_sensor.living_room_window") is None
 
     await _save_room(
         client,
@@ -388,7 +388,7 @@ async def test_window_detected(
         window_detect={"temperature": True},
     )
     await _settle(hass)
-    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
+    assert hass.states.get("binary_sensor.living_room_window").state == "off"
     # the earlier sensor of its own is gone
     assert hass.states.get("binary_sensor.living_room_window_detected") is None
 
@@ -396,7 +396,7 @@ async def test_window_detected(
     await _later(hass, freezer, 1)
     hass.states.async_set("sensor.living_temperature", "20.3", TEMPERATURE)
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_windows")
+    room_window = hass.states.get("binary_sensor.living_room_window")
     assert room_window.state == "on"
     assert room_window.attributes["open"] == ["detected"]
     msg = await _call(client, {"type": "room_climate/rooms/list"})
@@ -412,13 +412,15 @@ async def test_window_detected(
     await _later(hass, freezer, 2)
     hass.states.async_set("sensor.living_temperature", "20.1", TEMPERATURE)
     await _settle(hass)
-    assert hass.states.get("binary_sensor.living_room_windows").state == "on"
+    assert hass.states.get("binary_sensor.living_room_window").state == "on"
     await _later(hass, freezer, 1)
     hass.states.async_set("sensor.living_temperature", "20.4", TEMPERATURE)
     await _settle(hass)
-    assert hass.states.get("binary_sensor.living_room_windows").state == "off"
+    assert hass.states.get("binary_sensor.living_room_window").state == "off"
 
-    # from the CO2 only: 200 ppm lower within a minute is open
+    # from the CO2 only: 200 ppm lower within a minute is open (on a new
+    # connection: the clock's jumps outlast the old one's heartbeat)
+    client = await hass_ws_client(hass)
     await _save_room(
         client,
         id=room["id"],
@@ -427,11 +429,10 @@ async def test_window_detected(
         sensors=sensors,
         window_detect={"temperature": False, "co2": True},
     )
-    await _settle(hass)
     await _later(hass, freezer, 1)
     hass.states.async_set("sensor.living_co2", "800", CO2)
     await _settle(hass)
-    room_window = hass.states.get("binary_sensor.living_room_windows")
+    room_window = hass.states.get("binary_sensor.living_room_window")
     assert room_window.state == "on"
     assert room_window.attributes["open"] == ["detected_co2"]
     msg = await _call(client, {"type": "room_climate/rooms/list"})
