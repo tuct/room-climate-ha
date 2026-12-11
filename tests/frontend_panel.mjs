@@ -927,3 +927,52 @@ test("the footer names the version without the build's hash", () => {
   p._render();
   assert.match(root.innerHTML, /<div class="footer muted">Room Climate 0\.3\.1<\/div>/);
 });
+
+test("a room's chart: a strip each for its windows, doors and presence, under the temperature", () => {
+  const p = panel([], {
+    "binary_sensor.r_windows": ["on"],
+    "binary_sensor.r_doors": ["off"],
+    "binary_sensor.r_presence": ["on"],
+  });
+  p._view = "roomdetail";
+  p._detailId = "r1";
+  const room = {
+    id: "r1", sensors: [], humidifiers: [],
+    entities: { temperature: "sensor.r_temperature", window: "binary_sensor.r_windows", door: "binary_sensor.r_doors", presence: "binary_sensor.r_presence" },
+  };
+  p._detailRoom = () => room;
+  p._thermoInfo = () => null;
+  const series = p._historySeries();
+  const strips = series.filter((s) => s.binary);
+  assert.deepEqual(strips.map((s) => [s.key, s.title, s.group, s.data]), [
+    ["window", "Windows", "climate", "binary_sensor.r_windows|state"],
+    ["door", "Doors", "climate", "binary_sensor.r_doors|state"],
+    ["presence", "Presence", "climate", "binary_sensor.r_presence|state"],
+  ]);
+  // the legend: its state now, in words
+  assert.match(p._legendChip(strips[0]), /<span class="sw band b-window"><\/span><span>Windows<\/span><b>Open<\/b>/);
+  assert.match(p._legendChip(strips[1]), /<span>Doors<\/span><b>Closed<\/b>/);
+  assert.match(p._legendChip(strips[2]), /<span>Presence<\/span><b>Occupied<\/b>/);
+  // one strip each, open runs coloured, with its sign
+  const start = 0;
+  const step = 5 * 60e3;
+  const h = {
+    range: "day", start, end: start + 24 * 3600e3,
+    data: {
+      "sensor.r_temperature": [[0, 21], [step, 20]],
+      "binary_sensor.r_windows|state": [[0, "off"], [step, "on"], [2 * step, "on"], [3 * step, "off"]],
+      "binary_sensor.r_doors|state": [[0, "off"]],
+      "binary_sensor.r_presence|state": [[0, "on"]],
+    },
+  };
+  p._history = h;
+  p._historyRange = "day";
+  const html = p._historyGroups(series, series, h);
+  const climate = html.split('data-group="climate"')[1];
+  assert.equal((climate.match(/class="hist-band"/g) || []).length, 3);
+  assert.match(climate, /<span class="strip-sign s-window" title="Windows">/);
+  assert.match(climate, /<span class="strip-sign s-presence" title="Presence">/);
+  assert.match(climate, /<rect class="b-window-on" x="[\d.]+" y="0" width="[\d.]+" height="10"><\/rect>/);
+  assert.equal((climate.match(/class="b-window-on"/g) || []).length, 1); // one run
+  assert.equal(p._bandWord(strips[2], "off"), "Empty");
+});
