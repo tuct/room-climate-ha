@@ -3241,7 +3241,7 @@ class RoomClimatePanel extends HTMLElement {
 
     const history = this._historyCard();
     const historyNote = history
-      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strip shows its air quality.</div>`
+      ? `<div class="hint gd-note">The room's combined values, as set per sensor type in the editor; the strips show its air quality, and when it heated, a window or door was open, and someone was there.</div>`
       : "";
 
     // the devices, by kind, as cards with their controls (as on the Devices tab)
