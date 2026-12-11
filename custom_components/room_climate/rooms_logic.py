@@ -123,6 +123,7 @@ AQ_QUIET = "quiet"  # up to two speeds below the highest, never below Sleep
 AQ_NORMAL = "normal"  # up to one speed below the highest
 AQ_FAST = "fast"  # up to the highest
 AQ_MODES = (AQ_MANUAL, AQ_QUIET, AQ_NORMAL, AQ_FAST)
+AQ_PROFILES = (AQ_QUIET, AQ_NORMAL, AQ_FAST)
 # how many speeds below a purifier's highest each profile tops out
 PROFILE_DROP = {AQ_QUIET: 2, AQ_NORMAL: 1}
 # a group's mode, before rooms: Auto became Normal, Manual (one level) Manual
@@ -305,6 +306,8 @@ class RoomConfig:
     respect_manual: bool = True
     manual_pause_min: int = 30
     aq_mode: str = AQ_NORMAL
+    # Auto's profile, kept while in Manual: Auto goes back to it
+    aq_profile: str = AQ_NORMAL
     # Manual: the level the purifiers run at, 1-4 (None: each runs as it is set)
     manual_level: int | None = None
     # per purifier: its lowest and highest step (absent: speed 1 to its fastest)
@@ -376,6 +379,7 @@ class RoomConfig:
             "respect_manual": self.respect_manual,
             "manual_pause_min": self.manual_pause_min,
             "aq_mode": self.aq_mode,
+            "aq_profile": self.aq_mode if self.aq_mode in AQ_PROFILES else self.aq_profile,
             "manual_level": self.manual_level,
             "member_speeds": {m: s.as_dict() for m, s in self.member_speeds.items()},
             "humidifiers": list(self.humidifiers),
@@ -665,7 +669,12 @@ def parse_config(data: Mapping[str, Any], *, check: bool = True) -> RoomConfig:
         turn_on=_bool(data, "turn_on", True),
         respect_manual=_bool(data, "respect_manual", True),
         manual_pause_min=_int(data, "manual_pause_min", 30, 1, 1440),
-        aq_mode=_aq_mode(data),
+        aq_mode=(aq_mode := _aq_mode(data)),
+        aq_profile=(
+            aq_mode
+            if aq_mode in AQ_PROFILES
+            else _choice(data, "aq_profile", AQ_NORMAL, AQ_PROFILES)
+        ),
         # a group's Manual held a level of its own (1-5): a room's starts with none
         manual_level=_level(data, "manual_level") if "aq_mode" in data else None,
         member_speeds=_member_speeds(data, purifiers),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from custom_components.room_climate.rooms_logic import (
@@ -302,6 +304,21 @@ def test_parse_manual_levels() -> None:
     config = _config(aq_mode=AQ_MANUAL, manual_level=2, hum_manual_level=4)
     assert (config.manual_level, config.hum_manual_level) == (2, 4)
     assert parse_config(config.as_dict()) == config
+
+
+def test_parse_aq_profile() -> None:
+    """Auto's profile is kept in Manual, so Auto goes back to it."""
+    assert _config().aq_profile == AQ_NORMAL
+    assert _config(aq_mode=AQ_QUIET).aq_profile == AQ_QUIET
+    # a profile picked as the mode wins over a stored one
+    assert _config(aq_mode=AQ_FAST, aq_profile=AQ_QUIET).aq_profile == AQ_FAST
+    config = _config(aq_mode=AQ_MANUAL, aq_profile=AQ_QUIET)
+    assert config.aq_profile == AQ_QUIET
+    assert parse_config(config.as_dict()) == config
+    # a mode changed in place (the fan's preset) is the profile it saves
+    assert replace(config, aq_mode=AQ_FAST).as_dict()["aq_profile"] == AQ_FAST
+    with pytest.raises(RoomError):
+        _config(aq_mode=AQ_MANUAL, aq_profile=AQ_MANUAL)
 
 
 def test_parse_room_before_hazardous() -> None:
