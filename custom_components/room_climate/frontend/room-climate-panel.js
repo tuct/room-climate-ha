@@ -7241,6 +7241,8 @@ const STYLE = `
   --lv-co2: #2e8b57;
   /* the strips: a window or door open, someone there */
   --lv-window: #26a69a; --lv-door: #8d6e63; --lv-presence: #5c6bc0;
+  /* the heating strip: idle in grey, heating in the temperature's colour */
+  --lv-idle: color-mix(in srgb, var(--secondary-text-color) 40%, transparent);
   --lv-h1: #b3e5fc; --lv-h2: #4fc3f7; --lv-h3: #0288d1; --lv-h4: #01579b;
   --lv-log-ok: #2e7d32; --lv-log-warn: #b26a00;
   /* air quality 0-4, very good to hazardous: green, mustard, orange, red, deep red */
@@ -7605,7 +7607,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .lg.off .sw { background: none !important; box-shadow: inset 0 0 0 1.5px var(--secondary-text-color); }
 .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .sw.c-pm { background: var(--lv-pm); } .sw.c-cadr { background: var(--lv-cadr); }
-.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, color-mix(in srgb, var(--lv-temp) 22%, transparent) 50%); }
+.sw.band.heat { background: linear-gradient(90deg, var(--lv-temp) 50%, var(--lv-idle) 50%); }
 .sw.band { width: 16px; height: 8px; border-radius: 2px;
   background: linear-gradient(90deg, var(--lv-q0) 20%, var(--lv-q1) 20% 40%, var(--lv-q2) 40% 60%, var(--lv-q3) 60% 80%, var(--lv-q4) 80%); }
 .hist-band { display: block; width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--lv-track); }
@@ -7615,7 +7617,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .hist-band .e0 { fill: #2e9e44; } .hist-band .e1 { fill: #e2c22a; } .hist-band .e2 { fill: #f59a23; }
 .hist-band .e3 { fill: #e2402b; } .hist-band .e4 { fill: #b3171a; }
 .hist-band .h-heating, .hist-band .h-preheating { fill: var(--lv-temp); }
-.hist-band .h-idle { fill: color-mix(in srgb, var(--lv-temp) 22%, transparent); }
+.hist-band .h-idle { fill: var(--lv-idle); }
 .hist-band .h-cooling { fill: var(--lv-hum); } .hist-band .h-off { fill: transparent; }
 .hist-band .b-window-on { fill: var(--lv-window); } .hist-band .b-door-on { fill: var(--lv-door); }
 .hist-band .b-presence-on { fill: var(--lv-presence); }
