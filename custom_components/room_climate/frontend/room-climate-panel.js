@@ -149,6 +149,15 @@ const HVAC_ACTIONS = {
   idle: "Idle",
   defrosting: "Defrosting",
 };
+// a thermostat's modes in the row's dropdown: what each does
+const HVAC_HINTS = {
+  heat: "to the target",
+  cool: "to the target",
+  heat_cool: "within a range",
+  auto: "its own schedule",
+  dry: "dries the air",
+  fan_only: "air only",
+};
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
 // a series' swatch, in the legend and the hover: its colour, a line solid or
@@ -567,6 +576,10 @@ const AQ_MODES = [
   ["fast", "Fast"],
 ];
 const AQ_WORDS = { off: "Off", manual: "Manual", quiet: "Quiet", normal: "Normal", fast: "Fast" };
+// Auto's profiles (as rooms_logic.AQ_PROFILES)
+const AQ_PROFILES = ["quiet", "normal", "fast"];
+// a device's Manual where it has no Manual preset (VeSync's): its speeds
+const MANUAL_MODE = "__manual__";
 // how many speeds below a purifier's highest each profile tops out (as rooms_logic.PROFILE_DROP)
 const PROFILE_DROP = { quiet: 2, normal: 1 };
 const PROFILE_TOPS = {
@@ -1101,6 +1114,11 @@ class RoomClimatePanel extends HTMLElement {
       this._edit.addOpen = null;
       this._render();
     }
+    // a control row's mode dropdown: any click closes it (a pick acts too)
+    if (this._ddOpen && !ev.target.closest('[data-action="dd"]')) {
+      this._ddOpen = null;
+      this._render();
+    }
     const target = ev.target.closest("[data-action]");
     if (!target) return;
     const { action, path } = target.dataset;
@@ -1108,6 +1126,24 @@ class RoomClimatePanel extends HTMLElement {
     switch (action) {
       case "none":
         // a control inside an overview card (the mode dropdown): not the card's link
+        break;
+      case "dd":
+        this._ddOpen = this._ddOpen === target.dataset.key ? null : target.dataset.key;
+        this._render();
+        break;
+      case "room-set":
+        await this._setRoom(target.dataset.id, JSON.parse(target.dataset.set));
+        break;
+      case "thermo-target":
+        // a target picked while off: back on in its last mode first
+        if (target.dataset.mode) this._acSet(target.dataset.entity, "mode", target.dataset.mode);
+        this._acSet(target.dataset.entity, "target", Number(target.dataset.value));
+        break;
+      case "svc-seq":
+        // a row's pick that needs more than one call: switched on, then set
+        for (const [domain, service, entity, args] of JSON.parse(target.dataset.calls)) {
+          if (!(await this._callService(domain, service, entity, args))) break;
+        }
         break;
       case "fold":
         this._fold ||= {};
@@ -1173,26 +1209,6 @@ class RoomClimatePanel extends HTMLElement {
         this._roomsError = null;
         this._render();
         this._subscribeRooms();
-        break;
-      case "room-aq": {
-        const value = target.dataset.value;
-        await this._setRoom(target.dataset.id, value === "off" ? { enabled: false } : { enabled: true, aq_mode: value });
-        break;
-      }
-      case "room-hum": {
-        const value = target.dataset.value;
-        await this._setRoom(
-          target.dataset.id,
-          value === "off" ? { hum_enabled: false } : { hum_enabled: true, hum_mode: value },
-        );
-        break;
-      }
-      case "room-target":
-        await this._setRoom(target.dataset.id, "hum_target", Number(target.dataset.value));
-        break;
-      // Manual's level: one for all the room's purifiers, or its humidifiers
-      case "room-level":
-        await this._setRoom(target.dataset.id, target.dataset.field, Number(target.dataset.value));
         break;
       case "sug-dismiss":
         await this._dismissArea(target.dataset.area);
@@ -1542,68 +1558,14 @@ class RoomClimatePanel extends HTMLElement {
     return notes ? `<div class="ac-notes" role="status">${notes}</div>` : "";
   }
 
-  // a room's main thermostat: its mode (Off first, then its own) and its target
-  // (17-26 °C within its own limits, not while off). As buttons on the room's
-  // page; as a dropdown after the target on its device card (`select`).
-  _thermoControls(entityId, { step, select = false, small = false, title = "" } = {}) {
-    const st = this._hass?.states?.[entityId];
-    if (!st) return "";
-    const usable = this._usable(st);
-    const a = st.attributes || {};
-    const pending = this._acPendingOf(entityId);
-    const shown = (field, actual) => {
-      const p = pending[field];
-      return p && !p.stale && !p.error ? p.value : actual;
-    };
-    const mode = shown("mode", usable ? st.state : null);
-    const dis = usable ? "" : "disabled";
-    const own = a.hvac_modes || [];
-    // Off first, then as HVAC_MODES lists them: Heat before Auto
-    const order = Object.keys(HVAC_MODES);
-    const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
-    const list = [...own].sort((x, y) => rank(x) - rank(y));
-    const of = title ? ` of ${title}` : "";
-    let modes = "";
-    if (list.length && select)
-      modes = `<select class="mode-select" data-action="none" data-thermo-mode="${esc(entityId)}" aria-label="${esc(`Mode${of}`)}" ${dis}>${
-        list.includes(mode) ? "" : `<option value="" selected disabled>${esc(hvacMode(mode) || "Mode")}</option>`
-      }${list.map((m) => `<option value="${esc(m)}"${m === mode ? " selected" : ""}>${esc(hvacMode(m))}</option>`).join("")}</select>`;
-    else if (list.length)
-      modes = `<div class="segs" role="group" aria-label="${esc(`Mode${of}`)}">${list
-        .map(
-          (m) =>
-            `<button class="seg${small ? " sm" : ""}${m === mode ? " on" : ""}" ${dis} aria-pressed="${m === mode}" data-action="ac-mode" data-entity="${esc(
-              entityId,
-            )}" data-value="${esc(m)}">${esc(hvacMode(m))}</button>`,
-        )
-        .join("")}</div>`;
-    const unit = this._hass?.config?.unit_system?.temperature || "°C";
-    let target = "";
-    const value = Number(shown("target", a.temperature));
-    if (mode && mode !== "off" && a.temperature != null && Number.isFinite(value)) {
-      const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
-      const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
-      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
-      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
-      const button = (delta, text, what) => {
-        const next = Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
-        return `<button class="step" aria-label="${what}" ${!usable || next === value ? "disabled" : ""} data-action="ac-target" data-entity="${esc(
-          entityId,
-        )}" data-field="target" data-value="${next}">${text}</button>`;
-      };
-      target = `<div class="stepper">${button(-stepBy, "−", "Lower the target")}<span class="val">Target ${esc(
-        formatNumber(value),
-      )} ${esc(unit)}</span>${button(stepBy, "+", "Raise the target")}</div>`;
-    }
-    const notes = this._acNotes(pending);
-    return select ? `${target}${modes}${notes}` : `${modes}${target}${notes}`;
-  }
-
+  // true once Home Assistant took it
   async _callService(domain, service, entityId, args) {
     try {
       await this._hass.callService(domain, service, { entity_id: entityId, ...args });
+      return true;
     } catch (err) {
       this._toast(`${err.message || err}`);
+      return false;
     }
   }
 
@@ -2093,45 +2055,10 @@ class RoomClimatePanel extends HTMLElement {
     // a mapped humidifier with no fan of ours: its humidifier entity
     const hum = fan ? null : this._dstate(d, "humidifier.humidifier");
     const on = (fan || hum)?.state === "on";
-    const a = fan?.attributes || {};
-    const step = Number(a.percentage_step) || 25;
-    const count = Math.max(1, Math.round(100 / step));
-    const level = on ? Math.round((Number(a.percentage) || 0) / step) : 0;
     const offline = this._isOffline(d, fan || hum);
-    // speed buttons and the mode dropdown; picking either turns it on too
-    const dis = offline ? "disabled" : "";
-    const presets = a.preset_modes || [];
-    const current = on && presets.includes(a.preset_mode) ? a.preset_mode : "";
-    const modeSelect =
-      fan && presets.length
-        ? `<select class="mode-select" data-action="none" data-preset="${esc(fan.entity_id)}" aria-label="Mode of ${esc(
-            d.title,
-          )}" ${dis}>${
-            current ? "" : `<option value="" selected disabled>${on ? "Mode" : "Off"}</option>`
-          }${presets
-            .map((m) => `<option value="${esc(m)}"${m === current ? " selected" : ""}>${esc(m)}</option>`)
-            .join("")}</select>`
-        : "";
-    const speedButtons = fan
-      ? Array.from({ length: count }, (_, i) => i + 1)
-          .map(
-            (n) =>
-              `<button class="seg sm${n === level ? " on" : ""}" aria-label="Speed ${n}" ${dis} ${this._svc(
-                "fan",
-                "set_percentage",
-                fan.entity_id,
-                { percentage: Math.min(100, Math.floor(n * step)) },
-              )}>${topTurbo(d, fan) && n === count ? "Turbo" : n}</button>`,
-          )
-          .join("")
-      : "";
-    const target = inRoom && !offline && on ? this._deviceTarget(d, fan, hum) : "";
-    const controls =
-      (fan && (modeSelect || speedButtons)) || target
-        ? `<div class="dc-controls">${
-            speedButtons && !target ? `<div class="segs" role="group" aria-label="Speed">${speedButtons}</div>` : ""
-          }${target}${modeSelect}</div>`
-        : "";
+    // power, its mode, the mode's options: one row at the card's foot
+    const row = fan || hum ? this._devRow(d, (key) => this._dstate(d, key), { name: d.title, offline }) : "";
+    const controls = row ? `<div class="dc-controls">${row}</div>` : "";
     const timerLeft =
       timerLeftMinutes(this._dstate(d, "text_sensor.timer_duration_remaining"));
     // the AQI dot: from the 1-4 level (air quality 0-3), else from the Eleva's index
@@ -2172,12 +2099,6 @@ class RoomClimatePanel extends HTMLElement {
       if (!stats[4]) stats[4] = humStat("humidity", "Target", "target");
     }
     const statsHtml = stats.join("");
-    const powered = fan || hum;
-    const power = powered
-      ? `<button class="power small${on ? " on" : ""}" aria-label="${on ? `Turn ${esc(d.title)} off` : `Turn ${esc(d.title)} on`}" title="${
-          on ? "Turn off" : "Turn on"
-        }" ${dis} ${this._svc(fan ? "fan" : "humidifier", on ? "turn_off" : "turn_on", powered.entity_id)}>${icon("power")}</button>`
-      : "";
     // under the name: model and filter; a line below: timer, update, offline and group
     const life = this._filterLife(d);
     const filter =
@@ -2194,12 +2115,6 @@ class RoomClimatePanel extends HTMLElement {
     const flags = [
       water ? `<span class="chip warning">${water}</span>` : "",
       timerLeft > 0 && on && !offline ? `<span class="chip info">Off in ${esc(formatMinutes(timerLeft))}</span>` : "",
-      // Levoit ESPHome builds and installs it: its page
-      this._updateDue(d) && !offline
-        ? d.source === "levoit_esphome"
-          ? `<button class="chip warning chip-btn" data-action="navigate" data-path="/levoit-esphome/config" title="Open Levoit ESPHome's Updates &amp; config">Update</button>`
-          : `<span class="chip warning" title="A firmware update is available: see its page">Update</span>`
-        : "",
       offline ? `<span class="chip bad-chip"><span class="dot-i"></span>Offline</span>` : "",
       d.source === "mapped"
         ? `<span class="chip info" title="Mapped by hand: its entities are picked in Room Climate">Mapped</span>`
@@ -2209,6 +2124,13 @@ class RoomClimatePanel extends HTMLElement {
         : "",
     ].join("");
     const groupChip = inRoom ? "" : this._roomChip(d);
+    // at the top right: a firmware update (Levoit ESPHome builds and installs it: its page)
+    const update =
+      this._updateDue(d) && !offline
+        ? d.source === "levoit_esphome"
+          ? `<button class="chip warning chip-btn dc-update" data-action="navigate" data-path="/levoit-esphome/config" title="Open Levoit ESPHome's Updates &amp; config">Update</button>`
+          : `<span class="chip warning dc-update" title="A firmware update is available: see its page">Update</span>`
+        : "";
     const path = this._devicePath(d.name);
     return `<div class="dcard${on && !offline ? " on" : ""}${offline ? " offline" : ""}" role="link" tabindex="0" data-action="navigate" data-path="${esc(
       path,
@@ -2228,36 +2150,11 @@ class RoomClimatePanel extends HTMLElement {
             flags || groupChip ? `<div class="dc-flags">${flags}${groupChip}</div>` : ""
           }
         </div>
-        ${power}
+        ${update}
       </div>
       ${statsHtml && !inRoom ? `<div class="stiles">${statsHtml}</div>` : ""}
       ${controls}
     </div>`;
-  }
-
-  // a humidifier's own target while it runs on it (its Auto): its number, or
-  // its humidifier entity's target
-  _deviceTarget(d, fan, hum) {
-    if (d.kind !== "humidifier") return "";
-    const mode = fan?.attributes?.preset_mode || hum?.attributes?.mode || "";
-    if (!/auto|humidity/i.test(mode)) return "";
-    const number = this._dstate(d, "number.humidity_target");
-    const [entity, domain, service, field, value, a] = this._usable(number)
-      ? [number.entity_id, "number", "set_value", "value", parseFloat(number.state), number.attributes]
-      : [hum?.entity_id, "humidifier", "set_humidity", "humidity", Number(hum?.attributes?.humidity), hum?.attributes || {}];
-    if (!entity || !Number.isFinite(value)) return "";
-    const now = Math.round(value);
-    const low = Number(a.min ?? a.min_humidity ?? HUM_TARGET[0]);
-    const high = Number(a.max ?? a.max_humidity ?? HUM_TARGET[1]);
-    const button = (delta, text, label) => {
-      const next = Math.min(high, Math.max(low, now + delta));
-      return `<button class="step" aria-label="${label}" ${next === now ? "disabled" : ""} ${this._svc(domain, service, entity, {
-        [field]: next,
-      })}>${text}</button>`;
-    };
-    return `<div class="stepper dc-target">${button(-1, "−", "Lower the target")}<span class="val">Target ${esc(
-      now,
-    )} %</span>${button(1, "+", "Raise the target")}</div>`;
   }
 
   // A thermostat as its climate entity and sensor roles say: what it reads,
@@ -2764,64 +2661,329 @@ class RoomClimatePanel extends HTMLElement {
     </div>`;
   }
 
-  _aqSegs(r, small = false) {
-    const mode = this._aqMode(r);
-    return `<div class="segs" role="group" aria-label="Air quality mode for ${esc(r.name)}">${AQ_MODES.map(
-      ([k, l]) =>
-        `<button class="seg${small ? " sm" : ""}${mode === k ? " on" : ""}" aria-pressed="${mode === k}" data-action="room-aq" data-id="${esc(
-          r.id,
-        )}" data-value="${k}">${l}</button>`,
-    ).join("")}</div>`;
+  // --- one control row everywhere: power, then the mode, then its options --------
+  // `modes`: [{ value, label, hint, attrs }], attrs being the pick's action;
+  // `current`: the mode's value; `opts`: the mode's options. Off greys nothing
+  // out: picking a mode or an option switches it on, and while it is off no
+  // option shows as picked.
+  _ctlRow({ key, on, name, power, modes = [], current = null, opts = "", disabled = false }) {
+    const dis = disabled ? " disabled" : "";
+    const powerBtn = `<button class="gpwr${on ? " on" : ""}" aria-pressed="${on}" aria-label="${esc(
+      `Power of ${name}`,
+    )}" title="${on ? "Turn off" : "Turn on"}"${dis} ${power}>${icon("power")}</button>`;
+    const cur = modes.find((m) => m.value === current);
+    const open = !disabled && this._ddOpen === key;
+    const menu = open
+      ? `<div class="ddmenu" role="listbox" aria-label="${esc(`Mode of ${name}`)}" data-action="none">${modes
+          .map(
+            (m) =>
+              `<button class="${m.value === current ? "cur" : ""}" role="option" aria-selected="${m.value === current}" ${
+                m.attrs
+              }><span>${esc(m.label)}</span>${m.hint ? `<span class="hint">${esc(m.hint)}</span>` : ""}</button>`,
+          )
+          .join("")}</div>`
+      : "";
+    const dd = modes.length
+      ? `<div class="dd"><button class="ddbtn${open ? " open" : ""}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(
+          `Mode of ${name}: ${cur?.label || "none"}`,
+        )}"${dis} data-action="dd" data-key="${esc(key)}"><span>${esc(cur?.label || "Mode")}</span>${icon(
+          "chevron",
+        )}</button>${menu}</div>`
+      : "";
+    return `<div class="gctl" data-action="none">${powerBtn}${dd}${opts && !disabled ? `<div class="gopts">${opts}</div>` : ""}</div>`;
   }
 
-  _humSegs(r, small = false) {
-    const mode = this._humMode(r);
-    return `<div class="segs" role="group" aria-label="Humidity mode for ${esc(r.name)}">${HUM_MODES.map(
-      ([k, l]) =>
-        `<button class="seg${small ? " sm" : ""}${mode === k ? " on" : ""}" aria-pressed="${mode === k}" data-action="room-hum" data-id="${esc(
-          r.id,
-        )}" data-value="${k}">${l}</button>`,
-    ).join("")}</div>`;
+  // a row's buttons: levels, speeds, profiles or an Auto preference
+  _ctlSeg(items, label, { tight = false } = {}) {
+    return `<div class="segs${tight ? " tight" : ""}" role="group" aria-label="${esc(label)}">${items
+      .map(
+        (x) =>
+          `<button class="seg${x.on ? " on" : ""}" aria-pressed="${Boolean(x.on)}"${
+            x.aria ? ` aria-label="${esc(x.aria)}"` : ""
+          } ${x.attrs}>${esc(x.label)}</button>`,
+      )
+      .join("")}</div>`;
   }
 
-  // Manual's level, 1-4, for all the room's purifiers (Speed) or humidifiers
-  // (Mist); each turns it into its own step (the editor's Speeds and Mist
-  // levels). None picked: hands off. Not for on/off humidifiers only.
-  _levelPicker(r, field, label) {
-    const value = r[field] || 0;
-    const what = field === "manual_level" ? "Purifier speed" : "Mist level";
-    return `<div class="lvl-pick"><span class="muted">${label}</span><div class="segs" role="group" aria-label="${esc(
-      `${what} for ${r.name}`,
-    )}">${ROOM_LEVELS.map(
-      (l) =>
-        `<button class="seg sm${l === value ? " on" : ""}" aria-pressed="${l === value}" data-action="room-level" data-id="${esc(
-          r.id,
-        )}" data-field="${field}" data-value="${l}">${l}</button>`,
-    ).join("")}</div></div>`;
+  // a row's target: − 50 % + and its icon (`down`/`up`: the actions, none at a limit)
+  _ctlTarget(text, down, up, kind) {
+    const what = kind === "temp" ? "Target temperature" : "Target humidity";
+    return `<span class="gstep"><span class="stepper"><button class="step" aria-label="Lower the target" ${
+      down || "disabled"
+    }>−</button><span class="val">${esc(text)}</span><button class="step" aria-label="Raise the target" ${
+      up || "disabled"
+    }>+</button></span><svg class="tgt c-${kind}" viewBox="0 0 24 24" role="img" aria-label="${what}"><title>${what}</title><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="4"></circle><circle class="dot" cx="12" cy="12" r="0.8"></circle></svg></span>`;
   }
 
-  _aqPicker(r) {
-    return this._aqMode(r) === "manual" && r.purifiers.length ? this._levelPicker(r, "manual_level", "Speed") : "";
+  _ctlNote(text) {
+    return `<span class="ctl-note">${esc(text)}</span>`;
   }
 
-  // the humidifiers' picker beside the mode, where Auto has its target
-  _humControl(r) {
-    const mode = this._humMode(r);
-    if (mode === "auto") return this._targetStepper(r.hum_target, "room-target", `data-id="${esc(r.id)}"`);
-    if (mode === "manual" && (r.humidifiers || []).some((h) => this._humidifierInfo(h)))
-      return this._levelPicker(r, "hum_manual_level", "Mist");
-    return "";
+  // a room's change, as the row's action
+  _roomSet(r, changes) {
+    return `data-action="room-set" data-id="${esc(r.id)}" data-set="${esc(JSON.stringify(changes))}"`;
   }
 
-  // the humidity target: − Target 50 % + (Auto only)
-  _targetStepper(target, action, attrs = "") {
-    const button = (delta, text, label) => {
-      const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
-      return `<button class="step" aria-label="${label}" ${next === target ? "disabled" : ""} data-action="${action}" ${attrs} data-value="${next}">${text}</button>`;
+  // the room's purifiers: Manual at a level 1-4, or Auto in a profile
+  _roomAqRow(r) {
+    const on = Boolean(r.enabled);
+    const manual = r.aq_mode === "manual";
+    const profile = AQ_PROFILES.includes(r.aq_mode) ? r.aq_mode : AQ_PROFILES.includes(r.aq_profile) ? r.aq_profile : "normal";
+    const set = (changes) => this._roomSet(r, { enabled: true, ...changes });
+    const modes = [
+      { value: "manual", label: "Manual", hint: "speed 1–4", attrs: set({ aq_mode: "manual" }) },
+      { value: "auto", label: "Auto", hint: "by air quality", attrs: set({ aq_mode: profile }) },
+    ];
+    const opts = manual
+      ? this._ctlSeg(
+          ROOM_LEVELS.map((l) => ({
+            label: String(l),
+            on: on && r.manual_level === l,
+            aria: `Level ${l}`,
+            attrs: set({ aq_mode: "manual", manual_level: l }),
+          })),
+          `Purifier level for ${r.name}`,
+        )
+      : this._ctlSeg(
+          AQ_PROFILES.map((p) => ({ label: AQ_WORDS[p], on: on && r.aq_mode === p, attrs: set({ aq_mode: p, aq_profile: p }) })),
+          `Auto profile for ${r.name}`,
+        );
+    return this._ctlRow({
+      key: `aq:${r.id}`,
+      on,
+      name: `the purifiers in ${r.name}`,
+      power: this._roomSet(r, { enabled: !on }),
+      modes,
+      current: manual ? "manual" : "auto",
+      opts,
+    });
+  }
+
+  // the room's humidifiers: Manual at a mist level 1-4 (on/off ones: just on),
+  // or Auto to the target
+  _roomHumRow(r) {
+    const on = Boolean(r.hum_enabled);
+    const manual = r.hum_mode === "manual";
+    const mist = (r.humidifiers || []).some((h) => this._humidifierInfo(h));
+    const set = (changes) => this._roomSet(r, { hum_enabled: true, ...changes });
+    const modes = [
+      { value: "manual", label: "Manual", hint: mist ? "mist 1–4" : "on / off", attrs: set({ hum_mode: "manual" }) },
+      { value: "auto", label: "Auto", hint: "to the target", attrs: set({ hum_mode: "auto" }) },
+    ];
+    let opts = "";
+    if (manual && mist)
+      opts = this._ctlSeg(
+        ROOM_LEVELS.map((l) => ({
+          label: String(l),
+          on: on && r.hum_manual_level === l,
+          aria: `Mist level ${l}`,
+          attrs: set({ hum_mode: "manual", hum_manual_level: l }),
+        })),
+        `Mist level for ${r.name}`,
+      );
+    else if (!manual) {
+      const target = Number(r.hum_target) || 50;
+      const to = (delta) => {
+        const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
+        return next === target ? "" : set({ hum_mode: "auto", hum_target: next });
+      };
+      opts = this._ctlTarget(`${target} %`, to(-1), to(1), "hum");
+    }
+    return this._ctlRow({
+      key: `hum:${r.id}`,
+      on,
+      name: `the humidifiers in ${r.name}`,
+      power: this._roomSet(r, { hum_enabled: !on }),
+      modes,
+      current: manual ? "manual" : "auto",
+      opts,
+    });
+  }
+
+  // a thermostat: power (off, or back to its last mode), its modes (Heat, Auto…)
+  // and its target. Picking a mode or a target switches it on.
+  _thermoRow(entityId, { step, title = "" } = {}) {
+    const st = this._hass?.states?.[entityId];
+    if (!st) return "";
+    const usable = this._usable(st);
+    const a = st.attributes || {};
+    const pending = this._acPendingOf(entityId);
+    const shown = (field, actual) => {
+      const p = pending[field];
+      return p && !p.stale && !p.error ? p.value : actual;
     };
-    return `<div class="stepper">${button(-1, "−", "Lower the target")}<span class="val">Target ${esc(
-      target,
-    )} %</span>${button(1, "+", "Raise the target")}</div>`;
+    const mode = shown("mode", usable ? st.state : null);
+    const on = Boolean(mode) && mode !== "off";
+    const order = Object.keys(HVAC_MODES);
+    const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
+    const list = (a.hvac_modes || []).filter((m) => m !== "off").sort((x, y) => rank(x) - rank(y));
+    this._lastHvac ||= {};
+    if (on && list.includes(mode)) this._lastHvac[entityId] = mode;
+    const back = list.includes(this._lastHvac[entityId]) ? this._lastHvac[entityId] : list.includes("heat") ? "heat" : list[0];
+    const current = on ? mode : back;
+    const ent = `data-entity="${esc(entityId)}"`;
+    const power = (a.hvac_modes || []).includes("off")
+      ? `data-action="ac-mode" ${ent} data-value="${on ? "off" : esc(back || "")}"`
+      : `data-action="ac-power" ${ent} data-value="${on ? "off" : "on"}"`;
+    const modes = list.map((m) => ({
+      value: m,
+      label: hvacMode(m),
+      hint: HVAC_HINTS[m] || "",
+      attrs: `data-action="ac-mode" ${ent} data-value="${esc(m)}"`,
+    }));
+    const unit = this._hass?.config?.unit_system?.temperature || "°C";
+    this._lastTarget ||= {};
+    const actual = Number(a.temperature);
+    if (a.temperature != null && Number.isFinite(actual)) this._lastTarget[entityId] = actual;
+    const value = Number(shown("target", this._lastTarget[entityId]));
+    let target = "";
+    if (Number.isFinite(value) && this._lastTarget[entityId] != null) {
+      const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
+      const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
+      const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
+      const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
+      const to = (delta) => {
+        const next = Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
+        return next === value
+          ? ""
+          : `data-action="thermo-target" ${ent} data-value="${next}"${on ? "" : ` data-mode="${esc(back || "")}"`}`;
+      };
+      target = this._ctlTarget(`${value.toFixed(stepBy < 1 ? 1 : 0)} ${unit}`, to(-stepBy), to(stepBy), "temp");
+    }
+    // nothing to set but power: its state in words instead
+    if (!list.length && !target) return "";
+    return `${this._ctlRow({
+      key: `thermo:${entityId}`,
+      on,
+      name: title || "the thermostat",
+      power,
+      modes,
+      current,
+      opts: target,
+      disabled: !usable,
+    })}${this._acNotes(pending)}`;
+  }
+
+  // a purifier or humidifier: power, its own modes, then the mode's options:
+  // Manual its speeds (mist levels), Auto its preference (a humidifier's
+  // target), Sleep or Pet a note. `get`: controls key -> state.
+  _devRow(dev, get, { name, offline = false } = {}) {
+    const fan = get("fan.fan") || get("fan.humidifier");
+    const hum = fan ? null : get("humidifier.humidifier");
+    const ent = fan || hum;
+    if (!ent) return "";
+    const humid = dev?.kind === "humidifier" || Boolean(get("fan.humidifier")) || Boolean(hum);
+    const on = ent.state === "on";
+    const a = ent.attributes || {};
+    const svc = (domain, service, args) => this._svc(domain, service, ent.entity_id, args);
+    // several calls in a row: switched on first where needed
+    const seq = (calls) => `data-action="svc-seq" data-calls="${esc(JSON.stringify(calls))}"`;
+    const step = Number(a.percentage_step) || 25;
+    const count = fan ? Math.max(1, Math.round(100 / step)) : 0;
+    const level = fan && on ? Math.round((Number(a.percentage) || 0) / step) : 0;
+    const pct = (n) => Math.min(100, Math.floor(n * step)); // 2 of 3 is 66 %: Home Assistant's speed 2
+    const own = (fan ? a.preset_modes : a.available_modes) || [];
+    const kindOf = (m) =>
+      m === MANUAL_MODE || /^(manual|normal)$/i.test(m)
+        ? "manual"
+        : /auto|humidity/i.test(m)
+          ? "auto"
+          : /sleep/i.test(m)
+            ? "sleep"
+            : /pet/i.test(m)
+              ? "pet"
+              : /turbo/i.test(m)
+                ? "turbo"
+                : "other";
+    // a fan with speeds and no Manual preset (VeSync's): Manual is its speeds
+    const list = fan && count > 1 && !own.some((m) => kindOf(m) === "manual") ? [MANUAL_MODE, ...own] : own;
+    const presetNow = fan ? a.preset_mode : a.mode;
+    // no preset set: its speeds, so Manual
+    const current = list.includes(presetNow) ? presetNow : (list.find((m) => kindOf(m) === "manual") ?? null);
+    const mode = current ? kindOf(current) : null;
+    const hints = {
+      manual: fan ? (humid ? "pick a mist level" : "pick a speed") : "",
+      auto: humid ? "to the target" : "device's own",
+      sleep: "quiet, dark",
+      pet: "pet hair, odours",
+      turbo: "top speed",
+    };
+    const pick = (m) => {
+      if (m === MANUAL_MODE) return svc("fan", "set_percentage", { percentage: pct(level || 1) });
+      if (fan) return on ? svc("fan", "set_preset_mode", { preset_mode: m }) : svc("fan", "turn_on", { preset_mode: m });
+      return on
+        ? svc("humidifier", "set_mode", { mode: m })
+        : seq([
+            ["humidifier", "turn_on", ent.entity_id, {}],
+            ["humidifier", "set_mode", ent.entity_id, { mode: m }],
+          ]);
+    };
+    const modes = list.map((m) => ({
+      value: m,
+      label: m === MANUAL_MODE ? "Manual" : m.charAt(0).toUpperCase() + m.slice(1),
+      hint: hints[kindOf(m)] || "",
+      attrs: pick(m),
+    }));
+    let opts = "";
+    if (mode === "manual" && count > 1) {
+      const turbo = topTurbo(dev, fan);
+      opts = this._ctlSeg(
+        Array.from({ length: count }, (_, i) => i + 1).map((n) => ({
+          label: turbo && n === count ? "Turbo" : String(n),
+          on: on && n === level,
+          aria: turbo && n === count ? "Turbo" : `${humid ? "Mist" : "Speed"} ${n}`,
+          attrs: svc("fan", "set_percentage", { percentage: pct(n) }),
+        })),
+        humid ? `Mist level of ${name}` : `Speed of ${name}`,
+        { tight: count > 5 },
+      );
+    } else if (mode === "auto" && humid) {
+      // the humidifier's own target: its number, or its humidifier entity's
+      const number = get("number.humidity_target");
+      const humEnt = hum || get("humidifier.humidifier");
+      const [entity, domain, service, field, value, ta] = this._usable(number)
+        ? [number.entity_id, "number", "set_value", "value", parseFloat(number.state), number.attributes]
+        : [humEnt?.entity_id, "humidifier", "set_humidity", "humidity", Number(humEnt?.attributes?.humidity), humEnt?.attributes || {}];
+      if (entity && Number.isFinite(value)) {
+        const now = Math.round(value);
+        const low = Number(ta.min ?? ta.min_humidity ?? HUM_TARGET[0]);
+        const high = Number(ta.max ?? ta.max_humidity ?? HUM_TARGET[1]);
+        const to = (delta) => {
+          const next = Math.min(high, Math.max(low, now + delta));
+          if (next === now) return "";
+          const set = [domain, service, entity, { [field]: next }];
+          return on ? this._svc(domain, service, entity, { [field]: next }) : seq([[fan ? "fan" : "humidifier", "turn_on", ent.entity_id, {}], set]);
+        };
+        opts = this._ctlTarget(`${now} %`, to(-1), to(1), "hum");
+      }
+    } else if (mode === "auto") {
+      // the purifier's Auto preference (Default, Quiet, Room Size…): picking one switches to Auto
+      const pref = get("select.auto_mode");
+      if (pref && (pref.attributes.options || []).length)
+        opts = this._ctlSeg(
+          pref.attributes.options.map((o) => ({
+            label: o,
+            on: on && pref.state === o,
+            attrs: seq([
+              ["select", "select_option", pref.entity_id, { option: o }],
+              ...(on ? [] : [["fan", "turn_on", ent.entity_id, { preset_mode: current }]]),
+            ]),
+          })),
+          `Auto preference of ${name}`,
+        );
+    } else if (mode === "sleep") opts = this._ctlNote(humid ? "Quiet mist, display off" : "Lowest speed, display off");
+    else if (mode === "pet") opts = this._ctlNote("Stronger on pet hair and odours");
+    else if (mode === "turbo") opts = this._ctlNote("Top speed");
+    return this._ctlRow({
+      key: `dev:${ent.entity_id}`,
+      on,
+      name,
+      power: svc(fan ? "fan" : "humidifier", on ? "turn_off" : "turn_on"),
+      modes,
+      current,
+      opts,
+      disabled: offline,
+    });
   }
 
   // a value of the room: 21.4 °C, with its unit from a sensor
@@ -2990,30 +3152,30 @@ class RoomClimatePanel extends HTMLElement {
     const air = r.purifiers.length
       ? `<div class="rc-sec">
           <div class="rc-sh"><span>Air quality${this._roomAqiWord(r) ? ` · ${this._roomAqiWord(r)}` : ""}</span>${this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds)}</div>
-          ${this._aqSegs(r, true)}
-          ${this._aqPicker(r)}
+          ${this._roomAqRow(r)}
         </div>`
       : "";
     const hum = st.humidity || {};
     const humidity = humidifiers.length
       ? `<div class="rc-sec rc-line">
           <div class="rc-sh"><span>Humidity</span>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
-          <div class="rc-row">${this._humSegs(r, true)}${this._humControl(r)}</div>
+          ${this._roomHumRow(r)}
         </div>`
       : "";
     const heat = st.heating;
     // the main thermostat's mode and target, set here as on the room's page
     const thermo = heat?.thermostat ? this._thermoInfo(heat.thermostat.device_id) : null;
     const heatCtl = thermo?.climate
-      ? this._thermoControls(thermo.climate, { step: thermo.target_step, small: true, title: heat.thermostat.title })
+      ? this._thermoRow(thermo.climate, { step: thermo.target_step, title: heat.thermostat.title })
       : "";
+    const heatTitle = heat?.thermostat && (heat?.ac_units || []).length ? "Heating / A/C" : heat?.thermostat ? "Heating" : "A/C";
     const heating = heat
       ? `<div class="rc-sec rc-line">
-          <div class="rc-sh"><span>Heating</span><span class="${heat.state === "heating" || heat.state === "cooling" ? "accent" : "muted"}">${esc(
+          <div class="rc-sh"><span>${heatTitle}</span><span class="${heat.state === "heating" || heat.state === "cooling" ? "accent" : "muted"}">${esc(
             HEAT_WORDS[heat.state] || "No reading",
           )}</span></div>
           <div class="rc-why"><span>${esc(this._heatLine(heat))}</span></div>
-          ${heatCtl ? `<div class="rc-row">${heatCtl}</div>` : ""}
+          ${heatCtl}
         </div>`
       : "";
     const noArea = r.area_id ? "" : `<span class="tag err">No area: pick one in the editor</span>`;
@@ -3140,7 +3302,7 @@ class RoomClimatePanel extends HTMLElement {
           : "";
         // its mode and target, set here; without a climate entity, in words
         const controls = info?.climate
-          ? this._thermoControls(info.climate, { step: info.target_step, title: main.title })
+          ? this._thermoRow(info.climate, { step: info.target_step, title: main.title })
           : "";
         ctl.push(
           controls ||
@@ -3185,9 +3347,7 @@ class RoomClimatePanel extends HTMLElement {
             mode === "off" ? "Humidity control is off · its humidifiers are off" : this._humReason(r),
           )
         : row("water", "hum", "Sensors", esc(from("humidity")));
-      const ctl = humidifiers.length
-        ? `${this._humSegs(r, true)}${this._humControl(r)}`
-        : "";
+      const ctl = humidifiers.length ? this._roomHumRow(r) : "";
       cards.push(card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl));
     }
 
@@ -3225,7 +3385,7 @@ class RoomClimatePanel extends HTMLElement {
             pmBox,
           )
         : row("purifier", "air", "Sensors", "No purifier in this room", "", pmBox);
-      cards.push(card("Air quality", value, body, r.purifiers.length ? `${this._aqSegs(r, true)}${this._aqPicker(r)}` : ""));
+      cards.push(card("Air quality", value, body, r.purifiers.length ? this._roomAqRow(r) : ""));
     }
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
   }
@@ -3345,7 +3505,7 @@ class RoomClimatePanel extends HTMLElement {
         ? ""
         : ac
           ? this._acControls(climate, { step: info.target_step })
-          : `<div class="ac-ctl">${this._thermoControls(climate, { step: info.target_step, select: true, title: name })}</div>`;
+          : `<div class="ac-ctl">${this._thermoRow(climate, { step: info.target_step, title: name })}</div>`;
       const d = page ? this._device(page) : null;
       if (d) return this._thermostatCard(d, { inRoom: true, extra });
       return plain({
@@ -5918,50 +6078,6 @@ class RoomClimatePanel extends HTMLElement {
     return stile("humidity", formatNumber(Math.round(value)), "%", "Humidity");
   }
 
-  // the hero's controls from a humidifier entity (a mapped humidifier with no fan
-  // of ours): power, its modes, the target it runs to
-  _humidifierHero() {
-    const hum = this._state("humidifier.humidifier");
-    if (!hum) return "";
-    const usable = this._usable(hum);
-    const on = hum.state === "on";
-    const a = hum.attributes;
-    const offline = !usable && hum.state !== "off";
-    const doing = [];
-    if (on) {
-      if (a.mode) doing.push(a.mode);
-      if (Number.isFinite(Number(a.humidity))) doing.push(`to ${formatNumber(Number(a.humidity))} %`);
-      const mist = this._number("number.mist_level");
-      if (mist !== null) doing.push(`mist ${formatNumber(mist)}`);
-    }
-    const modes = (a.available_modes || [])
-      .map(
-        (mode) =>
-          `<button class="seg${on && mode === a.mode ? " on" : ""}" ${usable ? "" : "disabled"} ${this._svc(
-            "humidifier",
-            "set_mode",
-            hum.entity_id,
-            { mode },
-          )}>${esc(mode)}</button>`,
-      )
-      .join("");
-    return `<div class="hero-controls">
-      <button class="power${on ? " on" : ""}" aria-label="${on ? "Turn off" : "Turn on"}" title="${
-        on ? "Turn off" : "Turn on"
-      }" ${usable || hum.state === "off" ? "" : "disabled"} ${this._svc(
-        "humidifier",
-        on ? "turn_off" : "turn_on",
-        hum.entity_id,
-      )}>${icon("power")}</button>
-      <div class="hero-rows">
-        <div class="hero-status"><span class="hs-title">${offline ? "Offline" : on ? "Running" : "Off"}</span>${
-          doing.length && !offline ? `<span class="hs-sub">${esc(doing.join(" · "))}</span>` : ""
-        }</div>
-        ${modes ? `<div class="hero-segs"><div class="segs" role="group" aria-label="Mode">${modes}</div></div>` : ""}
-      </div>
-    </div>`;
-  }
-
   // a device one of our shipped profiles maps: which, and the way out; and
   // maybe the old record of a unit that runs ESPHome now
   _profileNotice() {
@@ -6049,29 +6165,17 @@ class RoomClimatePanel extends HTMLElement {
       this._tile("sensor.temperature", "Temperature", "temperature"),
       this._tile("sensor.mist_level", "Mist now", "mist"),
     ].join("");
+    // its status, then power, mode and the mode's options: one row as on its card
     let controls = "";
-    if (fan) {
-      const usable = this._usable(fan);
-      const on = fan.state === "on";
-      const a = fan.attributes;
-      const step = Number(a.percentage_step) || 25;
-      const count = Math.max(1, Math.round(100 / step));
-      const level = on ? Math.round((Number(a.percentage) || 0) / step) : 0;
-      const turbo = topTurbo(this._page, fan);
-      const speedName = (n) => (turbo && n === count ? "Turbo" : humid ? `Mist ${n}` : `Speed ${n}`);
-      // what it is doing, in words: "Running · Auto · Room Size · off in 1 h"
-      const offline = !usable && fan.state !== "off";
-      const autoMode = this._state("select.auto_mode");
+    const unit = fan || this._state("humidifier.humidifier");
+    if (unit) {
+      const usable = this._usable(unit);
+      const on = unit.state === "on";
+      const offline = !usable && unit.state !== "off";
+      // beyond the row's mode and speed: "Running · target reached · off in 1 h"
       const timerLeft = timerLeftMinutes(this._state("text_sensor.timer_duration_remaining"));
       const doing = [];
       if (on) {
-        if (a.preset_mode) doing.push(a.preset_mode);
-        if (a.preset_mode === "Auto" && this._usable(autoMode)) doing.push(autoMode.state);
-        else if ((!a.preset_mode || a.preset_mode === "Manual") && level) doing.push(speedName(level));
-        // a humidifier's target mode: the humidity it runs to
-        const target = this._number("number.humidity_target");
-        if (humid && (a.preset_mode === "Auto" || a.preset_mode === "Humidity") && target !== null)
-          doing.push(`to ${formatNumber(target)} %`);
         if (this._state("binary_sensor.target_reached")?.state === "on") doing.push("target reached");
         if (this._state("switch.self_clean")?.state === "on") doing.push("self clean");
         if (timerLeft > 0) doing.push(`off in ${formatMinutes(timerLeft)}`);
@@ -6079,55 +6183,20 @@ class RoomClimatePanel extends HTMLElement {
       const status = offline ? "Offline" : on ? "Running" : "Off";
       const water = offline ? "" : this._water(this._device(this._pageName));
       const statusSub = offline ? "Not connected to Home Assistant" : doing.join(" · ");
-      const speeds = Array.from({ length: count }, (_, i) => i + 1)
-        .map(
-          (n) =>
-            `<button class="seg${n === level ? " on" : ""}" aria-label="${esc(speedName(n))}" ${usable ? "" : "disabled"} ${this._svc(
-              "fan",
-              "set_percentage",
-              fan.entity_id,
-              // floor: 2 of 3 speeds is 66 %, which Home Assistant maps to speed 2 (67 % would be 3)
-              { percentage: Math.min(100, Math.floor(n * step)) },
-            )}>${turbo && n === count ? "Turbo" : n}</button>`,
-        )
-        .join("");
-      const presets = (a.preset_modes || [])
-        .map(
-          (mode) =>
-            `<button class="seg${on && mode === a.preset_mode ? " on" : ""}" ${usable ? "" : "disabled"} ${this._svc(
-              "fan",
-              "set_preset_mode",
-              fan.entity_id,
-              { preset_mode: mode },
-            )}>${esc(mode)}</button>`,
-        )
-        .join("");
-      // the speed buttons look pressed in Manual only; in Auto or Sleep they show
-      // the speed it picked, dimmed (a click switches to Manual)
-      const manual = on && (!a.preset_mode || a.preset_mode === "Manual");
       const photo = this._device(this._pageName)?.photo_url;
+      const row = this._devRow(this._page, (key) => this._state(key), {
+        name: this._page?.title || "the device",
+        offline,
+      });
       controls = `<div class="hero-controls">${photo ? deviceTile(this._page.model, photo, "hero-photo") : ""}
-        <button class="power${on ? " on" : ""}" aria-label="${on ? "Turn off" : "Turn on"}" title="${
-          on ? "Turn off" : "Turn on"
-        }" ${usable || fan.state === "off" ? "" : "disabled"} ${this._svc(
-          "fan",
-          on ? "turn_off" : "turn_on",
-          fan.entity_id,
-        )}>${icon("power")}</button>
         <div class="hero-rows">
           <div class="hero-status"><span class="hs-title">${esc(status)}</span>${
             water ? `<span class="chip warning">${water}</span>` : ""
-          }${
-            statusSub ? `<span class="hs-sub">${esc(statusSub)}</span>` : ""
-          }</div>
-          <div class="hero-segs">
-            ${presets ? `<div class="segs" role="group" aria-label="Mode">${presets}</div>` : ""}
-            <div class="segs${manual ? "" : " dim"}" role="group" aria-label="${humid ? "Mist level" : "Speed"}">${speeds}</div>
-          </div>
+          }${statusSub ? `<span class="hs-sub">${esc(statusSub)}</span>` : ""}</div>
+          ${row}
         </div>
       </div>`;
     }
-    if (!fan) controls = this._humidifierHero();
     const vent = this._slider("number.vent_angle", "Vent angle", "45° points up, 90° straight ahead");
     return `<div class="card hero">
       <div class="hero-main">
@@ -7491,6 +7560,45 @@ select:disabled { opacity: 0.6; }
 .dc-controls .mode-select { height: 32px; min-width: 92px; padding: 0 8px 0 12px; font-size: 12px; border-radius: 16px; }
 .dcard .power.small { width: 40px; height: 40px; }
 .dcard .power.small svg { width: 20px; height: 20px; }
+.dc-update { margin-left: auto; align-self: flex-start; flex: none; }
+
+/* one control row everywhere: power, then the mode, then its options */
+.gctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.gpwr { width: 28px; height: 28px; padding: 0; border-radius: 50%; flex: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1.5px solid var(--divider-color); background: transparent; color: var(--secondary-text-color); }
+.gpwr svg { width: 16px; height: 16px; fill: currentColor; }
+.gpwr.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
+.gpwr:hover:not(:disabled):not(.on) { border-color: var(--primary-color); color: var(--lv-accent-text); }
+.gpwr:disabled, .ddbtn:disabled { opacity: 0.45; cursor: default; }
+.dd { position: relative; flex: none; }
+.ddbtn { height: 28px; min-width: 88px; padding: 0 6px 0 12px; border-radius: 14px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
+  border: 1px solid var(--divider-color); background: var(--card-background-color, #fff);
+  color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; }
+.ddbtn svg { width: 16px; height: 16px; fill: var(--secondary-text-color); }
+.ddbtn.open, .ddbtn:hover:not(:disabled) { border-color: var(--primary-color); }
+.ddmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 170px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px; border-radius: 12px; border: 1px solid var(--divider-color);
+  background: var(--card-background-color, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.ddmenu button { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--primary-text-color);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
+.ddmenu button:hover { background: var(--lv-track); }
+.ddmenu button.cur { background: color-mix(in srgb, var(--primary-color) 12%, transparent); color: var(--lv-accent-text); font-weight: 500; }
+.ddmenu .hint { margin: 0; font-size: 11px; font-weight: 400; }
+.gctl .gopts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
+.gctl .gopts .segs { display: inline-flex; flex: none; flex-wrap: nowrap; padding: 2px; }
+.gctl .gopts .seg { flex: none; height: 24px; min-width: 28px; padding: 0 9px; font-size: 12px; border-radius: 12px; }
+.gctl .gopts .segs.tight .seg { min-width: 22px; padding: 0 6px; }
+.gctl .gstep { display: inline-flex; align-items: center; gap: 6px; }
+.gctl .gstep .step { width: 28px; height: 28px; font-size: 16px; }
+.gctl .gstep .val { min-width: 58px; font-size: 13px; font-weight: 500; text-align: center; }
+.tgt { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
+.tgt .dot { fill: currentColor; }
+.tgt.c-hum { color: var(--lv-hum); } .tgt.c-temp { color: var(--lv-temp); }
+.ctl-note { font-size: 12px; color: var(--secondary-text-color); }
+.hero-rows .gctl { margin-top: 2px; }
 .aqi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .aqi-dot.q0 { background: var(--lv-q0); } .aqi-dot.q1 { background: var(--lv-q1); }
 .aqi-dot.q2 { background: var(--lv-q2); } .aqi-dot.q3 { background: var(--lv-q3); }

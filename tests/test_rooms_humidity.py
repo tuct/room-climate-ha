@@ -337,3 +337,43 @@ async def test_panel_humidifiers_and_preview(
     (card_room,) = msg["result"]["rooms"]
     assert card_room["humidifiers"] == [unit, PLUG]
     assert card_room["entities"]["humidifier"] == ROOM
+
+
+async def test_card_sets_a_room(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_read_only_access_token: str
+) -> None:
+    """A room card's row, any user: power, modes, Manual's levels, Auto's profile, target."""
+    await _setup(hass)
+    admin = await hass_ws_client(hass)
+    _humidity(hass, 44)
+    room = await _room(hass, admin, humidifiers=[PLUG], aq_mode="quiet")
+    user = await hass_ws_client(hass, hass_read_only_access_token)
+
+    async def set_room(**changes: Any) -> dict[str, Any]:
+        msg = await _call(
+            user, {"type": "room_climate/cards/set_room", "room_id": room["id"], **changes}
+        )
+        assert msg["success"], msg
+        await _settle(hass)
+        return (await _call(admin, {"type": "room_climate/rooms/list"}))["result"]["rooms"][0]
+
+    saved = await set_room(aq_mode="manual", manual_level=3)
+    assert (saved["aq_mode"], saved["manual_level"], saved["aq_profile"]) == ("manual", 3, "quiet")
+    # Auto: back to the profile it had
+    saved = await set_room(aq_mode="auto")
+    assert (saved["aq_mode"], saved["aq_profile"]) == ("quiet", "quiet")
+    saved = await set_room(enabled=False, aq_mode="fast", aq_profile="fast")
+    assert (saved["enabled"], saved["aq_mode"], saved["aq_profile"]) == (False, "fast", "fast")
+    saved = await set_room(hum_enabled=True, hum_mode="manual", hum_manual_level=2)
+    assert (saved["hum_mode"], saved["hum_manual_level"]) == ("manual", 2)
+    saved = await set_room(hum_mode="auto", hum_target=55)
+    assert (saved["hum_mode"], saved["hum_target"]) == ("auto", 55)
+    # out of range, or no such room: refused
+    msg = await _call(
+        user, {"type": "room_climate/cards/set_room", "room_id": room["id"], "manual_level": 5}
+    )
+    assert not msg["success"]
+    msg = await _call(
+        user, {"type": "room_climate/cards/set_room", "room_id": "x", "enabled": True}
+    )
+    assert msg["error"]["code"] == "not_found"

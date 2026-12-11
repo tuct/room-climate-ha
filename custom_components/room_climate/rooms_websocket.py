@@ -16,10 +16,13 @@ The purifier groups' commands (room_climate/groups/*, with `group` and
 `group_id`) stay for one release: the same, with each room as a group (its
 purifiers as `members`, Auto or Manual as `mode`).
 
-And for the dashboard cards, any user (read only):
+And for the dashboard cards, any user:
 
 * room_climate/cards: every purifier, room and humidifier with the entities a
-  card shows
+  card shows (read only)
+* room_climate/cards/set_room: a room's power, mode, level, profile or target,
+  as its fan and humidifier set them; Auto as `aq_mode: auto` goes back to the
+  room's profile
 """
 
 from __future__ import annotations
@@ -38,9 +41,14 @@ from .const import DOMAIN, KIND_HUMIDIFIER, SIGNAL_INDEX
 from .rooms import CADR, ROOM_AQI, has_sleep, mist_values, room_unique_id, speeds_of
 from .rooms_logic import (
     AQ_MANUAL,
+    AQ_MODES,
     AQ_NORMAL,
+    AQ_PROFILES,
     DOOR,
+    HUM_MODES,
+    HUM_TARGET,
     LEGACY_AUTO,
+    MAX_LEVEL,
     PRESENCE,
     SENSOR_TYPES,
     WINDOW,
@@ -426,6 +434,7 @@ def async_register(hass: HomeAssistant) -> None:
         for handler in _commands(prefix, legacy):
             websocket_api.async_register_command(hass, handler)
     websocket_api.async_register_command(hass, ws_cards)
+    websocket_api.async_register_command(hass, ws_cards_set_room)
 
 
 # a humidifier's ESPHome entities on its card: card key -> controls.py key
@@ -471,6 +480,8 @@ def cards_snapshot(data: RoomClimateData) -> dict[str, Any]:
                 "aqi": sensors.get("aqi"),
                 "cadr": fan.cadr,
                 "filter": device.filter if device else None,
+                # its Auto preference (Default, Quiet, Room Size…), for the card's row
+                "auto_mode": device.controls.get("select.auto_mode") if device else None,
                 "options": dict(device.options) if device else {},
                 "room_id": room.id if room else None,
                 "group_id": room.id if room else None,
@@ -537,3 +548,46 @@ def ws_cards(
         connection.send_error(msg["id"], ERR_NOT_LOADED, "Room Climate is not set up")
         return
     connection.send_result(msg["id"], cards_snapshot(data))
+
+
+def _level_schema() -> Any:
+    return probatio.All(int, probatio.Range(min=1, max=MAX_LEVEL))
+
+
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): "room_climate/cards/set_room",
+        probatio.Required("room_id"): str,
+        probatio.Optional("enabled"): bool,
+        probatio.Optional("aq_mode"): probatio.In((*AQ_MODES, LEGACY_AUTO)),
+        probatio.Optional("aq_profile"): probatio.In(AQ_PROFILES),
+        probatio.Optional("manual_level"): _level_schema(),
+        probatio.Optional("hum_enabled"): bool,
+        probatio.Optional("hum_mode"): probatio.In(HUM_MODES),
+        probatio.Optional("hum_manual_level"): _level_schema(),
+        probatio.Optional("hum_target"): probatio.All(
+            int, probatio.Range(min=HUM_TARGET[0], max=HUM_TARGET[1])
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_cards_set_room(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """A room card's control row: what the room's fan and humidifier can set, and more.
+
+    Any user, as the room's fan and humidifier: on or off, the mode, Manual's
+    level, Auto's profile and the target. Auto goes back to the room's profile.
+    """
+    if (manager := _manager_or_error(hass, connection, msg)) is None:
+        return
+    room_id = msg["room_id"]
+    changes = {k: v for k, v in msg.items() if k not in ("id", "type", "room_id")}
+    if changes.get("aq_mode") == LEGACY_AUTO and (config := manager.rooms.get(room_id)):
+        changes["aq_mode"] = config.as_dict()["aq_profile"]
+    try:
+        await manager.async_change(room_id, **changes)
+    except RoomError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"])

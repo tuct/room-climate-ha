@@ -121,7 +121,7 @@ test("the device list's Update badge, for every source", () => {
   p._roomChip = () => "";
   p._devicePath = (name) => `/room-climate/devices/${name}`;
   const card = (d) => p._deviceCard({ kind: "purifier", online: true, model: "CORE300S", ...d });
-  assert.match(card(VESYNC), /<span class="chip warning" title="A firmware update is available: see its page">Update<\/span>/);
+  assert.match(card(VESYNC), /<span class="chip warning dc-update" title="A firmware update is available: see its page">Update<\/span>/);
   assert.match(card(OURS), /data-path="\/levoit-esphome\/config" title="Open Levoit ESPHome's Updates &amp; config">Update/);
   p._hass.states["update.bedroom"] = vesyncUpdate("off");
   assert.doesNotMatch(card(VESYNC), />Update</);

@@ -57,6 +57,96 @@ test("an update from Levoit ESPHome's update entity links to its Updates page", 
   assert.match(html, /data-path="\/levoit-esphome\/config"[^>]*>Update</);
 });
 
+test("a device's row: power, its own modes with a hint, then the mode's options", () => {
+  const states = (fan, extra = {}) => ({ ...RUNNING, "fan.bedroom": fan, ...extra });
+  const row = (fan, extra, device = BEDROOM) => {
+    const p = panel([device], states(fan, extra));
+    p._ddOpen = "dev:fan.bedroom";
+    return p._devRow(device, (key) => p._dstate(device, key), { name: "Bedroom purifier" });
+  };
+  const presets = ["Manual", "Sleep", "Auto", "Pet"];
+  // Manual: its speeds, 2 picked; the modes with what each does
+  let html = row(["on", { preset_mode: "Manual", preset_modes: presets, percentage: 50, percentage_step: 25 }]);
+  assert.match(html, /<button class="gpwr on"[^>]*data-domain="fan" data-service="turn_off" data-entity="fan\.bedroom"/);
+  assert.deepEqual(
+    [...html.matchAll(/role="option" aria-selected="(\w+)"[^>]*><span>(\w+)<\/span><span class="hint">([^<]+)</g)].map((m) => m.slice(1)),
+    [
+      ["true", "Manual", "pick a speed"],
+      ["false", "Sleep", "quiet, dark"],
+      ["false", "Auto", "device&#39;s own"],
+      ["false", "Pet", "pet hair, odours"],
+    ],
+  );
+  assert.match(html, /data-service="set_preset_mode"[^>]*preset_mode&quot;:&quot;Sleep&quot;/);
+  assert.deepEqual([...html.matchAll(/aria-label="Speed (\d)"/g)].map((m) => m[1]), ["1", "2", "3", "4"]);
+  assert.match(html, /class="seg on" aria-pressed="true" aria-label="Speed 2" data-action="svc" data-domain="fan" data-service="set_percentage"/);
+  // off: nothing picked, nothing greyed; a mode turns it on in that mode
+  html = row(["off", { preset_mode: "Manual", preset_modes: presets, percentage: 0, percentage_step: 25 }]);
+  assert.match(html, /<button class="gpwr" aria-pressed="false"[^>]*data-service="turn_on"/);
+  assert.doesNotMatch(html, /class="seg on"/);
+  assert.doesNotMatch(html, /disabled/);
+  assert.match(html, /data-service="turn_on"[^>]*preset_mode&quot;:&quot;Sleep&quot;/);
+  // Auto: its own preference; picked while off, it switches on in Auto too
+  const pref = { "select.bedroom_auto": ["Quiet", { options: ["Default", "Quiet", "Room Size"] }] };
+  const withPref = { ...BEDROOM, controls: { ...BEDROOM.controls, "select.auto_mode": "select.bedroom_auto" } };
+  html = row(["on", { preset_mode: "Auto", preset_modes: presets, percentage: 25, percentage_step: 25 }], pref, withPref);
+  assert.match(html, /aria-label="Auto preference of Bedroom purifier"/);
+  assert.match(html, /class="seg on" aria-pressed="true" data-action="svc-seq" data-calls="\[\[&quot;select&quot;,&quot;select_option&quot;,&quot;select\.bedroom_auto&quot;,\{&quot;option&quot;:&quot;Quiet&quot;\}\]\]">Quiet</);
+  html = row(["off", { preset_mode: "Auto", preset_modes: presets, percentage: 0, percentage_step: 25 }], pref, withPref);
+  assert.match(html, /&quot;option&quot;:&quot;Default&quot;\}\],\[&quot;fan&quot;,&quot;turn_on&quot;,&quot;fan\.bedroom&quot;,\{&quot;preset_mode&quot;:&quot;Auto&quot;\}\]\]">Default</);
+  // Sleep and Pet: a note
+  assert.match(row(["on", { preset_mode: "Sleep", preset_modes: presets, percentage_step: 25 }]), /class="ctl-note">Lowest speed, display off</);
+  assert.match(row(["on", { preset_mode: "Pet", preset_modes: presets, percentage_step: 25 }]), /class="ctl-note">Stronger on pet hair and odours</);
+  // no Manual preset (VeSync's): Manual is its speeds, as it runs without a preset
+  html = row(["on", { preset_mode: null, preset_modes: ["auto", "sleep"], percentage: 75, percentage_step: 25 }]);
+  assert.match(html, /<span>Manual<\/span><span class="hint">pick a speed</);
+  assert.match(html, /<span>Auto<\/span><span class="hint">device&#39;s own</);
+  assert.match(html, /aria-label="Mode of Bedroom purifier: Manual"/);
+  assert.match(html, /class="seg on" aria-pressed="true" aria-label="Speed 3"/);
+  // offline: power and mode can't be used, no options
+  const p = panel([BEDROOM], states(["unavailable", {}]));
+  html = p._devRow(BEDROOM, (key) => p._dstate(BEDROOM, key), { name: "x", offline: true });
+  assert.match(html, /class="gpwr"[^>]* disabled/);
+  assert.doesNotMatch(html, /gopts/);
+});
+
+test("a humidifier's row: mist levels in Manual, its target in Auto", () => {
+  const unit = { ...BEDROOM, kind: "humidifier", controls: { "fan.humidifier": "fan.mist", "number.humidity_target": "number.mist_target" } };
+  const row = (state, mode) => {
+    const p = panel([unit], {
+      "fan.mist": [state, { preset_mode: mode, preset_modes: ["Manual", "Sleep", "Auto"], percentage: 44, percentage_step: 100 / 9 }],
+      "number.mist_target": ["45", { min: 30, max: 80 }],
+    });
+    return p._devRow(unit, (key) => p._dstate(unit, key), { name: "Mist" });
+  };
+  const manual = row("on", "Manual");
+  assert.match(manual, /class="segs tight" role="group" aria-label="Mist level of Mist"/);
+  assert.equal((manual.match(/aria-label="Mist \d"/g) || []).length, 9);
+  assert.match(manual, /class="seg on" aria-pressed="true" aria-label="Mist 4"/);
+  const auto = row("on", "Auto");
+  assert.match(auto, /<svg class="tgt c-hum"/);
+  assert.match(auto, /class="val">45 %</);
+  assert.match(auto, /data-domain="number" data-service="set_value" data-entity="number\.mist_target" data-args="\{&quot;value&quot;:46\}">\+/);
+  // off: the target switches it on first
+  assert.match(row("off", "Auto"), /data-calls="\[\[&quot;fan&quot;,&quot;turn_on&quot;,&quot;fan\.mist&quot;,\{\}\],\[&quot;number&quot;,&quot;set_value&quot;,&quot;number\.mist_target&quot;,\{&quot;value&quot;:44\}\]\]">−/);
+  assert.match(row("on", "Sleep"), /class="ctl-note">Quiet mist, display off</);
+});
+
+test("svc-seq: the calls in a row, stopped by one that fails", async () => {
+  const p = panel([]);
+  const calls = [];
+  p._toast = () => {};
+  p._hass.callService = async (domain, service, data) => {
+    calls.push([domain, service, data.entity_id]);
+    if (service === "fail") throw new Error("no");
+  };
+  const run = (list) =>
+    p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "svc-seq", calls: JSON.stringify(list) } } : null) } });
+  await run([["fan", "turn_on", "fan.a", {}], ["select", "select_option", "select.a", { option: "Quiet" }]]);
+  await run([["fan", "fail", "fan.a", {}], ["select", "select_option", "select.a", {}]]);
+  assert.deepEqual(calls, [["fan", "turn_on", "fan.a"], ["select", "select_option", "select.a"], ["fan", "fail", "fan.a"]]);
+});
+
 test("no devices: says how they are found, offers no Add device", () => {
   const html = panel([])._overview();
   assert.match(html, /No purifier or humidifier found yet/);
@@ -185,6 +275,12 @@ const AREAS = {
   kitchen: { area_id: "kitchen", name: "Kitchen" },
 };
 
+// a control row's room changes, in the order shown: [what it sets, picked]
+const roomSets = (html) =>
+  [...html.matchAll(/<button class="([^"]*)" aria-pressed="(true|false)"[^>]*data-action="room-set" data-id="r1" data-set="([^"]+)"/g)].map(
+    (m) => [JSON.parse(m[3].replaceAll("&quot;", '"')), m[2] === "true"],
+  );
+
 function renderer(path) {
   const p = panel([BEDROOM, HUMIDIFIER], {
     ...RUNNING,
@@ -269,7 +365,7 @@ test("a room's speed bars: the speed it runs, the ones its profile never reaches
   );
 });
 
-test("a room's card: its tiles, both modes with Off, the target, no device list", () => {
+test("a room's card: its tiles, a control row each, the target, no device list", () => {
   const html = rendered("");
   // the AQI pill: its dot and word, never a number; the room's air quality
   // (what its purifiers run on) in the selected source's words
@@ -278,25 +374,32 @@ test("a room's card: its tiles, both modes with Off, the target, no device list"
   // three tiles: the value with its unit under it, the name, min · max
   assert.match(html, /<b>21\.4<\/b><sup>°C<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Temperature<\/span><\/span><span class="stile-range">min 20\.8 · max 22\.1<\/span>/);
   assert.equal((html.match(/class="stile"/g) || []).length, 3);
-  for (const mode of ["off", "manual", "quiet", "normal", "fast"])
-    assert.match(html, new RegExp(`data-action="room-aq" data-id="r1" data-value="${mode}"`));
-  assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-aq" data-id="r1" data-value="quiet"/);
+  // power, then the mode, then its options: on, Auto, its profile Quiet picked
+  assert.match(html, /<button class="gpwr on" aria-pressed="true" aria-label="Power of the purifiers in Living room"[^>]*data-action="room-set" data-id="r1" data-set="\{&quot;enabled&quot;:false\}"/);
+  assert.match(html, /aria-label="Mode of the purifiers in Living room: Auto"[^>]*data-action="dd" data-key="aq:r1"><span>Auto<\/span>/);
+  assert.deepEqual(roomSets(html).filter(([s]) => s.aq_profile), [
+    [{ enabled: true, aq_mode: "quiet", aq_profile: "quiet" }, true],
+    [{ enabled: true, aq_mode: "normal", aq_profile: "normal" }, false],
+    [{ enabled: true, aq_mode: "fast", aq_profile: "fast" }, false],
+  ]);
   assert.match(html, /Air quality · <i class="gd-dot" style="background: #00e400" title="Calculated from the particles"><\/i> Good/);
   // the purifiers' speeds: Quiet runs the 4-speed bedroom purifier from its lowest, never above 2
   assert.match(html, /aria-label="Speed 1 of 4, Quiet up to 2"><i class="f"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
-  // no level picker outside Manual
-  assert.doesNotMatch(html, /data-action="room-level"/);
+  // no levels outside Manual
+  assert.doesNotMatch(html, /manual_level/);
   // the modes and the level only: no line of what and why under them
   assert.doesNotMatch(html, /rc-why"><span class="pill/);
-  assert.match(html, /data-action="room-hum" data-id="r1" data-value="auto"/);
-  assert.match(html, /Target 50 %/);
-  assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
+  // the humidifiers: Auto and its target, with the target's icon
+  assert.match(html, /data-key="hum:r1"><span>Auto<\/span>/);
+  assert.match(html, /<svg class="tgt c-hum"[^>]*aria-label="Target humidity">/);
+  assert.match(html, /class="val">50 %</);
+  assert.match(html, /data-set="\{&quot;hum_enabled&quot;:true,&quot;hum_mode&quot;:&quot;auto&quot;,&quot;hum_target&quot;:49\}">−/);
   assert.match(html, /aria-label="Level 3 of 4"/);
   assert.doesNotMatch(html, /gc-member/);
   assert.match(html, /<div class="gc-foot"><button class="btn text" data-action="navigate" data-path="\/room-climate\/rooms\/r1\/edit">Edit<\/button>/);
 });
 
-test("Manual: a Speed and a Mist picker, 1-4, one level for the room's purifiers or humidifiers", async () => {
+test("Manual: levels 1-4, one for the room's purifiers or humidifiers; a pick switches it on", async () => {
   const [p, root] = renderer("");
   const room = p._rooms.rooms[0];
   const saved = [];
@@ -304,28 +407,39 @@ test("Manual: a Speed and a Mist picker, 1-4, one level for the room's purifiers
   p._rooms.rooms = [{ ...room, aq_mode: "manual", manual_level: 2, hum_mode: "manual", hum_manual_level: null, state: { ...room.state, level: 2 } }];
   p._render();
   let html = root.innerHTML;
-  assert.match(html, /<span class="muted">Speed<\/span><div class="segs" role="group" aria-label="Purifier speed for Living room">/);
-  assert.match(html, /class="seg sm on" aria-pressed="true" data-action="room-level" data-id="r1" data-field="manual_level" data-value="2">2<\/button>/);
-  assert.equal((html.match(/data-field="manual_level"/g) || []).length, 4);
-  // the humidifiers' picker where Auto has its target; none picked yet: hands off
-  assert.match(html, /<span class="muted">Mist<\/span>/);
-  assert.doesNotMatch(html, /data-field="hum_manual_level"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-field="hum_manual_level"/);
-  assert.doesNotMatch(html, /Target 50 %/);
+  // Manual's levels 1-4 for the purifiers, 2 picked
+  const levels = roomSets(html).filter(([s]) => "manual_level" in s);
+  assert.deepEqual(levels.map(([s, on]) => [s.manual_level, on]), [[1, false], [2, true], [3, false], [4, false]]);
+  assert.deepEqual(levels[0][0], { enabled: true, aq_mode: "manual", manual_level: 1 });
+  assert.match(html, /role="group" aria-label="Purifier level for Living room"/);
+  // the humidifiers' mist levels where Auto has its target; none picked yet: hands off
+  const mist = roomSets(html).filter(([s]) => "hum_manual_level" in s);
+  assert.deepEqual(mist.map(([s, on]) => [s.hum_manual_level, on]), [[1, false], [2, false], [3, false], [4, false]]);
+  assert.doesNotMatch(html, /class="val">50 %</);
   assert.match(p._aqPill(p._rooms.rooms[0]), /Manual · speed 2/);
   assert.match(p._aqReason(p._rooms.rooms[0]), /All purifiers at level 2/);
   assert.match(p._humPill(p._rooms.rooms[0]), /Manual · hands off/);
-  // a pick saves the room with its level
-  await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "room-level", id: "r1", field: "hum_manual_level", value: "3" } } : null) } });
+  // a pick saves the room with its level, and switches it on
+  const set = JSON.stringify(mist[2][0]);
+  await p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: { action: "room-set", id: "r1", set } } : null) } });
   assert.equal(saved.at(-1).type, "room_climate/rooms/save");
   assert.equal(saved.at(-1).room.hum_manual_level, 3);
+  assert.equal(saved.at(-1).room.hum_enabled, true);
   assert.equal(saved.at(-1).room.manual_level, 2);
   assert.match(p._humPill({ ...p._rooms.rooms[0], hum_manual_level: 3 }), /Manual · mist 3/);
-  // on/off humidifiers only: no Mist picker
+  // while off, nothing shows as picked
+  p._rooms.rooms = [{ ...p._rooms.rooms[0], enabled: false }];
+  p._render();
+  assert.ok(roomSets(root.innerHTML).filter(([s]) => "manual_level" in s).every(([, on]) => !on));
+  assert.match(root.innerHTML, /<button class="gpwr" aria-pressed="false" aria-label="Power of the purifiers in Living room"/);
+  // on/off humidifiers only: Manual is just on, no mist levels
   p._rooms.rooms = [{ ...p._rooms.rooms[0], humidifiers: ["switch.mist_plug"] }];
+  p._ddOpen = "hum:r1";
   p._render();
   html = root.innerHTML;
-  assert.doesNotMatch(html, /<span class="muted">Mist<\/span>/);
-  assert.match(html, /<span class="muted">Speed<\/span>/);
+  assert.doesNotMatch(html, /hum_manual_level/);
+  assert.match(html, /<span>Manual<\/span><span class="hint">on \/ off<\/span>/);
+  assert.ok(roomSets(html).some(([s]) => "manual_level" in s));
 });
 
 test("Room AQI from the AQI index: the page's bar, its word, the badge and the history's band follow it", () => {
@@ -400,7 +514,7 @@ test("suggested from the areas: a purifier in no room, in an area without a room
   assert.match(html, /data-path="\/room-climate\/rooms\/new\/kitchen"/);
 });
 
-test("Off switches the control off, a mode switches it on", async () => {
+test("power switches the control off, a pick switches it on", async () => {
   const [p] = renderer("");
   const sent = [];
   p._hass.callWS = (msg) => {
@@ -408,10 +522,11 @@ test("Off switches the control off, a mode switches it on", async () => {
     return Promise.resolve({});
   };
   const click = (data) => p._onClick({ target: { closest: (s) => (s === "[data-action]" ? { tagName: "BUTTON", dataset: data } : null) } });
-  await click({ action: "room-aq", id: "r1", value: "off" });
-  await click({ action: "room-aq", id: "r1", value: "fast" });
-  await click({ action: "room-hum", id: "r1", value: "off" });
-  await click({ action: "room-target", id: "r1", value: "51" });
+  const set = (changes) => click({ action: "room-set", id: "r1", set: JSON.stringify(changes) });
+  await set({ enabled: false });
+  await set({ enabled: true, aq_mode: "fast", aq_profile: "fast" });
+  await set({ hum_enabled: false });
+  await set({ hum_enabled: true, hum_mode: "auto", hum_target: 51 });
   assert.deepEqual(
     sent.map((m) => [m.type, m.room.enabled, m.room.aq_mode, m.room.hum_enabled, m.room.hum_target]),
     [
@@ -426,6 +541,30 @@ test("Off switches the control off, a mode switches it on", async () => {
   assert.deepEqual(sent[0].room.sensors.map((s) => s.entity_id), ["sensor.living_temperature"]);
 });
 
+test("the mode dropdown: its modes with a hint, Auto back to the last profile, any click closes it", async () => {
+  const [p, root] = renderer("");
+  p._rooms.rooms = [{ ...p._rooms.rooms[0], aq_mode: "manual", aq_profile: "fast", enabled: false }];
+  const click = (dataset, inside = true) =>
+    p._onClick({
+      target: {
+        closest: (s) =>
+          s === "[data-action]" ? (dataset ? { tagName: "BUTTON", dataset } : null) : s === '[data-action="dd"]' && inside ? {} : null,
+      },
+    });
+  await click({ action: "dd", key: "aq:r1" });
+  let html = root.innerHTML;
+  assert.match(html, /class="ddbtn open" aria-haspopup="listbox" aria-expanded="true"/);
+  // off: the mode stays as it is set, Manual; Auto goes back to Fast, and on
+  assert.match(html, /<button class="cur" role="option" aria-selected="true"[^>]*><span>Manual<\/span><span class="hint">speed 1–4<\/span>/);
+  assert.match(html, /aria-selected="false" data-action="room-set" data-id="r1" data-set="\{&quot;enabled&quot;:true,&quot;aq_mode&quot;:&quot;fast&quot;\}"><span>Auto<\/span><span class="hint">by air quality<\/span>/);
+  // a click elsewhere closes it; so does its own button
+  await click(null, false);
+  assert.doesNotMatch(root.innerHTML, /class="ddmenu"/);
+  await click({ action: "dd", key: "aq:r1" });
+  await click({ action: "dd", key: "aq:r1" });
+  assert.doesNotMatch(root.innerHTML, /class="ddmenu"/);
+});
+
 test("a room's page: temperature, humidity and air quality, history, devices and sensors", () => {
   const [p, root] = renderer("/rooms/r1");
   let html = root.innerHTML;
@@ -434,14 +573,14 @@ test("a room's page: temperature, humidity and air quality, history, devices and
   assert.match(html, /Sensors<span class="rt-sub">20\.8–22\.1 · 2 sensors<\/span>/);
   assert.match(html, /aria-label="Humidity">\s*<h2>Humidity<\/h2><span class="rt-val"><b>44<\/b><span class="rt-unit"><span>%/);
   assert.match(html, /Humidifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Level 3 of 4">/);
-  assert.match(html, /data-action="room-target" data-id="r1" data-value="49"/);
+  assert.match(html, /data-set="\{&quot;hum_enabled&quot;:true,&quot;hum_mode&quot;:&quot;auto&quot;,&quot;hum_target&quot;:49\}"/);
   // what the air is like, and apart from it what the purifiers do
   // the bar and its word: the room's AQI (calculated here), in its four levels
   assert.match(html, /aria-label="Room AQI Good, 1 of 4" title="Calculated from the particles \(Room AQI from, in the editor\)"><i class="" style="background: #00e400"><\/i><i class="dim" style="background: #ffff00"><\/i><i class="dim" style="background: #ff7e00"><\/i><i class="dim" style="background: #ff0000"><\/i><\/span>/);
   assert.match(html, /<span class="rt-src" title="Calculated from the particles \(Room AQI from, in the editor\)">Room AQI · calculated<\/span>/);
   assert.match(html, /<span class="rt-word"><i class="gd-dot" style="background: #00e400"><\/i>Good<\/span>/);
   assert.match(html, /Purifiers<span class="rt-sub"><span class="lvl" role="img" aria-label="Speed 1 of 4, Quiet up to 2"><i class="f"><\/i><i><\/i><i class="cap"><\/i><i class="cap"><\/i><\/span>/);
-  assert.match(html, /data-action="room-aq" data-id="r1" data-value="fast"/);
+  assert.match(html, /data-set="\{&quot;enabled&quot;:true,&quot;aq_mode&quot;:&quot;fast&quot;,&quot;aq_profile&quot;:&quot;fast&quot;\}">Fast</);
   // the history in two charts, each with its readings; the target in Auto
   assert.match(html, /<h3>Air quality<\/h3><div class="legend"><button class="lg" data-action="toggle-series" data-key="pm25"/);
   assert.match(html, /<h3>Temperature and humidity<\/h3>/);

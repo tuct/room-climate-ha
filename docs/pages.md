@@ -6,17 +6,36 @@ visible to admins only. It has two tabs, *Rooms* and *Devices*
 integration; nothing is loaded from outside Home Assistant. After updating the
 integration, reload the browser once to get the new page.
 
+## Controls
+
+Every room, device and thermostat is set with one row, the same on the
+pages and the [cards](cards.md): power, then the mode, then its options.
+
+| | Mode | Its options |
+|---|---|---|
+| A room's purifiers | *Manual* / *Auto* | the level 1–4 / *Quiet*, *Normal*, *Fast* |
+| A room's humidifiers | *Manual* / *Auto* | the level 1–4 (none for on/off humidifiers) / the target with − and + |
+| A room's main thermostat | *Heat* / *Auto* (its own schedule) | the target with − and + (17 to 26 °C) |
+| A purifier | its own modes | its speeds in Manual (1–3, 1–4, Turbo as the top), its auto preference in Auto (*Default*, *Quiet*, *Room size* and so on, as it has them), a short note in Sleep and Pet |
+| A humidifier | its own modes | the mist level in Manual (1–9), the target in Auto, a note in Sleep |
+
+The power button is blue while on, an outline while off. The mode dropdown
+says what each mode does. Nothing is greyed out while off: picking a mode,
+a level, a profile or a target turns it on, and no option shows as picked
+until then. Power, the levels and the speeds are in the app's blue; the targets
+keep the humidity's blue and the temperature's orange.
+
 ## Devices tab
 
 Every purifier as a card, for using them. A line on top counts the purifiers
 running, off and offline, and names the one with the worst air. Each card has a
 small photo of the model (from tuct/levoit; an outline drawing while it loads
-or where there is none), an air quality dot, power, the mode and the speed,
+or where there is none), an air quality dot, its [control row](#controls) at the bottom,
 PM2.5, the AQI (its word and dot, *Very good* to *Poor*, never the number) and
-the current CADR, the filter left, and the time left when a timer runs. Chips under
-the model show an update that is out (for our firmware it opens Levoit
-ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)),
-where a device comes from when it is not ours (*VeSync*, *Xiaomi*, or
+the current CADR, the filter left, and the time left when a timer runs.
+*Update* at the top right shows an update that is out (for our firmware it opens Levoit
+ESPHome's *Updates & config*, see [Firmware updates](../README.md#firmware-updates)).
+Chips under the model show where a device comes from when it is not ours (*VeSync*, *Xiaomi*, or
 *Mapped* by hand, see [Other devices](mapping.md)) and the purifier's group (tinted while
 the group runs it). Offline cards keep their controls, greyed out. Click a
 card for the device's page. With purifiers and humidifiers, each kind has a
@@ -33,7 +52,7 @@ Under the cards, *Map a device* opens the Mappings tab. A device mapped by
 hand or found by a profile has a notice on its page: *Edit the mapping*, or
 *Correct the mapping* and *Don't map this device*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.3.2" width="720" alt="Devices: purifiers as cards with power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/overview.png?v=0.6.0" width="720" alt="Devices: purifiers as cards with a row of power, mode and speed, PM2.5, AQI and CADR; below them the humidifiers with power, humidity, target, mist level and mode">
 
 ## Mappings tab
 
@@ -59,7 +78,8 @@ See [Other devices](mapping.md).
 
 ## Device page
 
-On top, power, mode and speed with PM2.5, the air quality (its word and
+On top, what it is doing (*Running*, *Off*, *Offline*) and under it the
+[control row](#controls), with PM2.5, the air quality (its word and
 dot) and CADR (the Eleva 300X also its AQI index, as a word; the Vital Pet
 Pro its TVOC, 1–500 without a unit, with its level's dot). Every reading is
 a small tile, here and on the cards: the type's icon, the value with its
@@ -86,14 +106,14 @@ found by their entity names, as the tuct/levoit configs name them, or as the
 device's Device Builder config does when Levoit ESPHome is installed and has
 read it.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.3.2" width="720" alt="A device page: power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/device-page.png?v=0.6.0" width="720" alt="A device page: its status with a row of power, mode and speed, PM2.5, AQI and CADR, the 24 hour history in one chart, and the settings">
 
 ### Humidifiers
 
 The Classic 300S, OasisMist 450S, LV600S and Superior 6000S have a page too: the target,
-and what their [humidifier entity](entities.md#humidifier) does not cover. On top: power, the
-mode and the mist level (the fan's speeds, 1–9 on the OasisMist 450S), what it does ("Auto · to 55
-%", "target reached"), humidity, temperature and the running mist level, and
+and what their [humidifier entity](entities.md#humidifier) does not cover. On top: what it does ("Running", "target reached") and its
+[control row](#controls): power, the mode, and the mist level (the fan's
+speeds, 1–9) in Manual or the target in Auto; humidity, temperature and the running mist level, and
 the humidity history. Alerts for a removed or empty tank and a due cleaning.
 An empty or removed tank also shows next to the status, on the device's card and
 in the line on top of the Devices tab; on the OasisMist 450S it stays there after
@@ -156,7 +176,7 @@ entity, so its integration does the work.
   binary sensor and an install button do the same. A device that reports only
   its version shows it under *Info*.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.3.2" width="720" alt="The Classic 300S page: running in Auto to 60 % at mist 3, with humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/humidifier-page.png?v=0.6.0" width="720" alt="The Classic 300S page: off, with its row of power, Manual and the mist levels 1–9, humidity, temperature and mist level, the 24 hour humidity history, and the settings for auto, timer, display and night light, water and info">
 
 
 ### Custom sections

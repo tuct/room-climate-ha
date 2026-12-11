@@ -76,7 +76,18 @@ function card(kind, config, { room = ROOM, states = {} } = {}) {
   return { c, root, calls };
 }
 
-test("the room card: tiles with their range, the room's AQI as a word, the control blocks and the target", () => {
+// a control row's buttons: [its text or class, what it calls or sends]
+const picks = (html) =>
+  [...html.matchAll(/<button class="([^"]*)"[^>]*? data-act="(call|ws)" data-(?:calls|msg)="([^"]+)"[^>]*>(?:<span>)?([^<]*)/g)].map((m) => [
+    m[4] || m[1],
+    JSON.parse(m[3].replaceAll("&quot;", '"')),
+  ]);
+// a click on a row's button, as the browser would send it
+const press = (c, dataset) =>
+  c._click({ target: { closest: (s) => (s === "[data-act='dd']" ? (dataset.act === "dd" ? { dataset } : null) : { dataset }) } });
+const SET = (changes) => ({ type: "room_climate/cards/set_room", room_id: "r1", ...changes });
+
+test("the room card: tiles with their range, the room's AQI as a word, a control row per block", () => {
   const { root } = card("room", { area: "living_room" });
   const html = root.innerHTML;
   assert.match(html, /Living room/);
@@ -89,39 +100,58 @@ test("the room card: tiles with their range, the room's AQI as a word, the contr
   // the room's AQI: its air quality (1) in the calculated AQI's words, never a number
   assert.match(html, /<button class="aqi" data-act="more" data-value="sensor\.living_room_air_quality" title="Room AQI, calculated from the particles"><i class="dot" style="background: #ffff00"><\/i>Moderate<\/button>/);
   assert.doesNotMatch(html, /AQI <b>|29/);
-  // the blocks: humidifiers, then purifiers, each with its level bars and status
+  // the blocks: humidifiers, then purifiers, each with its level bars; no status line, the row says it
   assert.ok(html.indexOf("Humidifier<span") < html.indexOf("Purifier<span"));
   assert.match(html, /<span class="ctl-n">Purifier<span class="lv" aria-hidden="true"><i class="f"><\/i><i class="f"><\/i><i class=""><\/i>/);
-  assert.match(html, /<span class="ctl-s trunc">Quiet · level 2<\/span>/);
-  assert.match(html, /class="on" aria-pressed="true" data-act="aq" data-value="Quiet"/);
-  assert.match(html, /<span class="ctl-s trunc">Auto · level 3<\/span>/);
-  assert.match(html, /class="on" aria-pressed="true" data-act="hum" data-value="Auto"/);
-  assert.match(html, /data-act="target" data-value="49"/);
-  assert.match(html, /<span>50 %<\/span>/);
+  assert.doesNotMatch(html, /class="ctl-s/);
+  // the purifiers: on, Auto, Quiet picked
+  assert.match(html, /<button class="gpwr on" aria-pressed="true" aria-label="Power of the purifiers in Living room"/);
+  assert.match(html, /aria-label="Mode of the purifiers in Living room: Auto" data-act="dd" data-key="aq"><span>Auto<\/span>/);
+  const all = picks(html);
+  assert.deepEqual(all.filter(([, m]) => m.aq_profile), [
+    ["Quiet", SET({ enabled: true, aq_mode: "quiet", aq_profile: "quiet" })],
+    ["Normal", SET({ enabled: true, aq_mode: "normal", aq_profile: "normal" })],
+    ["Fast", SET({ enabled: true, aq_mode: "fast", aq_profile: "fast" })],
+  ]);
+  assert.match(html, /<button class="on" aria-pressed="true" data-act="ws"[^>]*>Quiet</);
+  // the humidifiers: Auto and its target, with the target's icon
+  assert.match(html, /data-key="hum"><span>Auto<\/span>/);
+  assert.match(html, /<span class="gval">50 %<\/span><button class="gstep" aria-label="Raise the target" data-act="ws"/);
+  assert.match(html, /<svg class="tgi c-hum"[^>]*aria-label="Target humidity">/);
+  assert.deepEqual(all.filter(([, m]) => m.hum_target).map(([, m]) => m.hum_target), [49, 51]);
+  assert.deepEqual(all.filter(([t]) => t.startsWith("gpwr")).map(([, m]) => m), [SET({ hum_enabled: false }), SET({ enabled: false })]);
 });
 
-test("the room card's status: off, manual as set, at target; the target in Auto only", () => {
+test("the room card's rows: off, nothing picked; Manual's levels; on/off humidifiers just on", () => {
   let html = card("room", { area: "living_room" }, {
-    states: { "fan.living_room": ["off", {}], "humidifier.living_room": ["on", { mode: "Manual", humidity: 50 }] },
+    states: { "fan.living_room": ["off", { preset_mode: "Quiet" }], "humidifier.living_room": ["off", { mode: "Manual", humidity: 50 }] },
   }).root.innerHTML;
-  assert.match(html, /<span class="ctl-s trunc">Off<\/span>/);
-  assert.match(html, /<span class="ctl-s trunc">Manual · as set<\/span>/);
-  assert.doesNotMatch(html, /data-act="target"/);
-  html = card("room", { area: "living_room" }, {
-    states: { "fan.living_room": ["on", { preset_mode: "Manual" }], "humidifier.living_room": ["on", { mode: "Auto", humidity: 50, level: 0 }] },
-  }).root.innerHTML;
-  assert.match(html, /<span class="ctl-s trunc">Manual · as set<\/span>/);
-  assert.match(html, /<span class="ctl-s trunc">Auto · at target<\/span>/);
-  // Manual at a level: the speed and the mist picked for the room
-  html = card("room", { area: "living_room" }, {
+  assert.match(html, /<button class="gpwr" aria-pressed="false" aria-label="Power of the purifiers in Living room"/);
+  assert.doesNotMatch(html, /class="on"/);
+  // on/off humidifiers only: Manual has no levels, no target outside Auto
+  assert.doesNotMatch(html, /hum_manual_level|class="gval/);
+  // Manual at a level, the room's Levoit humidifier with its mist levels
+  const r = card("room", { area: "living_room" }, {
     states: {
       "fan.living_room": ["on", { preset_mode: "Manual", percentage: 75 }],
       "humidifier.living_room": ["on", { mode: "Manual", humidity: 50, level: 2 }],
     },
-  }).root.innerHTML;
-  assert.match(html, /<span class="ctl-s trunc">Manual · speed 3<\/span>/);
-  assert.match(html, /<span class="ctl-s trunc">Manual · mist 2<\/span>/);
+  });
+  r.c._snap.humidifiers = [{ entity_id: "humidifier.office" }];
+  r.c._dd = "hum";
+  r.c._render();
+  html = r.root.innerHTML;
+  const levels = picks(html).filter(([, m]) => m.manual_level || m.hum_manual_level);
+  assert.deepEqual(
+    levels.map(([t, m]) => [t, m.manual_level || m.hum_manual_level]),
+    [["1", 1], ["2", 2], ["3", 3], ["4", 4], ["1", 1], ["2", 2], ["3", 3], ["4", 4]],
+  );
+  assert.match(html, /<button class="on" aria-pressed="true" aria-label="Mist level 2"/);
+  assert.match(html, /<button class="on" aria-pressed="true" aria-label="Level 3"/);
   assert.match(html, /<span class="ctl-n">Purifier<span class="lv" aria-hidden="true"><i class="f"><\/i><i class="f"><\/i><i class="f"><\/i><i class=""><\/i><\/span>/);
+  // its menu: Manual and Auto with what each does; Auto goes back to the room's profile
+  assert.match(html, /<button class="cur" role="option" aria-selected="true" data-act="ws"[^>]*><span>Manual<\/span><span class="hint">mist 1–4<\/span>/);
+  assert.ok(picks(html).some(([, m]) => m.hum_mode === "auto" && m.hum_enabled && Object.keys(m).length === 4));
 });
 
 test("the room card's AQI follows Room AQI from: the AQI index's four words", () => {
@@ -134,26 +164,24 @@ test("the room card's AQI follows Room AQI from: the AQI index's four words", ()
   assert.match(html, /<i class="dot" style="background: #ff0000"><\/i>Unhealthy<\/button>/);
 });
 
-test("the room card, medium: air only, humidity only, or both with two smaller switches", () => {
+test("the room card, medium: air only, humidity only, or both, each with its row", () => {
   const grid = { columns: 6, rows: 4 };
   const fanOnly = { ...ROOM, entities: { ...ROOM.entities, humidifier: undefined } };
   let html = card("room", { area: "living_room", grid_options: grid }, { room: fanOnly }).root.innerHTML;
   assert.match(html, /<div class="big"><b>7<\/b><span class="muted">PM2\.5 µg\/m³<\/span><\/div>/);
   assert.match(html, /<span class="aqw" title="Room AQI, calculated from the particles"><i class="dot" style="background: #ffff00"><\/i>Moderate<\/span>/);
   assert.match(html, /21\.4 °C · 44 %/);
-  assert.match(html, /<span class="ctl-n">Purifier<\/span><span class="ctl-s trunc">Quiet · level 2<\/span>/);
-  assert.match(html, /aria-label="Manual" >Man\.<\/button>/);
+  assert.match(html, /<span class="ctl-n">Purifier<\/span><\/span><\/div><div class="gctl">/);
   assert.doesNotMatch(html, /Humidifier/);
   const humOnly = { ...ROOM, entities: { ...ROOM.entities, fan: undefined } };
   html = card("room", { area: "living_room", grid_options: grid }, { room: humOnly }).root.innerHTML;
   assert.match(html, /<div class="big hum"><b>44<\/b><span class="muted">% · target 50<\/span><\/div>/);
-  assert.match(html, /<span class="ctl-n">Humidifier<\/span><span class="ctl-s trunc">Auto · level 3<\/span>/);
-  assert.match(html, /<div class="center"><div class="tgt">/);
+  assert.match(html, /<span class="ctl-n">Humidifier<\/span><\/span><\/div><div class="gctl">/);
+  assert.match(html, /<span class="gval">50 %<\/span>/);
   html = card("room", { area: "living_room", grid_options: grid }).root.innerHTML;
   assert.match(html, /<div class="mh"><span class="trunc nm" data-act="more">Living room<\/span><span class="aqw"/);
   assert.match(html, /21\.4 °C · 44 % · PM2\.5 7 µg\/m³/);
-  assert.equal((html.match(/class="seg sm"/g) || []).length, 2);
-  assert.match(html, /Auto · level 3<\/span><\/span><div class="tgt"><button class="pwr sm xs"/);
+  assert.equal((html.match(/class="gctl"/g) || []).length, 2);
 });
 
 test("the room card, small: the values, the AQI's word and the modes in one row", () => {
@@ -161,23 +189,19 @@ test("the room card, small: the values, the AQI's word and the modes in one row"
   assert.match(html, /<span class="trunc nm">Living room<\/span><span class="cv">21\.4 °C<\/span><span class="cv">44 %<\/span><span class="aqw"[^>]*><i class="dot" style="background: #ffff00"><\/i>Moderate<\/span><span class="mchip">Auto 50 % · Quiet<\/span>/);
 });
 
-test("the room card's show and controls, and its services", () => {
-  const { c, root, calls } = card("room", { area: "living_room", show: ["pm25"], controls: ["humidity"] });
-  assert.doesNotMatch(root.innerHTML, /Temperature|class="aqi"|data-act="aq"/);
+test("the room card's show and controls; a pick sends it, the mode's menu opens and closes", async () => {
+  const { c, root } = card("room", { area: "living_room", show: ["pm25"], controls: ["humidity"] });
+  assert.doesNotMatch(root.innerHTML, /Temperature|class="aqi"|data-key="aq"/);
   assert.match(root.innerHTML, /PM2\.5/);
-  const click = (act, value) => c._onClick({ target: { closest: () => ({ dataset: { act, value } }) } });
-  click("hum", "off");
-  click("hum", "Manual");
-  click("target", "51");
-  click("aq", "off");
-  click("aq", "Fast");
-  assert.deepEqual(calls, [
-    ["humidifier.turn_off", { entity_id: "humidifier.living_room" }],
-    ["humidifier.set_mode", { entity_id: "humidifier.living_room", mode: "Manual" }],
-    ["humidifier.set_humidity", { entity_id: "humidifier.living_room", humidity: 51 }],
-    ["fan.turn_off", { entity_id: "fan.living_room" }],
-    ["fan.set_preset_mode", { entity_id: "fan.living_room", preset_mode: "Fast" }],
-  ]);
+  const sent = [];
+  c._hass.callWS = async (msg) => sent.push(msg);
+  await press(c, { act: "ws", msg: JSON.stringify(SET({ hum_enabled: false })) });
+  assert.deepEqual(sent, [SET({ hum_enabled: false })]);
+  // the menu: one open at a time, closed by any click
+  await press(c, { act: "dd", key: "hum" });
+  assert.match(root.innerHTML, /class="ddb open"[^]*class="ddm" role="listbox"/);
+  await press(c, { act: "noop" });
+  assert.doesNotMatch(root.innerHTML, /class="ddm"/);
 });
 
 // the office: a thermostat, an A/C unit, a window and presence
@@ -197,8 +221,10 @@ const OFFICE_STATES = {
     hvac_action: "cooling", min_temp: 16, max_temp: 23.5, target_temp_step: 0.5 }],
 };
 
-test("the room card: heating, the A/C units, an open window, an open door and presence", () => {
+test("the room card: heating, the A/C units, an open window, an open door and presence", async () => {
   const { c, root, calls } = card("room", { area: "living_room" }, { room: OFFICE, states: OFFICE_STATES });
+  c._dd = "ac:climate.office_ac";
+  c._render();
   const html = root.innerHTML;
   // heating and A/C first, with the thermostat's state and target
   assert.match(html, /<span class="ctl-n">Heating \/ AC<\/span><span class="ctl-s trunc">Heating · set to 21 °C<\/span>/);
@@ -207,22 +233,20 @@ test("the room card: heating, the A/C units, an open window, an open door and pr
   assert.match(html, /data-value="binary_sensor\.office_door">Door open</);
   assert.match(html, />Empty</);
   assert.match(html, /Office AC<\/span><span class="muted trunc">Cooling · 24 °C now/);
-  assert.match(html, /aria-pressed="true" data-act="ac-mode" data-entity="climate\.office_ac" data-value="cool"/);
-  assert.match(html, /<span>23 °C<\/span>/);
-  // the max is 23.5: one step up, then no further
-  assert.match(html, /data-act="ac-target" data-entity="climate\.office_ac" data-value="23\.5"/);
-  assert.doesNotMatch(html, /data-act="ac-mode"[^>]*data-value="off"/); // off is the power button
-
-  const click = (act, value, entity) => c._onClick({ target: { closest: () => ({ dataset: { act, value, entity } }) } });
-  click("ac-power", "off", "climate.office_ac");
-  click("ac-mode", "dry", "climate.office_ac");
-  click("ac-target", "22.5", "climate.office_ac");
-  click("ac-power", "off", "climate.not_ours"); // the card controls its room's units only
-  assert.deepEqual(calls, [
-    ["climate.turn_off", { entity_id: "climate.office_ac" }],
-    ["climate.set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "dry" }],
-    ["climate.set_temperature", { entity_id: "climate.office_ac", temperature: 22.5 }],
+  // its row: power (Off), its modes without Off, the target up to its 23.5
+  const ac = picks(html).filter(([, calls]) => Array.isArray(calls) && calls[0][2].entity_id === "climate.office_ac");
+  assert.deepEqual(ac, [
+    ["gpwr on", [["climate", "set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "off" }]]],
+    ["Cool", [["climate", "set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "cool" }]]],
+    ["Dry", [["climate", "set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "dry" }]]],
+    ["Fan only", [["climate", "set_hvac_mode", { entity_id: "climate.office_ac", hvac_mode: "fan_only" }]]],
+    ["−", [["climate", "set_temperature", { entity_id: "climate.office_ac", temperature: 22.5 }]]],
+    ["+", [["climate", "set_temperature", { entity_id: "climate.office_ac", temperature: 23.5 }]]],
   ]);
+  assert.match(html, /<span>Dry<\/span><span class="hint">dries the air<\/span>/);
+  assert.match(html, /<span class="gval">23\.0 °C<\/span>/);
+  await press(c, { act: "call", calls: JSON.stringify(ac[4][1]) });
+  assert.deepEqual(calls, [["climate.set_temperature", { entity_id: "climate.office_ac", temperature: 22.5 }]]);
   assert.ok(c._watched().includes("climate.office_ac"));
   assert.ok(c._watched().includes("sensor.office_heating"));
 });
@@ -272,70 +296,141 @@ test("the list and group cards name a room's air in its AQI's words, as the room
   assert.doesNotMatch(g.root.innerHTML, /Very good|Bad</);
 });
 
-test("the room card sets the main thermostat: its mode, Off first, its target from 17 to 26 °C", () => {
+test("the room card sets the main thermostat: Heat or Auto, its target from 17 to 26 °C; off, a pick switches it on", () => {
   const states = {
     ...OFFICE_STATES,
     "climate.office_vt": ["heat", { hvac_modes: ["auto", "heat", "off"], temperature: 17, min_temp: 5, max_temp: 30, target_temp_step: 0.5 }],
   };
-  const { c, root, calls } = card("room", { area: "living_room" }, { room: OFFICE, states });
+  const { c, root } = card("room", { area: "living_room" }, { room: OFFICE, states });
+  c._dd = "th";
+  c._render();
   const html = root.innerHTML;
-  // in the heating block, before the A/C units: Off, Heat, Auto and the target
-  assert.match(html, /<div class="seg" role="group" aria-label="Heating mode for Living room"><button class="" aria-pressed="false" data-act="th-mode" data-value="off" >Off<\/button><button class="on" aria-pressed="true" data-act="th-mode" data-value="heat" >Heat<\/button><button class="" aria-pressed="false" data-act="th-mode" data-value="auto" >Auto<\/button><\/div>/);
-  assert.match(html, /aria-label="Lower the target" data-act="th-target" data-value="17" disabled>/);
-  assert.match(html, /<span>17 °C<\/span><button class="pwr sm" aria-label="Raise the target" data-act="th-target" data-value="17\.5" >/);
-  assert.ok(html.indexOf('data-act="th-mode"') < html.indexOf("Office AC"));
-  assert.ok(c._watched().includes("climate.office_vt"));
-  const click = (act, value) => c._onClick({ target: { closest: () => ({ dataset: { act, value } }) } });
-  click("th-mode", "auto");
-  click("th-target", "17.5");
-  assert.deepEqual(calls, [
-    ["climate.set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "auto" }],
-    ["climate.set_temperature", { entity_id: "climate.office_vt", temperature: 17.5 }],
+  const vt = picks(html).filter(([, calls]) => Array.isArray(calls) && calls.at(-1)[2].entity_id === "climate.office_vt");
+  assert.deepEqual(vt, [
+    ["gpwr on", [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }]]],
+    ["Heat", [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "heat" }]]],
+    ["Auto", [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "auto" }]]],
+    ["+", [["climate", "set_temperature", { entity_id: "climate.office_vt", temperature: 17.5 }]]],
   ]);
-  // at 26 no higher; off: no target; not among its controls: none
+  assert.match(html, /<span>Heat<\/span><span class="hint">to the target<\/span>[^]*<span>Auto<\/span><span class="hint">its own schedule<\/span>/);
+  assert.match(html, /aria-label="Lower the target" disabled>−<\/button><span class="gval">17\.0 °C<\/span>/);
+  assert.match(html, /<svg class="tgi c-temp"/);
+  assert.ok(html.indexOf('data-key="th"') < html.indexOf("Office AC"));
+  assert.ok(c._watched().includes("climate.office_vt"));
+  // at 26 no higher; off: its target still, a change switches it back on in Heat first
   let r = card("room", { area: "living_room" }, { room: OFFICE, states: { ...states, "climate.office_vt": ["heat", { hvac_modes: ["off", "heat"], temperature: 26 }] } });
-  assert.match(r.root.innerHTML, /aria-label="Raise the target" data-act="th-target" data-value="26" disabled>/);
+  assert.match(r.root.innerHTML, /<span class="gval">26\.0 °C<\/span><button class="gstep" aria-label="Raise the target" disabled>/);
   r = card("room", { area: "living_room" }, { room: OFFICE, states: { ...states, "climate.office_vt": ["off", { hvac_modes: ["off", "heat"], temperature: 21 }] } });
-  assert.doesNotMatch(r.root.innerHTML, /data-act="th-target"/);
+  assert.match(r.root.innerHTML, /<button class="gpwr" aria-pressed="false" aria-label="Power of the heating in Living room"/);
+  assert.ok(
+    picks(r.root.innerHTML).some(
+      ([, calls]) => Array.isArray(calls) && calls.length === 2 && calls[0][2].hvac_mode === "heat" && calls[1][2].temperature === 21.5,
+    ),
+  );
   r = card("room", { area: "living_room", controls: ["ac", "humidity", "air_quality"] }, { room: OFFICE, states });
-  assert.doesNotMatch(r.root.innerHTML, /data-act="th-mode"/);
+  assert.doesNotMatch(r.root.innerHTML, /data-key="th"/);
 });
 
-test("the thermostat on the medium, small and list cards", () => {
+test("the thermostat on the medium, small and list cards", async () => {
   const states = {
     ...OFFICE_STATES,
     "climate.office_vt": ["heat", { hvac_modes: ["off", "heat", "auto"], temperature: 21, current_temperature: 20.5,
       hvac_action: "heating", friendly_name: "Office VT", min_temp: 5, max_temp: 30 }],
   };
-  // medium with heating only: the temperature large, its target, the modes over the stepper
+  // medium with heating only: the temperature large, its target, the row
   let { root } = card("room", { area: "living_room", controls: ["heating"], grid_options: { columns: 6, rows: 4 } }, { room: OFFICE, states });
   assert.match(root.innerHTML, /<div class="big temp"><b>21\.4<\/b><span class="muted">°C · target 21 °C<\/span><\/div>/);
   assert.match(root.innerHTML, /<span class="ctl-n">Heating<\/span><span class="ctl-s trunc">Heating<\/span>/);
-  assert.match(root.innerHTML, /data-act="th-mode" data-value="heat"[^]*<div class="center"><div class="tgt">/);
+  assert.match(root.innerHTML, /data-key="th"><span>Heat<\/span>[^]*<span class="gval">21\.0 °C<\/span>/);
   // medium by default: as before, no heating
   ({ root } = card("room", { area: "living_room", grid_options: { columns: 6, rows: 4 } }, { room: OFFICE, states }));
-  assert.doesNotMatch(root.innerHTML, /th-mode/);
+  assert.doesNotMatch(root.innerHTML, /data-key="th"/);
   // small: the heating first in its chip
   ({ root } = card("room", { area: "living_room", grid_options: { columns: 12, rows: 1 } }, { room: OFFICE, states }));
   assert.match(root.innerHTML, /<span class="mchip">Heat 21 °C · Auto 50 % · Quiet<\/span>/);
-  // the list: the thermostat under its room, its mode and target as dropdowns
+  // the list: the thermostat under its room: power, then Heat or Auto, then its target
   const room = { ...OFFICE, entities: { ...OFFICE.entities, fan: "fan.living_room" } };
   const l = card("list", { items: "all" }, { room, states });
   l.c._size = () => ({ rows: 0, columns: 12 });
   l.c._render();
   const html = l.root.innerHTML;
-  assert.match(html, /<div class="lrow sub"><span class="icn xs on"[^]*?Office VT<\/div>\s*<div class="trunc air muted">20\.5 °C now · Heating<\/div>/);
-  assert.match(html, /<option value="heat" selected>Heat<\/option>/);
+  assert.match(html, /<div class="lrow sub"><span class="icn xs on"[^]*?Office VT<\/div>\s*<div class="trunc air muted">20\.5 °C now · Heating<\/div><\/div><button class="gpwr on" data-act="power" data-id="climate\.office_vt"/);
+  assert.match(html, /aria-label="Mode for Office VT" ><option value="heat" selected>Heat<\/option><option value="auto">Auto<\/option><\/select>/);
   assert.match(html, /<option value="21" selected>21 °C<\/option>/);
   assert.match(html, /<option value="17">17 °C<\/option>[^]*<option value="26">26 °C<\/option><\/select>/);
   assert.match(html, /1 of 1 purifier running/);
   const change = (act, value) => l.c._onChange({ target: { closest: () => ({ value, dataset: { act, id: "climate.office_vt" }, blur() {} }) } });
-  change("mode", "off");
-  change("speed", "21.5");
-  l.c._onClick({ target: { closest: () => ({ dataset: { act: "power", id: "climate.office_vt" } }) } });
+  change("mode", "auto");
+  await change("opt", "21.5");
+  await l.c._onClick({ target: { closest: () => ({ dataset: { act: "power", id: "climate.office_vt" } }) } });
   assert.deepEqual(l.calls, [
-    ["climate.set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }],
+    ["climate.set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "auto" }],
     ["climate.set_temperature", { entity_id: "climate.office_vt", temperature: 21.5 }],
-    ["climate.turn_off", { entity_id: "climate.office_vt" }],
+    ["climate.set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }],
   ]);
+});
+
+test("the list card: a room's Manual or Auto with its level or profile; a purifier's modes, speed, preference or note", async () => {
+  const states = {
+    "fan.bedroom": ["on", { preset_mode: "Auto", preset_modes: ["Manual", "Sleep", "Auto", "Pet"], percentage: 25, percentage_step: 25 }],
+    "select.bedroom_auto": ["Quiet", { options: ["Default", "Quiet", "Room Size"] }],
+  };
+  const l = card("list", { items: "all" }, { states });
+  l.c._snap.purifiers[0].auto_mode = "select.bedroom_auto";
+  l.c._size = () => ({ rows: 0, columns: 12 });
+  l.c._render();
+  let html = l.root.innerHTML;
+  // the room: Auto, its profile Quiet
+  assert.match(html, /aria-label="Mode for Living room" ><option value="manual">Manual<\/option><option value="auto" selected>Auto<\/option>/);
+  assert.match(html, /aria-label="Profile for Living room" ><option value="quiet" selected>Quiet<\/option>/);
+  // the purifier: its modes, Auto's preference
+  assert.match(html, /aria-label="Mode for Bedroom purifier" ><option value="Manual">Manual<\/option><option value="Sleep">Sleep<\/option><option value="Auto" selected>Auto<\/option><option value="Pet">Pet<\/option>/);
+  assert.match(html, /aria-label="Auto for Bedroom purifier" ><option value="Default">Default<\/option><option value="Quiet" selected>Quiet<\/option>/);
+  const sent = [];
+  l.c._hass.callWS = async (msg) => sent.push(msg);
+  const change = (id, act, value) => l.c._onChange({ target: { closest: () => ({ value, dataset: { act, id }, blur() {} }) } });
+  await change("fan.living_room", "mode", "manual");
+  await change("fan.living_room", "opt", "fast");
+  await change("fan.bedroom", "opt", "Default");
+  assert.deepEqual(sent, [SET({ enabled: true, aq_mode: "manual" }), SET({ enabled: true, aq_mode: "fast", aq_profile: "fast" })]);
+  assert.deepEqual(l.calls, [["select.select_option", { entity_id: "select.bedroom_auto", option: "Default" }]]);
+  // Pet: a note; off: no speed picked, a speed switches it on
+  l.c._hass.states["fan.bedroom"].attributes.preset_mode = "Pet";
+  l.c._render();
+  assert.match(l.root.innerHTML, /<span class="lnote trunc" style="width:86px" title="Stronger on pet hair and odours">/);
+  l.c._hass.states["fan.bedroom"] = { entity_id: "fan.bedroom", state: "off", attributes: { preset_mode: "Manual", preset_modes: ["Manual", "Auto"], percentage: 0, percentage_step: 25 } };
+  l.c._render();
+  html = l.root.innerHTML;
+  assert.match(html, /aria-label="Speed for Bedroom purifier" ><option value="" selected>—<\/option><option value="1">Speed 1<\/option>/);
+});
+
+test("the purifier card: power, then its modes, then speeds, its preference or a note; no power in the header", () => {
+  const states = {
+    "fan.bedroom": ["on", { preset_mode: "Manual", preset_modes: ["Manual", "Sleep", "Auto", "Pet"], percentage: 50, percentage_step: 25 }],
+    "select.bedroom_auto": ["Quiet", { options: ["Default", "Quiet", "Room Size"] }],
+  };
+  const p = card("purifier", { entity: "fan.bedroom" }, { states });
+  p.c._snap.purifiers[0].auto_mode = "select.bedroom_auto";
+  p.c._size = () => ({ rows: 4, columns: 12 });
+  p.c._dd = "dev";
+  p.c._render();
+  let html = p.root.innerHTML;
+  assert.doesNotMatch(html, /class="pwr/);
+  assert.match(html, /<button class="gpwr on"[^>]*data-calls="\[\[&quot;fan&quot;,&quot;turn_off&quot;/);
+  assert.match(html, /<span>Sleep<\/span><span class="hint">quiet, dark<\/span>/);
+  assert.match(html, /<span>Pet<\/span><span class="hint">pet hair, odours<\/span>/);
+  assert.deepEqual(
+    picks(html).filter(([, c]) => c[0][1] === "set_percentage").map(([t]) => t),
+    ["1", "2", "3", "4"],
+  );
+  assert.match(html, /<button class="on" aria-pressed="true" aria-label="Speed 2"/);
+  // Auto: its preference; Pet: a note
+  p.c._hass.states["fan.bedroom"].attributes.preset_mode = "Auto";
+  p.c._render();
+  html = p.root.innerHTML;
+  assert.match(html, /aria-label="Auto preference of Bedroom purifier"/);
+  assert.match(html, /<button class="on" aria-pressed="true" data-act="call"[^>]*>Quiet</);
+  p.c._hass.states["fan.bedroom"].attributes.preset_mode = "Pet";
+  p.c._render();
+  assert.match(p.root.innerHTML, /<span class="gnote">Stronger on pet hair and odours<\/span>/);
 });

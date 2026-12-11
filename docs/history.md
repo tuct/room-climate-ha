@@ -62,6 +62,21 @@ only it does: putting Levoit units on ESPHome and updating them.
   - Manual runs the room's purifiers (*Speed*) or humidifiers (*Mist*) at a
     level picked for the room, on the Rooms tab and the room's page; without
     one it is hands off as before.
+- **0.6.0: one control row everywhere.**
+  - Every room, device and thermostat is set the same way, on the pages and
+    the cards: power, then the mode, then its options (see
+    [Controls](pages.md#controls)). A room is *Manual* with a level or
+    *Auto* with Quiet, Normal or Fast; a device has its own modes with its
+    speeds, its auto preference or a note; a thermostat *Heat* or *Auto*
+    with its target.
+  - Nothing greys out while off: picking a mode, level, profile or target
+    turns it on. The status lines the row already says are gone.
+  - The Devices tab's cards have the row at the bottom and *Update* at the
+    top right; a device page has it under its status, in place of the big
+    power button and the mode and speed rows.
+  - The room card, the purifier card and the list card use the row, and set
+    a room's levels, profile and target from any user's dashboard. A room
+    remembers its Auto profile while in Manual or off.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
