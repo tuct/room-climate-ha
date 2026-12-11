@@ -59,6 +59,9 @@ class RoomFan(RoomEntity, FanEntity):
     _platform_domain = "fan"
 
     _attr_name = None  # the room's name
+    # what it is, for whoever looks for a room's air: a wall screen's "fill from
+    # a device" (Tessera) finds it by this; its name stays the room's
+    _attr_translation_key = "room_air"
     _attr_preset_modes: ClassVar[list[str]] = list(PRESETS.values())
     _attr_speed_count = MAX_LEVEL
     _attr_supported_features = (

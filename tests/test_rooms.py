@@ -521,6 +521,8 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 
     fan = hass.states.get(GROUP_FAN)
     assert fan.state == "on"
+    assert fan.name == "Living room"  # the room's name, whatever its translation key
+    assert er.async_get(hass).async_get(GROUP_FAN).translation_key == "room_air"
     assert fan.attributes["preset_modes"] == ["Manual", "Quiet", "Normal", "Fast"]
     assert fan.attributes["preset_mode"] == "Normal"
     assert fan.attributes["percentage"] == 20  # very good air: level 1 of 5

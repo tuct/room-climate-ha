@@ -191,6 +191,7 @@ async def test_humidity_by_hand_and_room_entity(
     client = await hass_ws_client(hass)
     room = await _room(hass, client, humidifiers=[_unit(hass)], hum_target=50)
     calls.clear()
+    assert er.async_get(hass).async_get(ROOM).translation_key == "room_humidifier"
 
     # a mist level set by hand: the room leaves that unit alone
     state = hass.states.get(fan)

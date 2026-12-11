@@ -433,6 +433,8 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
 
     _platform_domain = "humidifier"
     _attr_name = None  # the room's name
+    # what it is (see RoomFan); its name stays the room's
+    _attr_translation_key = "room_humidifier"
     _attr_device_class = HumidifierDeviceClass.HUMIDIFIER
     _attr_supported_features = HumidifierEntityFeature.MODES
     _attr_available_modes: ClassVar[list[str]] = list(ROOM_MODES.values())
