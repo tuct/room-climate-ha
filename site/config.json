@@ -1,0 +1,31 @@
+{
+  "repo": "room-climate-ha",
+  "title": "Room Climate",
+  "homeTitle": "Room Climate for Home Assistant: purifiers, humidifiers and rooms",
+  "description": "A Home Assistant integration (HACS) for air purifiers and humidifiers of any brand (Levoit, VeSync, Xiaomi, or mapped by hand): rooms that run them together, a page per device, and dashboard cards.",
+  "logo": "custom_components/room_climate/brand/icon.png",
+  "favicon": "custom_components/room_climate/brand/icon.png",
+  "ogImage": "images/social-preview.png",
+  "offsite": ["^docs/design/"],
+  "sidebar": [
+    ["Using it", [
+      ["Rooms", "docs/rooms.md"],
+      ["Sidebar page", "docs/pages.md"],
+      ["Dashboard cards", "docs/cards.md"],
+      ["Other devices: mapping by hand", "docs/mapping.md"],
+      ["Entities", "docs/entities.md"]
+    ]],
+    ["Reference", [
+      ["The contract", "docs/contract.md"],
+      ["Where it comes from", "docs/history.md"]
+    ]],
+    ["Developing", [
+      ["Development", "docs/development.md"]
+    ]],
+    ["More projects", [
+      ["Levoit ESPHome: local firmware", "https://tuct.github.io/levoit/"],
+      ["Levoit ESPHome for Home Assistant", "https://tuct.github.io/levoit-esphome-ha/"],
+      ["ALPSTUGA ESPHome", "https://tuct.github.io/alpstuga-esphome/"]
+    ]]
+  ]
+}

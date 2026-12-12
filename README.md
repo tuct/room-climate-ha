@@ -32,6 +32,7 @@ can be set. [Where it comes from, version by version](docs/history.md)
 [![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
 [![Release](https://img.shields.io/github/v/release/tuct/room-climate-ha?label=release&color=0E8F8A)](https://github.com/tuct/room-climate-ha/releases/latest)
+[![Docs](https://img.shields.io/badge/docs-tuct.github.io%2Froom--climate--ha-0E8F8A)](https://tuct.github.io/room-climate-ha/)
 [![License](https://img.shields.io/github/license/tuct/room-climate-ha?color=6B7A83)](./LICENSE)
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/P4P721ETB5)
