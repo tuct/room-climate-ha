@@ -24,10 +24,11 @@ thermostat and its A/C units, their state and readings (their readings join
 the room's temperature).
 
 The purifiers and humidifiers come from the device index (devices.py). Rooms replaced the
-purifier groups: the first start reads the stored groups
-(`room_climate.groups`, or before them Levoit ESPHome's
-`levoit_esphome.groups`) once, with their ids, and leaves those files as
-they are. The groups' entities keep their entity ids (async_migrate_ids).
+purifier groups: the first start reads the stored groups once, with their
+ids: Room Climate's own (`room_climate.groups`), or else Levoit ESPHome's,
+which it gives through its `purifier_groups` service (Room Climate never
+opens another integration's storage). Neither is changed. The groups'
+entities keep their entity ids (async_migrate_ids).
 """
 
 from __future__ import annotations
@@ -86,7 +87,14 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.percentage import ranged_value_to_percentage
 
-from .const import DOMAIN, KIND_HUMIDIFIER, KIND_PURIFIER, KIND_THERMOSTAT, LEVOIT_DOMAIN
+from .const import (
+    DOMAIN,
+    KIND_HUMIDIFIER,
+    KIND_PURIFIER,
+    KIND_THERMOSTAT,
+    LEVOIT_DOMAIN,
+    LEVOIT_SERVICE_PURIFIER_GROUPS,
+)
 from .rooms_logic import (
     AIR_TYPES,
     AQ_FAST,
@@ -171,8 +179,6 @@ STORAGE_KEY = f"{DOMAIN}.rooms"
 STORAGE_VERSION = 1
 # the purifier groups before rooms, read once on the first start
 GROUPS_STORAGE_KEY = f"{DOMAIN}.groups"
-# Levoit ESPHome's groups, read once on the first start if there were none here
-LEVOIT_STORAGE_KEY = f"{LEVOIT_DOMAIN}.groups"
 TICK = timedelta(seconds=30)
 
 # a room added (its entities are created)
@@ -592,23 +598,24 @@ class RoomManager:
         """Read the rooms.
 
         On the first start, with nothing stored yet, the purifier groups
-        become rooms: Room Climate's, or else Levoit ESPHome's. They are
-        stored here at once, so that happens only once. A room keeps its
-        group's area unless another room has it already; without one, the
-        panel asks for it.
+        become rooms: Room Climate's, or else Levoit ESPHome's (from its
+        service). They are stored here at once, so that happens only once.
+        With a Levoit ESPHome too old for the service, nothing is stored, so
+        the next start after its update takes its groups over. A room keeps
+        its group's area unless another room has it already; without one,
+        the panel asks for it.
         """
         data = await self._store.async_load()
         first_start = data is None
         source = "rooms"
+        wait_for_levoit = False
         if first_start:
-            for key, what in (
-                (GROUPS_STORAGE_KEY, "purifier groups"),
-                (LEVOIT_STORAGE_KEY, "Levoit ESPHome's purifier groups"),
-            ):
-                data = await Store[dict[str, Any]](self.hass, STORAGE_VERSION, key).async_load()
-                if data is not None:
-                    source = what
-                    break
+            store = Store[dict[str, Any]](self.hass, STORAGE_VERSION, GROUPS_STORAGE_KEY)
+            if (data := await store.async_load()) is not None:
+                source = "purifier groups"
+            else:
+                data, wait_for_levoit = await self._async_levoit_groups()
+                source = "Levoit ESPHome's purifier groups"
         data = data or {}
         taken: set[str] = set()
         for raw in data.get("rooms", data.get("groups", [])):
@@ -625,10 +632,39 @@ class RoomManager:
                 taken.add(config.area_id)
             self.rooms[config.id] = config
         self.dismissed_areas = [a for a in data.get("dismissed_areas", []) if isinstance(a, str)]
-        if first_start:
+        if first_start and not wait_for_levoit:
             if self.rooms:
                 _LOGGER.info("Made %d rooms from the %s", len(self.rooms), source)
             await self._async_save()
+
+    async def _async_levoit_groups(self) -> tuple[dict[str, Any] | None, bool]:
+        """Levoit ESPHome's stored groups, from its service; and whether to wait for it.
+
+        Waiting: Levoit ESPHome is set up but has no such service yet (before 0.15.0).
+        """
+        hass = self.hass
+        if not hass.services.has_service(LEVOIT_DOMAIN, LEVOIT_SERVICE_PURIFIER_GROUPS):
+            if hass.config_entries.async_entries(LEVOIT_DOMAIN, include_ignore=False):
+                _LOGGER.warning(
+                    "Levoit ESPHome's purifier groups become rooms once it is 0.15.0 or later"
+                )
+                return None, True
+            return None, False
+        try:
+            response = await hass.services.async_call(
+                LEVOIT_DOMAIN,
+                LEVOIT_SERVICE_PURIFIER_GROUPS,
+                blocking=True,
+                return_response=True,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Levoit ESPHome's purifier groups could not be read: %s", err)
+            return None, True
+        if not isinstance(response, dict) or not (
+            response.get("groups") or response.get("dismissed_areas")
+        ):
+            return None, False
+        return dict(response), False
 
     @callback
     def _data_to_save(self) -> dict[str, Any]:

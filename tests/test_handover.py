@@ -24,7 +24,6 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.room_climate.const import DOMAIN, LEVOIT_DOMAIN
 from custom_components.room_climate.handover import ISSUE_LEVOIT_TOO_OLD
-from custom_components.room_climate.rooms import LEVOIT_STORAGE_KEY
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.const import Platform
@@ -38,7 +37,7 @@ from homeassistant.helpers import (
 )
 from homeassistant.helpers.entity import entity_sources
 
-from .conftest import OTHER_MAC, add_esphome_device, setup_room_climate
+from .conftest import OTHER_MAC, add_esphome_device, levoit_groups_service, setup_room_climate
 
 MEMBERS = ["fan.bedroom", "fan.living"]
 GROUP_FAN = "fan.living_room_purifiers"  # Levoit ESPHome's ids, not the ones Room Climate gives
@@ -128,11 +127,7 @@ async def _setup_levoit(
 ) -> MockConfigEntry:
     """Levoit ESPHome with a group "Living room" and a humidifier, both in areas."""
     _mock_levoit(hass, version)
-    hass_storage[LEVOIT_STORAGE_KEY] = {
-        "version": 1,
-        "key": LEVOIT_STORAGE_KEY,
-        "data": {"groups": [{"id": "g1", "name": "Living room", "members": MEMBERS}]},
-    }
+    levoit_groups_service(hass, [{"id": "g1", "name": "Living room", "members": MEMBERS}])
     add_esphome_device(hass, "living", OTHER_MAC, "Living", "1.9.0 esphome", model="OASISMIST450S")
     entry = MockConfigEntry(domain=LEVOIT_DOMAIN, title="Levoit ESPHome")
     entry.add_to_hass(hass)

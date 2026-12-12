@@ -13,9 +13,13 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.room_climate.const import DOMAIN
+from custom_components.room_climate.const import (
+    DOMAIN,
+    LEVOIT_DOMAIN,
+    LEVOIT_SERVICE_PURIFIER_GROUPS,
+)
 from custom_components.room_climate.photos import CONTENT_URL
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 MAC = "aa:bb:cc:dd:ee:ff"
@@ -144,3 +148,22 @@ async def subscribe(client: Any) -> list[dict[str, Any]]:
 def by_name(devices: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The devices by ESPHome node name."""
     return {d["name"]: d for d in devices}
+
+
+def levoit_groups_service(
+    hass: HomeAssistant, groups: list[dict[str, Any]], dismissed_areas: list[str] | None = None
+) -> list[ServiceCall]:
+    """Levoit ESPHome's purifier_groups service (0.15.0), answering with these groups."""
+    calls: list[ServiceCall] = []
+
+    async def handle(call: ServiceCall) -> ServiceResponse:
+        calls.append(call)
+        return {"groups": groups, "dismissed_areas": dismissed_areas or []}
+
+    hass.services.async_register(
+        LEVOIT_DOMAIN,
+        LEVOIT_SERVICE_PURIFIER_GROUPS,
+        handle,
+        supports_response=SupportsResponse.ONLY,
+    )
+    return calls

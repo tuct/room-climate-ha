@@ -9,18 +9,14 @@ from freezegun.api import FrozenDateTimeFactory
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
-from custom_components.room_climate.const import DOMAIN, RESCAN_DELAY
-from custom_components.room_climate.rooms import (
-    GROUPS_STORAGE_KEY,
-    LEVOIT_STORAGE_KEY,
-    STORAGE_KEY,
-)
+from custom_components.room_climate.const import DOMAIN, LEVOIT_DOMAIN, RESCAN_DELAY
+from custom_components.room_climate.rooms import GROUPS_STORAGE_KEY, STORAGE_KEY
 from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
-from .conftest import MAC, add_esphome_device
+from .conftest import MAC, add_esphome_device, levoit_groups_service
 
 LIVING_MAC = "de:ad:be:ef:00:03"
 UNIT = {"unit_of_measurement": "µg/m³"}
@@ -1077,18 +1073,13 @@ async def test_off_turns_off_paused_and_skips_off_and_offline(
 async def test_groups_taken_over_from_levoit_esphome(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, hass_storage: dict[str, Any]
 ) -> None:
-    """The first start reads Levoit ESPHome's groups, with their ids; its file stays."""
+    """The first start gets Levoit ESPHome's groups from its service, with their ids."""
     _purifiers(hass)
-    levoit = {
-        "version": 1,
-        "key": LEVOIT_STORAGE_KEY,
-        "data": {
-            "groups": [{"id": "g1", "name": "Living room", "members": MEMBERS}],
-            "dismissed_areas": ["hall"],
-        },
-    }
-    hass_storage[LEVOIT_STORAGE_KEY] = levoit
+    calls = levoit_groups_service(
+        hass, [{"id": "g1", "name": "Living room", "members": MEMBERS}], ["hall"]
+    )
     entry = await _setup(hass)
+    assert len(calls) == 1
     client = await hass_ws_client(hass)
 
     msg = await _call(client, {"type": "room_climate/groups/list"})
@@ -1098,9 +1089,9 @@ async def test_groups_taken_over_from_levoit_esphome(
     assert msg["result"]["dismissed_areas"] == ["hall"]
     assert hass.states.get(LEVEL) is not None
     assert hass.states.get(GROUP_FAN) is not None
-    # stored as Room Climate's rooms at once; Levoit ESPHome's file is left as it was
+    # stored as Room Climate's rooms at once; Levoit ESPHome's storage is never opened
     assert hass_storage[STORAGE_KEY]["data"]["rooms"][0]["id"] == "g1"
-    assert hass_storage[LEVOIT_STORAGE_KEY] is levoit
+    assert f"{LEVOIT_DOMAIN}.groups" not in hass_storage
     device = dr.async_get(hass).async_get_device_by_identifier((DOMAIN, "room_g1"), entry.entry_id)
     assert device is not None
     assert device.manufacturer == "Room Climate"
@@ -1116,15 +1107,26 @@ async def test_taken_over_only_once(
         "key": GROUPS_STORAGE_KEY,
         "data": {"groups": []},
     }
-    hass_storage[LEVOIT_STORAGE_KEY] = {
-        "version": 1,
-        "key": LEVOIT_STORAGE_KEY,
-        "data": {"groups": [{"id": "g1", "name": "Living room", "members": MEMBERS}]},
-    }
+    calls = levoit_groups_service(hass, [{"id": "g1", "name": "Living room", "members": MEMBERS}])
     await _setup(hass)
     client = await hass_ws_client(hass)
     msg = await _call(client, {"type": "room_climate/groups/list"})
     assert msg["result"]["groups"] == []
+    assert calls == []
+
+
+async def test_first_start_waits_for_levoit_esphome(
+    hass: HomeAssistant, hass_storage: dict[str, Any], caplog: Any
+) -> None:
+    """Levoit ESPHome set up, but before 0.15.0 (no service): nothing stored yet.
+
+    The next start, after its update, takes its groups over.
+    """
+    MockConfigEntry(domain=LEVOIT_DOMAIN, title="Levoit ESPHome").add_to_hass(hass)
+    await _setup(hass)
+    await _settle(hass)
+    assert STORAGE_KEY not in hass_storage
+    assert "once it is 0.15.0 or later" in caplog.text
 
 
 async def test_first_start_without_levoit_esphome(
