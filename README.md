@@ -20,7 +20,7 @@ humidity per room, at a glance. Each device has a page with everything it can
 do, and there are dashboard cards for rooms and devices. A room shows its
 heating, A/C, windows and presence too.
 
-**Status: 0.6.0, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level; one control row everywhere.** Levoit units running the
+**Status: 0.6.1, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level; one control row everywhere.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,
