@@ -5,6 +5,7 @@
     "esphome",
     "frontend",
     "http",
+    "levoit_esphome",
     "panel_custom",
     "websocket_api"
   ],
@@ -22,5 +23,5 @@
   "issue_tracker": "https://github.com/tuct/room-climate-ha/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.1"
+  "version": "0.6.2"
 }

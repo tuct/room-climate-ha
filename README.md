@@ -24,7 +24,7 @@ heating, A/C, windows and presence too.
 
 **▶ [Watch the video](https://youtu.be/Qu9Ujxjj9r8):** rooms, devices, mappings and the cards.
 
-**Status: 0.6.1, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level; one control row everywhere.** Levoit units running the
+**Status: 0.6.2, rooms as designed: one Room AQI in four levels, new pages and cards; windows, doors and presence; Manual at a level; one control row everywhere.** Levoit units running the
 [tuct/levoit](https://github.com/tuct/levoit) ESPHome component, Levoit
 units on VeSync and Xiaomi units are found by themselves; any other
 purifier or humidifier can be mapped by hand. They get a page each,

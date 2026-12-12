@@ -27,6 +27,9 @@ LEVOIT_DOMAIN: Final = "levoit_esphome"
 # Levoit ESPHome's service with the entity names from each device's Device
 # Builder config (renamed entities), keyed by MAC address
 LEVOIT_SERVICE_ENTITY_NAMES: Final = "entity_names"
+# Levoit ESPHome's service with its stored purifier groups (0.15.0 and later),
+# read once on the first start to make rooms of them
+LEVOIT_SERVICE_PURIFIER_GROUPS: Final = "purifier_groups"
 
 # `model:` values of tuct/levoit's levoit component (VALID_MODELS in
 # components/levoit/__init__.py). The `model` text sensor is recognised by

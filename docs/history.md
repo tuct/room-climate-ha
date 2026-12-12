@@ -79,6 +79,10 @@ only it does: putting Levoit units on ESPHome and updating them.
     remembers its Auto profile while in Manual or off.
 - **0.6.1:** the mode dropdowns on the sidebar page open in full: the cards
   cut their menus off. Near the bottom of the window a menu opens upwards.
+- **0.6.2:** Levoit ESPHome's purifier groups come through its
+  `purifier_groups` service (Levoit ESPHome 0.15.0), instead of Room Climate
+  reading Levoit ESPHome's storage. With an older Levoit ESPHome the first
+  start waits: its groups become rooms once it is updated.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
