@@ -77,6 +77,8 @@ only it does: putting Levoit units on ESPHome and updating them.
   - The room card, the purifier card and the list card use the row, and set
     a room's levels, profile and target from any user's dashboard. A room
     remembers its Auto profile while in Manual or off.
+- **0.6.1:** the mode dropdowns on the sidebar page open in full: the cards
+  cut their menus off. Near the bottom of the window a menu opens upwards.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

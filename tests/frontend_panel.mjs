@@ -565,6 +565,32 @@ test("the mode dropdown: its modes with a hint, Auto back to the last profile, a
   assert.doesNotMatch(root.innerHTML, /class="ddmenu"/);
 });
 
+test("the mode dropdown opens upwards with too little room under it", async () => {
+  const [p, root] = renderer("");
+  globalThis.window ??= globalThis;
+  const was = window.innerHeight;
+  window.innerHeight = 900;
+  const open = (bottom) =>
+    p._onClick({
+      target: {
+        closest: (s) =>
+          s === "[data-action]"
+            ? { tagName: "BUTTON", dataset: { action: "dd", key: "aq:r1" }, getBoundingClientRect: () => ({ top: bottom - 28, bottom }) }
+            : s === '[data-action="dd"]'
+              ? {}
+              : null,
+      },
+    });
+  await open(300);
+  assert.match(root.innerHTML, /<div class="ddmenu" role="listbox"/);
+  await open(300); // closed again
+  await open(800);
+  assert.match(root.innerHTML, /<div class="ddmenu up" role="listbox"/);
+  // a card lets the open menu out
+  assert.match(root.innerHTML, /\.card:has\(\.ddmenu\) \{ overflow: visible;/);
+  window.innerHeight = was;
+});
+
 test("a room's page: temperature, humidity and air quality, history, devices and sensors", () => {
   const [p, root] = renderer("/rooms/r1");
   let html = root.innerHTML;

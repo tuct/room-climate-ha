@@ -1127,10 +1127,15 @@ class RoomClimatePanel extends HTMLElement {
       case "none":
         // a control inside an overview card (the mode dropdown): not the card's link
         break;
-      case "dd":
+      case "dd": {
         this._ddOpen = this._ddOpen === target.dataset.key ? null : target.dataset.key;
+        // too little room under the button: the menu opens upwards
+        const box = target.getBoundingClientRect?.();
+        const below = box ? (window.innerHeight || 0) - box.bottom : 1e4;
+        this._ddUp = Boolean(box) && below < 200 && box.top > below;
         this._render();
         break;
+      }
       case "room-set":
         await this._setRoom(target.dataset.id, JSON.parse(target.dataset.set));
         break;
@@ -2674,7 +2679,7 @@ class RoomClimatePanel extends HTMLElement {
     const cur = modes.find((m) => m.value === current);
     const open = !disabled && this._ddOpen === key;
     const menu = open
-      ? `<div class="ddmenu" role="listbox" aria-label="${esc(`Mode of ${name}`)}" data-action="none">${modes
+      ? `<div class="ddmenu${this._ddUp ? " up" : ""}" role="listbox" aria-label="${esc(`Mode of ${name}`)}" data-action="none">${modes
           .map(
             (m) =>
               `<button class="${m.value === current ? "cur" : ""}" role="option" aria-selected="${m.value === current}" ${
@@ -7578,6 +7583,9 @@ select:disabled { opacity: 0.6; }
   color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; }
 .ddbtn svg { width: 16px; height: 16px; fill: var(--secondary-text-color); }
 .ddbtn.open, .ddbtn:hover:not(:disabled) { border-color: var(--primary-color); }
+/* a card lets its open menu out: cards clip what overflows them */
+.card:has(.ddmenu) { overflow: visible; position: relative; z-index: 5; }
+.ddmenu.up { top: auto; bottom: calc(100% + 6px); }
 .ddmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 170px; padding: 6px;
   display: flex; flex-direction: column; gap: 2px; border-radius: 12px; border: 1px solid var(--divider-color);
   background: var(--card-background-color, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
