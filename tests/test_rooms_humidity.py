@@ -27,12 +27,14 @@ def _mist(level: int) -> int:
     return ranged_value_to_percentage((1, 9), level)
 
 
-async def _fake_others(hass: HomeAssistant, calls: Calls) -> None:
+async def _fake_others(hass: HomeAssistant, calls: Calls, *, numbers: bool = True) -> None:
     """Switch and number services that act like the devices, with the call's context.
 
-    The switch integration (one of ours) is set up first, so it does not replace them.
+    The switch and number integrations (ours too) are set up first, so they do
+    not replace them. Without `numbers` the real number service stays, for the
+    room's own mist level.
     """
-    for domain in ("switch",):
+    for domain in ("switch", "number"):
         assert await async_setup_component(hass, domain, {})
 
     async def handle(call: ServiceCall) -> None:
@@ -51,7 +53,10 @@ async def _fake_others(hass: HomeAssistant, calls: Calls) -> None:
             value = "on" if call.service == "turn_on" else "off"
         hass.states.async_set(entity_id, value, state.attributes, context=call.context)
 
-    for domain, service in (("switch", "turn_on"), ("switch", "turn_off"), ("number", "set_value")):
+    services = [("switch", "turn_on"), ("switch", "turn_off")]
+    if numbers:
+        services.append(("number", "set_value"))
+    for domain, service in services:
         hass.services.async_register(domain, service, handle)
 
 
@@ -377,3 +382,55 @@ async def test_card_sets_a_room(
         user, {"type": "room_climate/cards/set_room", "room_id": "x", "enabled": True}
     )
     assert msg["error"]["code"] == "not_found"
+
+
+async def test_mist_level_number(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """The room's mist level: 1-4 is Manual at that level and turns it on, 0 hands off."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls, numbers=False)
+    hass.states.async_set(PLUG, "off")
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    room = await _room(hass, client, humidifiers=[PLUG], hum_target=50, hum_enabled=False)
+    number = "number.living_room_mist_level"
+    entry = er.async_get(hass).async_get(number)
+    assert entry is not None and entry.translation_key == "room_mist_level"
+    state = hass.states.get(number)
+    assert (state.state, state.attributes["max"], state.attributes["manual"]) == ("0", 4, False)
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": number, "value": 3}, blocking=True
+    )
+    await _settle(hass)
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert (listed["hum_enabled"], listed["hum_mode"], listed["hum_manual_level"]) == (
+        True,
+        "manual",
+        3,
+    )
+    assert (hass.states.get(number).state, hass.states.get(ROOM).attributes["level"]) == ("3", 3)
+    assert ("switch.turn_on", PLUG, {}) in calls
+    assert hass.states.get(number).attributes["manual"] is True
+
+    # 0: Manual, hands off
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": number, "value": 0}, blocking=True
+    )
+    await _settle(hass)
+    msg = await _call(client, {"type": "room_climate/rooms/list"})
+    (listed,) = msg["result"]["rooms"]
+    assert (listed["hum_mode"], listed["hum_manual_level"]) == ("manual", None)
+    assert hass.states.get(number).state == "0"
+
+    # without a humidifier the room has no mist level
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/rooms/save",
+            "room": {"id": room["id"], "area_id": room["area_id"], "humidifiers": []},
+        },
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert er.async_get(hass).async_get(number) is None

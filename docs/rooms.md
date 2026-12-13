@@ -258,6 +258,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 |--------|----------------------|
 | **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level (4 speeds). Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
+| **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–4, the level the purifiers run at, with the reason; 0 while it lets go |
 | **Air quality** (sensor) | 0–3, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
