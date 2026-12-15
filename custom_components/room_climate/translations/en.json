@@ -34,6 +34,11 @@
         "name": "Presence"
       }
     },
+    "number": {
+      "room_mist_level": {
+        "name": "Mist level"
+      }
+    },
     "sensor": {
       "group_level": {
         "name": "Level"

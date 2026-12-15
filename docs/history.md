@@ -83,6 +83,10 @@ only it does: putting Levoit units on ESPHome and updating them.
   `purifier_groups` service (Levoit ESPHome 0.15.0), instead of Room Climate
   reading Levoit ESPHome's storage. With an older Levoit ESPHome the first
   start waits: its groups become rooms once it is updated.
+- **0.6.3:** each room with a humidifier gets a *Mist level* number:
+  setting it to 1–4 runs the room's humidifiers in Manual at that level, 0
+  leaves Manual hands off. It shows the level they run at, also in Auto. For
+  wall screens and automations, which have no other way to set it.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
