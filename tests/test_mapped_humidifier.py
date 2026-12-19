@@ -73,17 +73,17 @@ def _fake_services(hass: HomeAssistant, calls: Calls) -> None:
         hass.services.async_register(domain, service, handle)
 
 
-async def test_a_mapped_humidifier_tank_low(
+async def test_a_mapped_humidifier_no_tank(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
-    """A water level sensor under 20 % makes the tank low; empty is no water, not low."""
+    """A tank that is out is no tank, also when its unit reports no water; back in, no water."""
     device_id, ids = _vesync_humidifier(hass)
-    level = (
+    tank = (
         er.async_get(hass)
-        .async_get_or_create("sensor", "vesync", "office-water", device_id=device_id)
+        .async_get_or_create("binary_sensor", "vesync", "office-tank", device_id=device_id)
         .entity_id
     )
-    hass.states.async_set(level, "60", {"unit_of_measurement": "%"})
+    hass.states.async_set(tank, "off")
     await _setup(hass)
     _fake_services(hass, [])
     client = await hass_ws_client(hass)
@@ -92,7 +92,7 @@ async def test_a_mapped_humidifier_tank_low(
         "humidifier.humidifier": unit,
         "number.mist_level": ids["mist"],
         "binary_sensor.water_tank_empty": ids["low_water"],
-        "sensor.water_level": level,
+        "binary_sensor.tank_removed": tank,
     }
     msg = await _call(
         client,
@@ -109,17 +109,22 @@ async def test_a_mapped_humidifier_tank_low(
     assert msg["success"], msg
     await _settle(hass)
     entity = "humidifier.living_room"
-    assert hass.states.get(entity).attributes["tank_low"] == []
-
-    hass.states.async_set(level, "15", {"unit_of_measurement": "%"})
-    await _settle(hass)
     attributes = hass.states.get(entity).attributes
-    assert (attributes["tank_low"], attributes["no_water"]) == ([unit], [])
+    assert (attributes["no_tank"], attributes["no_water"]) == ([], [])
+    assert "tank_low" not in attributes and "filter_low" not in attributes
 
+    # the tank taken out: the unit reports no water too, the tank is the cause
+    hass.states.async_set(tank, "on")
     hass.states.async_set(ids["low_water"], "on")
     await _settle(hass)
     attributes = hass.states.get(entity).attributes
-    assert (attributes["tank_low"], attributes["no_water"]) == ([], [unit])
+    assert (attributes["no_tank"], attributes["no_water"]) == ([unit], [])
+
+    # back in, still empty
+    hass.states.async_set(tank, "off")
+    await _settle(hass)
+    attributes = hass.states.get(entity).attributes
+    assert (attributes["no_tank"], attributes["no_water"]) == ([], [unit])
 
 
 async def test_a_room_runs_a_mapped_humidifier(

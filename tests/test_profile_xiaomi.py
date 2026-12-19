@@ -148,7 +148,6 @@ async def test_a_xiaomi_humidifier(hass: HomeAssistant) -> None:
         "sensor.humidity": ids["humidity"],
         "sensor.temperature": ids["temperature"],
         "binary_sensor.water_tank_empty": ids["no_water"],
-        "sensor.water_level": ids["water_level"],
         "switch.child_lock": ids["child_lock"],
     }  # the tank sensor is on while it is in: not tank_removed
     assert ids["main"] in entry.runtime_data.rooms.humidifiers()

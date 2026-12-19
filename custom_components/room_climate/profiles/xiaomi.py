@@ -108,6 +108,5 @@ XIAOMI = ProfileSpec(
         "humidifier.humidifier": (Match("humidifier"),),
         "sensor.humidity": (Match("sensor", device_class="humidity"),),
         "binary_sensor.water_tank_empty": (Match("binary_sensor", translation_key="no_water"),),
-        "sensor.water_level": (Match("sensor", translation_key="water_level"),),
     },
 )

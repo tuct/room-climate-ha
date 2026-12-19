@@ -488,8 +488,9 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Status, level and why; the humidifiers with a problem.
 
-        `humidifiers` lists all of them; `offline`, `filter_low`, `no_water`
-        and `tank_low` the ones with that problem, empty when all is well.
+        `humidifiers` lists all of them; `offline`, `no_tank` (tank out) and
+        `no_water` (tank in and empty) the ones with that problem, each in one
+        list at most, empty when all is well.
         """
         room = self.room
         if room is None:

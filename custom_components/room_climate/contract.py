@@ -284,7 +284,6 @@ ROLES: dict[str, Role] = _roles(
     ("sensor.mist_level", (HUMIDIFIER,), "hero", "The mist level running now."),
     ("binary_sensor.water_tank_empty", (HUMIDIFIER,), "water", "On while the tank is empty."),
     ("binary_sensor.tank_removed", (HUMIDIFIER,), "water", "On while the tank is out."),
-    ("sensor.water_level", (HUMIDIFIER,), "water", "The water left in the tank, in %."),
     (
         "light.nightlight",
         (HUMIDIFIER,),

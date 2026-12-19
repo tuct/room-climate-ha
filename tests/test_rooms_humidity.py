@@ -230,33 +230,39 @@ async def test_humidity_by_hand_and_room_entity(
 async def test_room_humidifier_problems(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
-    """The room's humidifier lists its units that are offline, need a filter or lack water."""
+    """The room's humidifier lists its units that are offline, have no tank or no water."""
     calls = await _fake_fans(hass)
     await _fake_others(hass, calls)
     ids = await _oasismist(hass)
-    filter_low = add_entities(hass, MAC, {"binary_sensor.filter_low": "Filter Low"})[
-        "binary_sensor.filter_low"
+    removed = add_entities(hass, MAC, {"binary_sensor.tank_removed": "Tank Removed"})[
+        "binary_sensor.tank_removed"
     ]
-    hass.states.async_set(filter_low, "on")
+    hass.states.async_set(removed, "off")
     await _setup(hass)
     client = await hass_ws_client(hass)
     unit = _unit(hass)
     await _room(hass, client, humidifiers=[unit, PLUG], hum_target=50)
     attributes = hass.states.get(ROOM).attributes
     assert attributes["humidifiers"] == [unit, PLUG]
-    assert attributes["filter_low"] == [unit]
-    assert (attributes["offline"], attributes["no_water"]) == ([], [])
+    assert (attributes["offline"], attributes["no_tank"], attributes["no_water"]) == ([], [], [])
+    assert "filter_low" not in attributes  # a humidifier has no filter to report
 
     hass.states.async_set(ids["binary_sensor.water_tank_empty"], "on")
     await _settle(hass)
-    assert hass.states.get(ROOM).attributes["no_water"] == [unit]
+    attributes = hass.states.get(ROOM).attributes
+    assert (attributes["no_tank"], attributes["no_water"]) == ([], [unit])
+
+    hass.states.async_set(removed, "on")  # out, and empty: no tank only
+    await _settle(hass)
+    attributes = hass.states.get(ROOM).attributes
+    assert (attributes["no_tank"], attributes["no_water"]) == ([unit], [])
 
     fan = hass.states.get(ids["fan.humidifier"])
     hass.states.async_set(ids["fan.humidifier"], "unavailable", fan.attributes)
     await _settle(hass)
     attributes = hass.states.get(ROOM).attributes
     assert attributes["offline"] == [unit]
-    assert (attributes["filter_low"], attributes["no_water"]) == ([], [])
+    assert (attributes["no_tank"], attributes["no_water"]) == ([], [])
 
 
 async def test_on_off_units_tank_and_manual(
