@@ -23,5 +23,5 @@
   "issue_tracker": "https://github.com/tuct/room-climate-ha/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.6.4"
+  "version": "0.6.5"
 }

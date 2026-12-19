@@ -1031,6 +1031,93 @@ async def test_vital_pet_pro_is_a_purifier(
     assert msg["success"], msg
 
 
+async def test_new_mode_or_speed_takes_back_paused(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A new mode or speed for the room ends the pause after a change by hand.
+
+    The purifier is set at once, and turned on again even without turn_on:
+    the person asked the room for it. (The fake fan services take the room
+    fan's calls too, so the mode is saved and the speed set as the fan does.)
+    """
+    calls = await _fake_fans(hass)
+    _purifiers(hass)
+    rooms = (await _setup(hass)).runtime_data.rooms
+    client = await hass_ws_client(hass)
+    room = await _save(client, members=MEMBERS, rise={"enabled": False}, turn_on=False)
+    await _settle(hass)
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.bedroom"]
+
+    # someone turns the bedroom one off by hand: the room pauses it
+    bedroom = hass.states.get("fan.bedroom")
+    hass.states.async_set("fan.bedroom", "off", bedroom.attributes, context=Context())
+    await _settle(hass)
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == []
+    calls.clear()
+
+    # a new mode: the room takes it back and turns it on
+    await _save(
+        client,
+        id=room["id"],
+        members=MEMBERS,
+        rise={"enabled": False},
+        turn_on=False,
+        aq_mode="fast",
+    )
+    await _settle(hass)
+    assert [c[1] for c in calls] == ["fan.bedroom"]
+    assert hass.states.get("fan.bedroom").state == "on"
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.bedroom"]
+
+    # paused by hand again, then a speed on the room's fan: taken back too
+    bedroom = hass.states.get("fan.bedroom")
+    hass.states.async_set(
+        "fan.bedroom", "on", {**bedroom.attributes, "percentage": 100}, context=Context()
+    )
+    await _settle(hass)
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == []
+    calls.clear()
+    await rooms.async_set_level(room["id"], 2)
+    await _settle(hass)
+    assert [c[1] for c in calls] == ["fan.bedroom"]
+    assert hass.states.get("fan.bedroom").attributes["percentage"] == 50
+    assert hass.states.get(LEVEL).attributes["members_in_control"] == ["fan.bedroom"]
+
+    # the living one was never the room's and is off: it stays off
+    assert hass.states.get("fan.living").state == "off"
+
+
+async def test_room_fan_problems(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """The room's fan lists its purifiers that are offline or need a new filter."""
+    await _fake_fans(hass)
+    _purifiers(hass)
+    _add_entities(hass, MAC, {"binary_sensor.filter_low": "Filter Low"})
+    hass.states.async_set("binary_sensor.filter_low", "off")
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await _save(client, members=MEMBERS)
+    await _settle(hass)
+    attributes = hass.states.get(GROUP_FAN).attributes
+    assert attributes["purifiers"] == MEMBERS
+    assert (attributes["offline"], attributes["filter_low"]) == ([], [])
+
+    hass.states.async_set("binary_sensor.filter_low", "on")
+    living = hass.states.get("fan.living")
+    hass.states.async_set("fan.living", "unavailable", living.attributes)
+    await _settle(hass)
+    attributes = hass.states.get(GROUP_FAN).attributes
+    assert attributes["offline"] == ["fan.living"]
+    assert attributes["filter_low"] == ["fan.bedroom"]
+
+    # offline, its filter is not known: only offline
+    bedroom = hass.states.get("fan.bedroom")
+    hass.states.async_set("fan.bedroom", "unavailable", bedroom.attributes)
+    await _settle(hass)
+    attributes = hass.states.get(GROUP_FAN).attributes
+    assert attributes["offline"] == MEMBERS
+    assert attributes["filter_low"] == []
+
+
 async def test_off_turns_off_paused_and_skips_off_and_offline(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:

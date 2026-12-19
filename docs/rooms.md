@@ -175,8 +175,15 @@ and target, from 17 to 26 °C).
 
 ## By hand
 
-A device you change yourself is left alone for 30 minutes (set in the
-editor), then the room takes it back.
+The room leaves a device that you change yourself alone for 30 minutes (set in the
+editor). Then the room takes the device back.
+
+A new mode or speed for the room takes the device back immediately:
+
+* **Purifiers:** a new mode, a new level in Manual, or a speed set on the room's fan.
+* **Humidifiers:** a new mode, a new mist level or a new target.
+
+The room also turns on a device that you turned off yourself.
 
 ## The page and the editor
 
@@ -256,8 +263,8 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 | Entity | What it shows / does |
 |--------|----------------------|
-| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level |
-| **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
+| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level. `purifiers` lists its purifiers; `offline` and `filter_low` list the purifiers with that problem (empty when all is well) |
+| **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's. `humidifiers` lists its humidifiers; `offline`, `filter_low`, `no_water` (tank empty or removed) and `tank_low` (less than 20 % water left, it still runs) list the humidifiers with that problem (empty when all is well) |
 | **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–4, the level that the air quality asks for, with the reason; 0 while it lets go. The room's speed is this level after the mode |
