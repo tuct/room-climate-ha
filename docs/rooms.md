@@ -256,18 +256,18 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 | Entity | What it shows / does |
 |--------|----------------------|
-| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast, the speed shows the level (4 speeds). Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level |
+| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's |
 | **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
-| **Level** (sensor) | 1–4, the level the purifiers run at, with the reason; 0 while it lets go |
+| **Level** (sensor) | 1–4, the level that the air quality asks for, with the reason; 0 while it lets go. The room's speed is this level after the mode |
 | **Air quality** (sensor) | 0–3, the worst sensor type of the room's AQI source, with its word in `quality` (*Good* to *Unhealthy* calculated, *Very good* to *Poor* from the AQI index); also in Manual or with the room off |
 | **Active** (binary sensor) | On while the room runs its purifiers |
 | **Windows** (binary sensor) | On while any of its window sensors is open, or an open window is detected, with `open` (which ones: `detected` and `detected_co2` for the room's own detection) and `since`. Only with such a sensor or the detection |
 | **Doors** (binary sensor) | On while any of its door sensors is open, with `open` and `since`. Only with such a sensor |
 | **Presence** (binary sensor) | On while someone is in, and for the hold time after, with `sensors` (the ones on), `last_seen` and `held_until`. Only with such a sensor |
 | **AQI** (sensor) | The room's US AQI over 10 minutes, the number (the page and cards show the Room AQI's word) |
-| **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors |
+| **PM1**, **PM2.5**, **PM10**, **AQI index**, **Temperature**, **Humidity**, **Pressure**, **CO₂**, **VOC** (sensors) | The room's combined value of each type it has a sensor of, with `min`, `max`, `avg` and its sensors. Added and removed as you change its sensors. **AQI index** is disabled by default: turn it on in its settings when you need it |
 | **CADR** (sensor) | The total CADR of its purifiers, m³/h |
 | **Heating** (sensor) | *heating*, *cooling*, *idle* or *off*, with the main thermostat's `target` (or `target_low` and `target_high`), `current`, `override` and `override_until`, and each of `ac_units` with its mode and target. Only with a thermostat or an A/C unit |
 

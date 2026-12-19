@@ -2,8 +2,10 @@
 
 On / off is the room's air control. The presets are the room's modes:
 Manual (hands off: each purifier runs as it is set), and Auto in Quiet,
-Normal or Fast. The percentage shows the level the purifiers run at; setting
-one runs them at that level for one hold time, then the mode goes on.
+Normal or Fast. The percentage is the room's speed: its level after its mode
+(room_speed), which its purifiers follow on their own speeds; the level the
+air asks for is the Level sensor. Setting a percentage runs the room at that
+level for one hold time, then the mode goes on.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from homeassistant.util.percentage import (
 )
 
 from .room_entity import RoomEntity, async_sync_per_room, has_purifier
-from .rooms_logic import AQ_FAST, AQ_MANUAL, AQ_NORMAL, AQ_QUIET, MAX_LEVEL, RoomError
+from .rooms_logic import AQ_FAST, AQ_MANUAL, AQ_NORMAL, AQ_QUIET, MAX_LEVEL, RoomError, room_speed
 
 if TYPE_CHECKING:
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -54,7 +56,7 @@ async def async_setup_entry(
 
 
 class RoomFan(RoomEntity, FanEntity):
-    """A room's air quality as one fan: on / off, its mode, and its level as speed."""
+    """A room's air quality as one fan: on / off, its mode, and its speed."""
 
     _platform_domain = "fan"
 
@@ -89,7 +91,10 @@ class RoomFan(RoomEntity, FanEntity):
 
     @property
     def percentage(self) -> int | None:
-        """The level the purifiers run at; none in Manual without a level, where they run as set."""
+        """The room's speed: its level after its mode.
+
+        None in Manual without a level (the purifiers run as set).
+        """
         room = self.room
         if room is None:
             return None
@@ -98,8 +103,8 @@ class RoomFan(RoomEntity, FanEntity):
         state = self.room_state
         if room.aq_mode == AQ_MANUAL and not state["override_until"] and not room.manual_level:
             return None
-        level = state["level"]
-        return ranged_value_to_percentage(SPEED_RANGE, level) if level else 0
+        speed = room_speed(state["level"], room.aq_mode)
+        return ranged_value_to_percentage(SPEED_RANGE, speed) if speed else 0
 
     async def _async_change(self, **changes: Any) -> None:
         try:

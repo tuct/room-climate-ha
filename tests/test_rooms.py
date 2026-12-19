@@ -588,6 +588,8 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     )
     await _settle(hass)
     assert hass.states.get(LEVEL).state == "3"
+    # the fan's speed is the room's: level 3 in Quiet runs at speed 2
+    assert hass.states.get(GROUP_FAN).attributes["percentage"] == 50
     assert hass.states.get(LEVEL).attributes["sensor_level"] == 2  # moderate air
     assert hass.states.get(LEVEL).attributes["mode"] == "quiet"
     assert (
@@ -608,7 +610,8 @@ async def test_group_fan(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     fan = hass.states.get(GROUP_FAN)
     assert fan.state == "on"
     assert fan.attributes["preset_mode"] == "Quiet"
-    assert fan.attributes["percentage"] == 100
+    assert hass.states.get(LEVEL).state == "4"  # the level asked for
+    assert fan.attributes["percentage"] == 50  # what the room runs at: Quiet's top
     assert hass.states.get(CONTROL).state == "on"
 
     msg = await _call(client, {"type": "room_climate/rooms/list"})

@@ -108,6 +108,9 @@ ROOM_VALUES: dict[str, SensorEntityDescription] = {
         icon="mdi:air-filter",
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
+        # the purifiers' own AQI, one more input of the room's Air quality: off
+        # until someone turns it on (the room's US AQI stays)
+        entity_registry_enabled_default=False,
     ),
     TEMPERATURE: SensorEntityDescription(
         key=TEMPERATURE,

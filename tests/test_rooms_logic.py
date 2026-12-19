@@ -72,6 +72,7 @@ from custom_components.room_climate.rooms_logic import (
     purifier_step,
     room_aqi,
     room_heating,
+    room_speed,
     speed_count,
     type_level,
     type_values,
@@ -147,6 +148,18 @@ def test_member_step_over_humidity_levels() -> None:
     assert [mist(level, 9) for level in (1, 2, 3, 4)] == [1, 4, 7, 9]
     assert [mist(level, 3) for level in (1, 2, 3, 4)] == [1, 2, 3, 3]
     assert mist(0, 3) is None
+
+
+def test_room_speed() -> None:
+    """The room's speed is its level after its mode, as a purifier of four speeds runs it."""
+    for mode, speeds in (
+        (AQ_FAST, [1, 2, 3, 4]),
+        (AQ_NORMAL, [1, 2, 3, 3]),
+        (AQ_QUIET, [1, 2, 2, 2]),
+        (AQ_MANUAL, [1, 2, 3, 4]),
+    ):
+        assert [room_speed(level, mode) for level in (1, 2, 3, 4)] == speeds, mode
+    assert room_speed(0, AQ_NORMAL) == 0  # the room lets go
 
 
 def test_purifier_step_narrowed() -> None:
