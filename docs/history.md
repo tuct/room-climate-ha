@@ -92,6 +92,12 @@ only it does: putting Levoit units on ESPHome and updating them.
   speed on their own speeds. The **Level** sensor stays the level that the
   air quality asks for. The **AQI index** sensor is disabled by default; a
   room that has it keeps it until you disable it.
+- **0.6.5:** a new mode or speed for a room takes back the devices that
+  were changed by hand at once, and turns on the ones turned off by hand.
+  The room's fan and humidifier list their devices (`purifiers`,
+  `humidifiers`) and the ones with a problem: `offline`, `filter_low` and,
+  for the humidifiers, `no_water` and `tank_low`. A humidifier can have a
+  *Water level* sensor (%): Xiaomi's is found, others are mapped by hand.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

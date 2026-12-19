@@ -486,10 +486,18 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Status, level and why."""
+        """Status, level and why; the humidifiers with a problem.
+
+        `humidifiers` lists all of them; `offline`, `filter_low`, `no_water`
+        and `tank_low` the ones with that problem, empty when all is well.
+        """
+        room = self.room
+        if room is None:
+            return None
+        problems = self._manager.problems(room)["humidifiers"]
         humidity = self._humidity
         if humidity is None:
-            return None
+            return problems
         return {
             "status": humidity["status"],
             "level": humidity["level"],
@@ -497,6 +505,7 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
             "humidifiers_in_control": [
                 u["entity_id"] for u in humidity["units"] if u["in_control"]
             ],
+            **problems,
         }
 
     async def _async_change(self, **changes: Any) -> None:

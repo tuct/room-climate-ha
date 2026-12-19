@@ -106,6 +106,12 @@ class RoomFan(RoomEntity, FanEntity):
         speed = room_speed(state["level"], room.aq_mode)
         return ranged_value_to_percentage(SPEED_RANGE, speed) if speed else 0
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Its `purifiers`, and the ones `offline` or with `filter_low` (empty when all is well)."""
+        room = self.room
+        return self._manager.problems(room)["purifiers"] if room else None
+
     async def _async_change(self, **changes: Any) -> None:
         try:
             await self._manager.async_change(self._room_id, **changes)

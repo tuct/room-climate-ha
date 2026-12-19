@@ -118,6 +118,7 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `sensor.mist_level` | sensor |  | hero | The mist level running now. | yes |
 | `binary_sensor.water_tank_empty` | binary_sensor |  | water | On while the tank is empty. | yes |
 | `binary_sensor.tank_removed` | binary_sensor |  | water | On while the tank is out. | yes |
+| `sensor.water_level` | sensor |  | water | The water left in the tank, in %. | yes |
 | `light.nightlight` | light |  | night_light | Night light: on, brightness and colour as it supports them. | yes |
 | `select.auto_profile` | select |  | target | Auto profile. | no |
 | `select.humidity_subtype` | select |  | target | Humidity mode subtype. | no |

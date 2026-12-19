@@ -187,7 +187,10 @@ async def test_humidity_auto(
 async def test_humidity_by_hand_and_room_entity(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
-    """A change by hand pauses the unit; the room's humidifier sets the target and control."""
+    """A change by hand pauses the unit; the room's humidifier sets the target and control.
+
+    A new target ends the pause: the room sets the unit at once.
+    """
     calls = await _fake_fans(hass)
     await _fake_others(hass, calls)
     ids = await _oasismist(hass)
@@ -215,10 +218,45 @@ async def test_humidity_by_hand_and_room_entity(
     (listed,) = msg["result"]["rooms"]
     assert (listed["id"], listed["hum_target"]) == (room["id"], 45)
     assert listed["state"]["humidity"]["target"] == 45
+    # the new target takes the unit back from the change by hand
+    assert hass.states.get(ROOM).attributes["humidifiers_in_control"] == [_unit(hass)]
+    assert [c[1] for c in calls] == [fan, ids["number.warm_level"]]
     await hass.services.async_call("humidifier", "turn_off", {"entity_id": ROOM}, blocking=True)
     await _settle(hass)
     assert ("turn_off", fan, {}) in calls  # off means off, the paused unit too
     assert hass.states.get(ROOM).state == "off"
+
+
+async def test_room_humidifier_problems(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The room's humidifier lists its units that are offline, need a filter or lack water."""
+    calls = await _fake_fans(hass)
+    await _fake_others(hass, calls)
+    ids = await _oasismist(hass)
+    filter_low = add_entities(hass, MAC, {"binary_sensor.filter_low": "Filter Low"})[
+        "binary_sensor.filter_low"
+    ]
+    hass.states.async_set(filter_low, "on")
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    unit = _unit(hass)
+    await _room(hass, client, humidifiers=[unit, PLUG], hum_target=50)
+    attributes = hass.states.get(ROOM).attributes
+    assert attributes["humidifiers"] == [unit, PLUG]
+    assert attributes["filter_low"] == [unit]
+    assert (attributes["offline"], attributes["no_water"]) == ([], [])
+
+    hass.states.async_set(ids["binary_sensor.water_tank_empty"], "on")
+    await _settle(hass)
+    assert hass.states.get(ROOM).attributes["no_water"] == [unit]
+
+    fan = hass.states.get(ids["fan.humidifier"])
+    hass.states.async_set(ids["fan.humidifier"], "unavailable", fan.attributes)
+    await _settle(hass)
+    attributes = hass.states.get(ROOM).attributes
+    assert attributes["offline"] == [unit]
+    assert (attributes["filter_low"], attributes["no_water"]) == ([], [])
 
 
 async def test_on_off_units_tank_and_manual(

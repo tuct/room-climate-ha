@@ -73,6 +73,55 @@ def _fake_services(hass: HomeAssistant, calls: Calls) -> None:
         hass.services.async_register(domain, service, handle)
 
 
+async def test_a_mapped_humidifier_tank_low(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A water level sensor under 20 % makes the tank low; empty is no water, not low."""
+    device_id, ids = _vesync_humidifier(hass)
+    level = (
+        er.async_get(hass)
+        .async_get_or_create("sensor", "vesync", "office-water", device_id=device_id)
+        .entity_id
+    )
+    hass.states.async_set(level, "60", {"unit_of_measurement": "%"})
+    await _setup(hass)
+    _fake_services(hass, [])
+    client = await hass_ws_client(hass)
+    unit = ids["humidifier"]
+    roles = {
+        "humidifier.humidifier": unit,
+        "number.mist_level": ids["mist"],
+        "binary_sensor.water_tank_empty": ids["low_water"],
+        "sensor.water_level": level,
+    }
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/device_store/save",
+            "device_id": device_id,
+            "record": {"kind": "humidifier", "roles": roles},
+        },
+    )
+    assert msg["success"], msg
+    area = ar.async_get(hass).async_get_or_create("Living room")
+    room = {"area_id": area.id, "humidifiers": [unit], "hum_target": 50, "sensors": []}
+    msg = await _call(client, {"type": "room_climate/rooms/save", "room": room})
+    assert msg["success"], msg
+    await _settle(hass)
+    entity = "humidifier.living_room"
+    assert hass.states.get(entity).attributes["tank_low"] == []
+
+    hass.states.async_set(level, "15", {"unit_of_measurement": "%"})
+    await _settle(hass)
+    attributes = hass.states.get(entity).attributes
+    assert (attributes["tank_low"], attributes["no_water"]) == ([unit], [])
+
+    hass.states.async_set(ids["low_water"], "on")
+    await _settle(hass)
+    attributes = hass.states.get(entity).attributes
+    assert (attributes["tank_low"], attributes["no_water"]) == ([], [unit])
+
+
 async def test_a_room_runs_a_mapped_humidifier(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator
 ) -> None:
