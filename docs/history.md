@@ -87,6 +87,11 @@ only it does: putting Levoit units on ESPHome and updating them.
   setting it to 1–4 runs the room's humidifiers in Manual at that level, 0
   leaves Manual hands off. It shows the level they run at, also in Auto. For
   wall screens and automations, which have no other way to set it.
+- **0.6.4:** the speed of a room's fan is the room's speed: the level after
+  the mode (Quiet at level 4 runs at speed 2). The purifiers follow this
+  speed on their own speeds. The **Level** sensor stays the level that the
+  air quality asks for. The **AQI index** sensor is disabled by default; a
+  room that has it keeps it until you disable it.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

@@ -937,6 +937,7 @@ const groupView = (hass, group) => {
   const offline = !usable(st);
   const on = st?.state === "on";
   const mode = a.preset_mode || "Normal";
+  // the room's speed: its level after the mode (the Level sensor is the level asked for)
   const level = on ? Math.round((Number(a.percentage) || 0) / LEVEL_PCT) : 0;
   const quality = qualityOf(numberOf(hass.states[e.air_quality]));
   const state = offline
@@ -944,7 +945,7 @@ const groupView = (hass, group) => {
     : !on
       ? "Off"
       : level
-        ? `${mode} · level ${level}`
+        ? `${mode} · speed ${level}`
         : mode === "Manual"
           ? "Manual"
           : `${mode} · no sensor value`;
@@ -1125,7 +1126,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
       aria: `Level ${n}`,
       on: v.on && v.level === n,
     }));
-    // in Auto the level row shows the sensors' level, dimmed
+    // in Auto the level row shows the room's speed (its level after the mode), dimmed
     const modeSeg = controls.has("mode") ? seg("Mode", " modes", modeItems) : "";
     const levelSeg = controls.has("level") ? seg("Level", v.auto ? " dim" : "", levelItems) : "";
 
@@ -1210,7 +1211,7 @@ class RoomClimateGroupCard extends RoomClimateCardBase {
       <div class="head"><span class="${iconCls}" aria-hidden="true">${icon("group")}</span>
         <div class="who" data-act="more"><div class="trunc nm lg">${esc(name)}</div>
           <div class="status muted"><span>${esc(status)}</span>${
-            v.on ? `<span class="lv" role="img" aria-label="Level ${v.level} of ${GROUP_LEVELS.length}">${bars}</span>` : ""
+            v.on ? `<span class="lv" role="img" aria-label="Speed ${v.level} of ${GROUP_LEVELS.length}">${bars}</span>` : ""
           }</div></div>
         ${offlinePill || power}</div>
       ${stats.length ? `<div class="tiles" style="--n:${stats.length}">${stats.join("")}</div>` : ""}

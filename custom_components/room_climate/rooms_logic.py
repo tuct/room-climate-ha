@@ -818,6 +818,17 @@ def purifier_step(
     return _spread(_member_steps(ladder, has_sleep, rng, high), level, MAX_LEVEL)
 
 
+def room_speed(level: int, aq_mode: str) -> int:
+    """The room's speed (1-4) for its level: the level after its mode; 0 at level 0.
+
+    The room runs like one purifier of four speeds, which its purifiers follow
+    on their own speeds (purifier_step): Fast 1, 2, 3, 4; Normal 1, 2, 3, 3;
+    Quiet 1, 2, 2, 2. Manual runs the whole range: its speed is its level.
+    """
+    step = purifier_step(level, MAX_LEVEL, False, MemberSpeeds(), aq_mode)
+    return int(step) if step is not None else 0
+
+
 def member_step(
     level: int, speeds: int, has_sleep: bool, rng: MemberSpeeds, levels: int
 ) -> Step | None:
