@@ -98,7 +98,6 @@ RULES: dict[str, Rule] = {
         not_words=("lift", "removed"),
     ),
     "binary_sensor.tank_removed": Rule(words=("tank lift", "lifted", "removed", "tank")),
-    "sensor.water_level": Rule(words=("water level", "tank level", "water"), unit="%"),
     "light.nightlight": Rule(any=True),
     "select.dry_level": Rule(words=("dry",)),
     "switch.auto_dry_power_off": Rule(

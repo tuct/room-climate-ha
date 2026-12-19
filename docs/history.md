@@ -95,9 +95,10 @@ only it does: putting Levoit units on ESPHome and updating them.
 - **0.6.5:** a new mode or speed for a room takes back the devices that
   were changed by hand at once, and turns on the ones turned off by hand.
   The room's fan and humidifier list their devices (`purifiers`,
-  `humidifiers`) and the ones with a problem: `offline`, `filter_low` and,
-  for the humidifiers, `no_water` and `tank_low`. A humidifier can have a
-  *Water level* sensor (%): Xiaomi's is found, others are mapped by hand.
+  `humidifiers`) and the ones with a problem: `offline`, and `filter_low`
+  for the purifiers. For the humidifiers, `no_tank` lists the ones with the
+  tank out and `no_water` the ones with the tank in and empty. A humidifier
+  with its tank out and no water is in `no_tank` only.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

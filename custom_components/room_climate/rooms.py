@@ -259,9 +259,8 @@ HUMIDIFIER_FAN_KEYS = ("fan.humidifier", "fan.fan")
 WARM_KEY = "number.warm_level"
 MIST_KEY = "number.mist_level"  # a mapped humidifier's mist, a number
 TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
-FILTER_KEY = "binary_sensor.filter_low"  # a purifier's or a humidifier's filter to replace
-WATER_LEVEL_KEY = "sensor.water_level"  # a humidifier's water left, in %
-TANK_LOW = 20  # % of water left: below it the tank is low (it still runs)
+TANK_REMOVED_KEY = "binary_sensor.tank_removed"  # on while the tank is out
+FILTER_KEY = "binary_sensor.filter_low"  # a purifier's filter to replace
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
 # the Levoit AQI level 1-4 is air quality 0-3
@@ -372,8 +371,7 @@ class Humidifier:
     tank: tuple[str, ...]  # tank empty / removed
     sensors: tuple[RoomSensor, ...]
     mist: str | None = None  # its mist level number, when it has no fan (mapped)
-    filter_low: str | None = None  # on when its filter needs replacing
-    water_level: str | None = None  # the water left in its tank, in %
+    tank_removed: str | None = None  # on while its tank is out (one of `tank`)
 
     @property
     def power(self) -> str:
@@ -847,8 +845,7 @@ class RoomManager:
                 warm=controls.get(WARM_KEY),
                 mist=controls.get(MIST_KEY),
                 tank=tuple(controls[k] for k in TANK_KEYS if k in controls),
-                filter_low=controls.get(FILTER_KEY),
-                water_level=controls.get(WATER_LEVEL_KEY),
+                tank_removed=controls.get(TANK_REMOVED_KEY),
                 sensors=tuple(
                     RoomSensor(controls[key], kind)
                     for key, kind in HUMIDIFIER_SENSOR_KEYS.items()
@@ -993,22 +990,20 @@ class RoomManager:
 
     @callback
     def filter_sensors(self, config: RoomConfig) -> tuple[str, ...]:
-        """The filter sensors of a room's purifiers and humidifiers, to follow."""
-        fans, units = self.purifiers(), self.humidifiers()
-        return (
-            *(f for m in config.purifiers if m in fans and (f := fans[m].filter_low)),
-            *(f for u in config.humidifiers if u in units and (f := units[u].filter_low)),
-        )
+        """The filter sensors of a room's purifiers, to follow."""
+        fans = self.purifiers()
+        return tuple(f for m in config.purifiers if m in fans and (f := fans[m].filter_low))
 
     @callback
     def problems(self, config: RoomConfig) -> dict[str, dict[str, list[str]]]:
         """A room's devices per kind, and the ones with a problem.
 
         `purifiers` / `humidifiers`: all of that kind, to tell some from all.
-        `offline`: the device is unavailable. `filter_low`: its filter needs
-        replacing. `no_water` (humidifiers): its tank is empty or removed.
-        `tank_low` (humidifiers): under TANK_LOW % of water left, still
-        running. Empty problem lists while all is well.
+        `offline`: the device is unavailable. `filter_low` (purifiers): its
+        filter needs replacing. `no_tank` (humidifiers): its tank is out.
+        `no_water` (humidifiers): its tank is in and empty. A device is in one
+        list at most: offline first, then no tank. Empty problem lists while
+        all is well.
         """
         fans, units = self.purifiers(), self.humidifiers()
 
@@ -1029,9 +1024,8 @@ class RoomManager:
         humidifiers = {
             "humidifiers": list(config.humidifiers),
             "offline": [],
-            "filter_low": [],
+            "no_tank": [],
             "no_water": [],
-            "tank_low": [],
         }
         for unit in config.humidifiers:
             info = units.get(unit)
@@ -1040,15 +1034,10 @@ class RoomManager:
                 continue
             if info is None:
                 continue
-            if is_on(info.filter_low):
-                humidifiers["filter_low"].append(unit)
-            if tank_empty(self.hass, info):
+            if is_on(info.tank_removed):
+                humidifiers["no_tank"].append(unit)  # out of water too: the tank is the cause
+            elif tank_empty(self.hass, info):
                 humidifiers["no_water"].append(unit)
-            elif info.water_level and (
-                (level := _number(self.hass.states.get(info.water_level))) is not None
-                and level < TANK_LOW
-            ):
-                humidifiers["tank_low"].append(unit)
         return {"purifiers": purifiers, "humidifiers": humidifiers}
 
     @callback
@@ -1756,11 +1745,7 @@ class RoomRunner:
         self._hum_watch = {}
         for unit in self.config.humidifiers:
             info = units.get(unit)
-            watched = (
-                (unit, info.fan, info.warm, info.mist, info.water_level, *info.tank)
-                if info
-                else (unit,)
-            )
+            watched = (unit, info.fan, info.warm, info.mist, *info.tank) if info else (unit,)
             for entity_id in watched:
                 if entity_id:
                     self._hum_watch[entity_id] = unit
