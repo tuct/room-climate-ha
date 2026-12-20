@@ -315,15 +315,16 @@ class RoomValueSensor(RoomEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """How it is combined, from which sensors, their spread, and the level it gives."""
+        """How it is combined, from which sensors and how many, their spread, and its level."""
         value = self._value
         if value is None:
             return None
         if self.entity_description.key == CADR:
-            return {"sensors": value["sensors"]}
+            return {"sensors": value["sensors"], "count": len(value["sensors"])}
         attributes = {
             "combine": value["how"],
             "sensors": value["sensors"],
+            "count": len(value["sensors"]),
             "min": round(value["min"], 2),
             "max": round(value["max"], 2),
             "avg": round(value["avg"], 2),

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from . import RoomClimateConfigEntry
     from .rooms import RoomManager
+    from .rooms_logic import RoomConfig
 
 PARALLEL_UPDATES = 0
 # the room's own window detection had a sensor of its own (0.3); it counts among the windows now
@@ -64,6 +65,11 @@ def _wanted(manager: RoomManager, room_id: str) -> dict[str, Callable[[], Entity
     return wanted
 
 
+def sensor_count(room: RoomConfig | None, kind: str) -> int:
+    """How many sensors of a type (window, door, presence) a room has."""
+    return sum(1 for sensor in room.sensors if sensor.type == kind) if room else 0
+
+
 class RoomActiveSensor(RoomEntity, BinarySensorEntity):
     """On while the room runs at a level above 0."""
 
@@ -89,6 +95,11 @@ class RoomOpeningSensor(RoomEntity, BinarySensorEntity):
 
     _kind: str
 
+    @property
+    def _count(self) -> int:
+        """How many sensors of its type the room has."""
+        return sensor_count(self.room, self._kind)
+
     def __init__(self, manager: RoomManager, room_id: str) -> None:
         """Initialize."""
         super().__init__(manager, room_id, self._kind)
@@ -100,11 +111,11 @@ class RoomOpeningSensor(RoomEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """The open ones, and since when."""
+        """The open ones, since when, and how many sensors it has."""
         if self.room is None:
             return None
         opened = self.room_state[self._kind]
-        return {"open": opened["sensors"], "since": opened["since"]}
+        return {"open": opened["sensors"], "since": opened["since"], "count": self._count}
 
 
 class RoomWindowSensor(RoomOpeningSensor):
@@ -140,18 +151,24 @@ class RoomPresenceSensor(RoomEntity, BinarySensorEntity):
         super().__init__(manager, room_id, PRESENCE)
 
     @property
+    def _count(self) -> int:
+        """How many presence sensors the room has."""
+        return sensor_count(self.room, PRESENCE)
+
+    @property
     def is_on(self) -> bool | None:
         """Occupied; unknown while none of its sensors reports."""
         return self.room_state["presence"]["occupied"] if self.room is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """The sensors on now, when someone was last seen, and the hold."""
+        """The sensors on now, how many it has, when someone was last seen, and the hold."""
         if self.room is None:
             return None
         presence = self.room_state["presence"]
         return {
             "sensors": presence["sensors"],
+            "count": self._count,
             "last_seen": presence["last_seen"],
             "held_until": presence["held_until"],
         }

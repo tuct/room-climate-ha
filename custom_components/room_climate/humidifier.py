@@ -432,6 +432,8 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
     """A room's humidity as one humidifier: its control, Manual or Auto, its target."""
 
     _platform_domain = "humidifier"
+    # what each humidifier does changes with every level: kept out of the history
+    _unrecorded_attributes = frozenset({"names", "modes", "levels"})
     _attr_name = None  # the room's name
     # what it is (see RoomFan); its name stays the room's
     _attr_translation_key = "room_humidifier"
@@ -490,7 +492,8 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
 
         `humidifiers` lists all of them; `offline`, `no_tank` (tank out) and
         `no_water` (tank in and empty) the ones with that problem, each in one
-        list at most, empty when all is well.
+        list at most, empty when all is well. `names`, `modes` and `levels`
+        have one entry per humidifier, in its order.
         """
         room = self.room
         if room is None:

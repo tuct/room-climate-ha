@@ -57,6 +57,7 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_MODE,
     ATTR_UNIT_OF_MEASUREMENT,
     EVENT_HOMEASSISTANT_STOP,
     SERVICE_TURN_OFF,
@@ -261,6 +262,7 @@ MIST_KEY = "number.mist_level"  # a mapped humidifier's mist, a number
 TANK_KEYS = ("binary_sensor.water_tank_empty", "binary_sensor.tank_removed")
 TANK_REMOVED_KEY = "binary_sensor.tank_removed"  # on while the tank is out
 FILTER_KEY = "binary_sensor.filter_low"  # a purifier's filter to replace
+FILTER_LIFE_KEY = "sensor.filter_life_left"  # a purifier's filter life left, in %
 HUMIDIFIER_SENSOR_KEYS = {"sensor.humidity": HUMIDITY, "sensor.temperature": TEMPERATURE}
 ATTR_OUT_OF_WATER = "out_of_water"  # humidifier.py: the OasisMist's empty tank
 # the Levoit AQI level 1-4 is air quality 0-3
@@ -350,6 +352,7 @@ class Purifier:
     sensors: tuple[RoomSensor, ...]
     cadr: str | None = None  # its CADR sensor
     filter_low: str | None = None  # on when its filter needs replacing
+    filter_life: str | None = None  # its filter life left, in %
 
 
 @dataclass(frozen=True)
@@ -814,6 +817,7 @@ class RoomManager:
                 ),
                 cadr=controls.get(CADR_KEY),
                 filter_low=controls.get(FILTER_KEY),
+                filter_life=device.filter or controls.get(FILTER_LIFE_KEY),
             )
         return fans
 
@@ -990,13 +994,19 @@ class RoomManager:
 
     @callback
     def filter_sensors(self, config: RoomConfig) -> tuple[str, ...]:
-        """The filter sensors of a room's purifiers, to follow."""
+        """The filter sensors of a room's purifiers (low, life left), to follow."""
         fans = self.purifiers()
-        return tuple(f for m in config.purifiers if m in fans and (f := fans[m].filter_low))
+        return tuple(
+            f
+            for m in config.purifiers
+            if m in fans
+            for f in (fans[m].filter_low, fans[m].filter_life)
+            if f
+        )
 
     @callback
-    def problems(self, config: RoomConfig) -> dict[str, dict[str, list[str]]]:
-        """A room's devices per kind, and the ones with a problem.
+    def problems(self, config: RoomConfig) -> dict[str, dict[str, list[Any]]]:
+        """A room's devices per kind, what each does, and the ones with a problem.
 
         `purifiers` / `humidifiers`: all of that kind, to tell some from all.
         `offline`: the device is unavailable. `filter_low` (purifiers): its
@@ -1004,6 +1014,13 @@ class RoomManager:
         `no_water` (humidifiers): its tank is in and empty. A device is in one
         list at most: offline first, then no tank. Empty problem lists while
         all is well.
+
+        What each does, a list each in the order of `purifiers` /
+        `humidifiers`, for wall screens that cannot read the devices' own
+        entities: `names`; `modes` ("offline", "off", or its mode in lower
+        case: "auto", "manual", "sleep"); `speeds` (purifiers) and `levels`
+        (humidifiers' mist), 0 while off; `filters` (purifiers): its filter
+        life left in %, -1 without one.
         """
         fans, units = self.purifiers(), self.humidifiers()
 
@@ -1015,21 +1032,64 @@ class RoomManager:
             state = self.hass.states.get(entity_id) if entity_id else None
             return state is not None and state.state == STATE_ON
 
-        purifiers = {"purifiers": list(config.purifiers), "offline": [], "filter_low": []}
+        def name(entity_id: str, title: str | None) -> str:
+            if title:
+                return title
+            state = self.hass.states.get(entity_id)
+            return state.name if state is not None else entity_id
+
+        def mode(power: str, entity_id: str, attribute: str) -> str:
+            if offline(power):
+                return "offline"
+            if not is_on(power):
+                return STATE_OFF
+            state = self.hass.states.get(entity_id)
+            value = state.attributes.get(attribute) if state is not None else None
+            return (
+                value.casefold() if isinstance(value, str) and value else PRESET_MANUAL.casefold()
+            )
+
+        purifiers: dict[str, list[Any]] = {
+            "purifiers": list(config.purifiers),
+            "offline": [],
+            "filter_low": [],
+            "names": [],
+            "modes": [],
+            "speeds": [],
+            "filters": [],
+        }
         for member in config.purifiers:
+            fan = fans.get(member)
+            state = self.hass.states.get(member)
+            purifiers["names"].append(name(member, fan.title if fan else None))
+            purifiers["modes"].append(mode(member, member, ATTR_PRESET_MODE))
+            purifiers["speeds"].append(
+                _current_speed(state) if state is not None and not offline(member) else 0
+            )
+            life = (
+                _number(self.hass.states.get(fan.filter_life)) if fan and fan.filter_life else None
+            )
+            purifiers["filters"].append(round(life) if life is not None else -1)
             if offline(member):
                 purifiers["offline"].append(member)
-            elif member in fans and is_on(fans[member].filter_low):
+            elif fan and is_on(fan.filter_low):
                 purifiers["filter_low"].append(member)
-        humidifiers = {
+        humidifiers: dict[str, list[Any]] = {
             "humidifiers": list(config.humidifiers),
             "offline": [],
             "no_tank": [],
             "no_water": [],
+            "names": [],
+            "modes": [],
+            "levels": [],
         }
         for unit in config.humidifiers:
             info = units.get(unit)
-            if offline(info.power if info else unit):
+            power = info.power if info else unit
+            humidifiers["names"].append(name(unit, info.title if info else None))
+            humidifiers["modes"].append(mode(power, unit, ATTR_MODE))
+            humidifiers["levels"].append(self._mist_now(info) if info and is_on(power) else 0)
+            if offline(power):
                 humidifiers["offline"].append(unit)
                 continue
             if info is None:
@@ -1039,6 +1099,19 @@ class RoomManager:
             elif tank_empty(self.hass, info):
                 humidifiers["no_water"].append(unit)
         return {"purifiers": purifiers, "humidifiers": humidifiers}
+
+    @callback
+    def _mist_now(self, info: Humidifier) -> int:
+        """A humidifier's mist level now: its fan's speed or its mist number's step, else 0."""
+        if info.fan:
+            state = self.hass.states.get(info.fan)
+            return _current_speed(state) if state is not None else 0
+        if info.mist:
+            state = self.hass.states.get(info.mist)
+            values, value = mist_values(state), _number(state)
+            if values and value is not None:
+                return min(range(len(values)), key=lambda i: abs(values[i] - value)) + 1
+        return 0
 
     @callback
     def cadr_sensors(self, config: RoomConfig) -> tuple[str, ...]:

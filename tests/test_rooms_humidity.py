@@ -246,6 +246,10 @@ async def test_room_humidifier_problems(
     assert attributes["humidifiers"] == [unit, PLUG]
     assert (attributes["offline"], attributes["no_tank"], attributes["no_water"]) == ([], [], [])
     assert "filter_low" not in attributes  # a humidifier has no filter to report
+    # what each does, in the order of `humidifiers`: the unit's own mist level (7 of 9);
+    # a plug has no mode and no level
+    assert attributes["names"] == ["Living mist", "mist plug"]
+    assert (attributes["modes"], attributes["levels"]) == (["manual", "manual"], [7, 0])
 
     hass.states.async_set(ids["binary_sensor.water_tank_empty"], "on")
     await _settle(hass)
@@ -263,6 +267,7 @@ async def test_room_humidifier_problems(
     attributes = hass.states.get(ROOM).attributes
     assert attributes["offline"] == [unit]
     assert (attributes["no_tank"], attributes["no_water"]) == ([], [])
+    assert (attributes["modes"], attributes["levels"]) == (["offline", "manual"], [0, 0])
 
 
 async def test_on_off_units_tank_and_manual(

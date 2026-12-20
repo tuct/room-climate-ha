@@ -909,8 +909,10 @@ async def test_group_value_sensors(hass: HomeAssistant, hass_ws_client: WebSocke
     assert pm25.state == "5.0"
     assert pm25.attributes["combine"] == "max"
     assert pm25.attributes["sensors"] == ["sensor.bedroom_pm25", "sensor.living_pm25"]
+    assert pm25.attributes["count"] == 2
     assert pm25.attributes["level"] == 0  # very good
     assert hass.states.get("sensor.living_room_cadr").state == "120.0"
+    assert hass.states.get("sensor.living_room_cadr").attributes["count"] == 1
     assert hass.states.get("sensor.living_room_pm1") is None  # no PM1 sensor
     assert hass.states.get("sensor.living_room_pm10") is None
 
@@ -1091,8 +1093,13 @@ async def test_room_fan_problems(hass: HomeAssistant, hass_ws_client: WebSocketG
     """The room's fan lists its purifiers that are offline or need a new filter."""
     await _fake_fans(hass)
     _purifiers(hass)
-    _add_entities(hass, MAC, {"binary_sensor.filter_low": "Filter Low"})
+    _add_entities(
+        hass,
+        MAC,
+        {"binary_sensor.filter_low": "Filter Low", "sensor.filter_life_left": "Filter Life Left"},
+    )
     hass.states.async_set("binary_sensor.filter_low", "off")
+    hass.states.async_set("sensor.filter_life_left", "64.4")
     await _setup(hass)
     client = await hass_ws_client(hass)
     await _save(client, members=MEMBERS)
@@ -1100,6 +1107,14 @@ async def test_room_fan_problems(hass: HomeAssistant, hass_ws_client: WebSocketG
     attributes = hass.states.get(GROUP_FAN).attributes
     assert attributes["purifiers"] == MEMBERS
     assert (attributes["offline"], attributes["filter_low"]) == ([], [])
+    # what each does, in the order of `purifiers`; -1: no filter sensor
+    assert attributes["names"] == ["Bedroom purifier", "Living purifier"]
+    assert (attributes["modes"], attributes["speeds"]) == (["manual", "manual"], [1, 1])
+    assert attributes["filters"] == [64, -1]
+
+    hass.states.async_set("sensor.filter_life_left", "8")
+    await _settle(hass)
+    assert hass.states.get(GROUP_FAN).attributes["filters"] == [8, -1]
 
     hass.states.async_set("binary_sensor.filter_low", "on")
     living = hass.states.get("fan.living")
@@ -1108,6 +1123,7 @@ async def test_room_fan_problems(hass: HomeAssistant, hass_ws_client: WebSocketG
     attributes = hass.states.get(GROUP_FAN).attributes
     assert attributes["offline"] == ["fan.living"]
     assert attributes["filter_low"] == ["fan.bedroom"]
+    assert (attributes["modes"], attributes["speeds"]) == (["manual", "offline"], [1, 0])
 
     # offline, its filter is not known: only offline
     bedroom = hass.states.get("fan.bedroom")
@@ -1116,6 +1132,28 @@ async def test_room_fan_problems(hass: HomeAssistant, hass_ws_client: WebSocketG
     attributes = hass.states.get(GROUP_FAN).attributes
     assert attributes["offline"] == MEMBERS
     assert attributes["filter_low"] == []
+    assert attributes["modes"] == ["offline", "offline"]
+
+
+async def test_room_fan_lists_what_each_purifier_does(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A purifier's mode in lower case, its speed now, and off at speed 0."""
+    await _fake_fans(hass)
+    _purifiers(hass)
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await _save(client, members=MEMBERS)
+    await _settle(hass)
+    bedroom = hass.states.get("fan.bedroom")
+    hass.states.async_set(
+        "fan.bedroom", "on", {**bedroom.attributes, "preset_mode": "Auto", "percentage": 75}
+    )
+    living = hass.states.get("fan.living")
+    hass.states.async_set("fan.living", "off", living.attributes)
+    await _settle(hass)
+    attributes = hass.states.get(GROUP_FAN).attributes
+    assert (attributes["modes"], attributes["speeds"]) == (["auto", "off"], [3, 0])
 
 
 async def test_off_turns_off_paused_and_skips_off_and_offline(

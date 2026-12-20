@@ -99,6 +99,13 @@ only it does: putting Levoit units on ESPHome and updating them.
   for the purifiers. For the humidifiers, `no_tank` lists the ones with the
   tank out and `no_water` the ones with the tank in and empty. A humidifier
   with its tank out and no water is in `no_tank` only.
+- **0.6.6:** the room's fan and humidifier tell what each of their devices
+  does, for wall screens that cannot read the devices' own entities:
+  `names`, `modes`, `speeds` and `filters` (filter life left) for the
+  purifiers, `names`, `modes` and `levels` (mist) for the humidifiers, one
+  entry per device. They are not kept in the history. The room's sensors
+  and its windows, doors and presence tell how many sensors they have
+  (`count`).
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
