@@ -59,6 +59,8 @@ class RoomFan(RoomEntity, FanEntity):
     """A room's air quality as one fan: on / off, its mode, and its speed."""
 
     _platform_domain = "fan"
+    # what each purifier does changes with every speed: kept out of the history
+    _unrecorded_attributes = frozenset({"names", "modes", "speeds", "filters"})
 
     _attr_name = None  # the room's name
     # what it is, for whoever looks for a room's air: a wall screen's "fill from
@@ -108,7 +110,11 @@ class RoomFan(RoomEntity, FanEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Its `purifiers`, and the ones `offline` or with `filter_low` (empty when all is well)."""
+        """Its `purifiers`, the ones `offline` or with `filter_low`, and what each does.
+
+        The problem lists are empty when all is well. `names`, `modes`,
+        `speeds` and `filters` have one entry per purifier, in its order.
+        """
         room = self.room
         return self._manager.problems(room)["purifiers"] if room else None
 

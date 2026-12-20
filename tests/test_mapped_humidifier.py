@@ -112,6 +112,18 @@ async def test_a_mapped_humidifier_no_tank(
     attributes = hass.states.get(entity).attributes
     assert (attributes["no_tank"], attributes["no_water"]) == ([], [])
     assert "tank_low" not in attributes and "filter_low" not in attributes
+    assert (attributes["names"], attributes["modes"], attributes["levels"]) == (
+        ["Office mist"],
+        ["off"],
+        [0],
+    )
+
+    # on at its mist number's fourth step (1 to 9): level 4, in its own mode
+    hass.states.async_set(unit, "on", {**hass.states.get(unit).attributes, "mode": "Auto"})
+    hass.states.async_set(ids["mist"], "4", hass.states.get(ids["mist"]).attributes)
+    await _settle(hass)
+    attributes = hass.states.get(entity).attributes
+    assert (attributes["modes"], attributes["levels"]) == (["auto"], [4])
 
     # the tank taken out: the unit reports no water too, the tank is the cause
     hass.states.async_set(tank, "on")

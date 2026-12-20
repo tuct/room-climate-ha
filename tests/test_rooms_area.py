@@ -277,12 +277,15 @@ async def test_windows(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) 
     assert room_window.state == "off"
     assert room_window.attributes["device_class"] == "window"
     assert room_window.attributes["open"] == []
+    assert room_window.attributes["count"] == 1
     room_door = hass.states.get("binary_sensor.living_room_door")
     assert room_door.state == "off"
     assert room_door.attributes["device_class"] == "door"
+    assert room_door.attributes["count"] == 1
     room_presence = hass.states.get("binary_sensor.living_room_presence")
     assert room_presence.state == "off"
     assert room_presence.attributes["device_class"] == "occupancy"
+    assert room_presence.attributes["count"] == 1
     # shown only: no combined value of their own
     assert hass.states.get("sensor.living_room_window") is None
 
