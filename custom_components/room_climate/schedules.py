@@ -13,6 +13,10 @@ schedule's minutes. Resume ends that; a pause stops the whole schedule for a
 while. Each room keeps one timer, for the next slot start, the end of a
 pause or of an override.
 
+A slot's conditions follow the room's windows and presence: when they
+change during a slot with conditions, the setting of the condition the room
+is in now (or the slot's) is applied, as at a slot start.
+
 What was applied last is stored with the schedule, so a restart applies
 nothing that was applied before: a change by hand made before it stays.
 """
@@ -38,6 +42,7 @@ from .schedules_logic import (
     OFF,
     OVERRIDE_MINUTES,
     Schedule,
+    Sensors,
     Settings,
     Slot,
     changed_groups,
@@ -151,6 +156,7 @@ class Schedules:
         self.states: dict[str, ScheduleState] = {}
         self._timers: dict[str, CALLBACK_TYPE] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._seen: dict[str, Sensors] = {}  # the windows and presence each room ran on last
         self._started = False
 
     # ---- storage ----
@@ -220,6 +226,10 @@ class Schedules:
         if room_id not in self.manager.rooms:
             raise RoomError("not_found", "Unknown room")
 
+    def _sensors(self, room_id: str) -> Sensors:
+        """The room's windows and presence now, for its slot's conditions."""
+        return self.manager.schedule_sensors(room_id)
+
     async def _async_reconcile(self, room_id: str, force: set[str]) -> None:
         """Apply what is due now, then wait for the next time something is."""
         schedule = self.schedules.get(room_id)
@@ -240,9 +250,10 @@ class Schedules:
             force = set(GROUPS)
         local = dt_util.as_local(now)
         slot = slot_at(schedule, local)
+        sensors = self._seen[room_id] = self._sensors(room_id)
         due: dict[str, dict[str, Any]] = {}
         for group in GROUPS:
-            want = dict(slot.settings(group))
+            want = dict(slot.effective(group, sensors))
             if group in force:
                 state.overrides.pop(group, None)
             elif group in state.overrides:
@@ -256,11 +267,16 @@ class Schedules:
             if group in force or want != state.applied.get(group):
                 due[group] = want
         if due:
-            await self._async_apply(room_id, slot, local, due)
+            await self._async_apply(room_id, slot, local, due, sensors)
         self._arm(room_id, now)
 
     async def _async_apply(
-        self, room_id: str, slot: Slot, local: datetime, due: dict[str, dict[str, Any]]
+        self,
+        room_id: str,
+        slot: Slot,
+        local: datetime,
+        due: dict[str, dict[str, Any]],
+        sensors: Sensors,
     ) -> None:
         """Put a slot's settings for some groups on the room; their devices are taken back."""
         state = self.states[room_id]
@@ -280,6 +296,7 @@ class Schedules:
                 "room": room_id,
                 "day": day_of(local.date()),
                 "slot_id": slot.id,
+                "condition": dict(c.when) if (c := slot.condition(sensors)) else None,
                 "actions": due,
             },
         )
@@ -361,7 +378,9 @@ class Schedules:
         until: float | None = None
         if minutes is not None:
             until = now.timestamp() + minutes * 60
-        elif until_next_slot and (change := next_change(schedule, dt_util.as_local(now))):
+        elif until_next_slot and (
+            change := next_change(schedule, dt_util.as_local(now), sensors=self._sensors(room_id))
+        ):
             day, slot = change
             until = instant(wall_time(day, slot.start)).timestamp()
         async with self._lock(room_id):
@@ -423,12 +442,28 @@ class Schedules:
         return True
 
     @callback
+    def sensors_changed(self, room_id: str) -> None:
+        """The room may have changed: new windows or presence in a slot with conditions run it."""
+        schedule = self.schedules.get(room_id)
+        if not self._started or schedule is None or not schedule.enabled:
+            return
+        if room_id not in self.manager.rooms:
+            return
+        sensors = self._sensors(room_id)
+        if sensors == self._seen.get(room_id):
+            return
+        self._seen[room_id] = sensors
+        if slot_at(schedule, dt_util.now()).conditions:
+            self._run_soon(room_id)
+
+    @callback
     def room_removed(self, room_id: str) -> None:
         """A room was deleted: its schedule goes."""
         self._cancel(room_id)
         self.schedules.pop(room_id, None)
         self.states.pop(room_id, None)
         self._locks.pop(room_id, None)
+        self._seen.pop(room_id, None)
 
     # ---- state ----
 
@@ -441,13 +476,15 @@ class Schedules:
         state = self.states.get(room_id) or ScheduleState()
         local = dt_util.now()
         slot = slot_at(schedule, local)
+        sensors = self._sensors(room_id)
+        condition = slot.condition(sensors)
 
         def start_of(change: tuple[Any, Slot] | None) -> float | None:
             if change is None:
                 return None
             return instant(wall_time(change[0], change[1].start)).timestamp()
 
-        change = next_change(schedule, local)
+        change = next_change(schedule, local, sensors=sensors)
         status: dict[str, Any] = {
             "state": STATE_PAUSED
             if state.paused
@@ -459,16 +496,20 @@ class Schedules:
             "slot_end": _local_iso(instant(wall_time(local.date(), slot.end)).timestamp()),
             "next_start": _local_iso(start_of(change)),
             "paused_until": _local_iso(state.paused_until) if state.paused else None,
+            # the slot's conditions: the one the room is in now (its cell), and the room now
+            "conditions": len(slot.conditions),
+            "condition": dict(condition.when) if condition is not None else None,
+            "sensors": dict(sensors),
         }
         for group in GROUPS:
-            group_change = next_change(schedule, local, group)
+            group_change = next_change(schedule, local, group, sensors)
             overridden = group in state.overrides
             until = state.overrides.get(group)
             if overridden and until is None:
                 until = start_of(group_change)
             status[group] = {
-                "setting": dict(slot.settings(group)),
-                "next": dict(group_change[1].settings(group)) if group_change else None,
+                "setting": dict(slot.effective(group, sensors)),
+                "next": dict(group_change[1].effective(group, sensors)) if group_change else None,
                 "next_start": _local_iso(start_of(group_change)),
                 "overridden": overridden,
                 "override_until": _local_iso(until) if overridden else None,

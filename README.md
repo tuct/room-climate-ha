@@ -137,7 +137,12 @@ closed and after a restart.
   thermostat's mode and target (17 to 26 °C) too.
 - **Windows, doors and presence:** an open window or door and whether
   someone is in, from the area's sensors, and an open window from a quick
-  drop of a temperature or CO₂ sensor (two options). Shown only for now.
+  drop of a temperature or CO₂ sensor (two options). The schedule
+  conditions use the windows and the presence.
+- **Weekly schedule:** each room sets its purifiers and humidifiers in time
+  slots, Monday to Sunday. A slot can have conditions: other settings while
+  a window is open or while the room is empty. A change on the room holds
+  until the next slot. The **Schedule** switch turns the schedule on and off.
 - **The room's values:** temperature, humidity and PM2.5 with their min and
   max, and the Room AQI.
 - **One device per room,** with a fan for the air, a humidifier for the
@@ -166,9 +171,9 @@ list**. Each follows its size in a sections view.
 [Options, sizes and an example dashboard](docs/cards.md)
 
 **Room card:** the Room AQI, the values as tiles, then a block each for
-*Heating / AC*, *Humidifiers* and *Purifiers*, with their level and what they
-do (*Quiet · level 2*, *Auto · at target*). Medium at 6 columns (air,
-humidity, or both), one line at 1 row.
+*Heating / AC*, *Humidity* and *Air quality*, with the same tracks as the
+Tessera wall screens. Medium at 6 columns (air, humidity, both, or heating),
+one line at 1 row.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-room.png?v=0.6.0" width="720" alt="The room card: large with the Room AQI, three tiles and the heating, humidifier and purifier blocks, each with its row; medium with air only, humidity only and both; small in one row with the values, the AQI and the modes">
 
@@ -177,7 +182,7 @@ modes.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-purifier.png?v=0.6.0" width="720" alt="The purifier card in its sizes: large with PM2.5, AQI, CADR and a row of power, mode and speeds; medium with the row; small with the speeds; compact with the state only">
 
-**Humidifier card:** humidity, target with a slider, temperature, tank
+**Humidifier card:** humidity, target with − and +, temperature, tank
 warnings, the mist levels and the modes.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.3.2" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
@@ -340,8 +345,6 @@ there too (*Correct the mapping*).
 
 - **More profiles,** one integration at a time: your mapping's *Copy for a
   profile* is a good start for one.
-- **Rooms:** rules on the sensors for the weekly schedule (0.7.0): pause
-  the room on an open window, Quiet while someone is in.
 
 The plan is in [docs/design/devices.md](docs/design/devices.md). Ideas and
 questions go to the

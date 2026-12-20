@@ -8,29 +8,58 @@ integration, reload the browser once to get the new page.
 
 ## Controls
 
-Every room, device and thermostat is set with one row, the same on the
-pages and the [cards](cards.md): power, then the mode, then its options.
+The page uses the same controls as the Tessera wall screens, for rooms,
+devices and thermostats:
 
-| | Mode | Its options |
+* **The round button** turns it on or off. It is coloured while on and grey
+  while off.
+* **The mode track** has the modes as keys. Push a key to set that mode.
+* **The level track** has the levels or speeds. Push a key to set Manual at
+  that level.
+
+The key that is set is filled. In another mode, a light fill shows the level
+or speed that runs now. A push on a key also turns it on. Nothing is greyed
+out while it is off.
+
+### Rooms
+
+The room cards on the *Rooms* tab and the top of each room page:
+
+| | Mode track | Level track |
 |---|---|---|
-| A room's purifiers | *Manual* / *Auto* | the level 1–4 / *Quiet*, *Normal*, *Fast* |
-| A room's humidifiers | *Manual* / *Auto* | the level 1–4 (none for on/off humidifiers) / the target with − and + |
-| A room's main thermostat | *Heat* / *Auto* (its own schedule) | the target with − and + (17 to 26 °C) |
-| A purifier | its own modes | its speeds in Manual (1–3, 1–4, Turbo as the top), its auto preference in Auto (*Default*, *Quiet*, *Room size* and so on, as it has them), a short note in Sleep and Pet |
-| A humidifier | its own modes | the mist level in Manual (1–9), the target in Auto, a note in Sleep |
+| A room's purifiers | *Auto* · *Quiet*, *Normal*, *Fast* | 1 to 4 |
+| A room's humidifiers | *Auto* · − target + | 1 to 4 (*On* for on/off humidifiers) |
+| A room's main thermostat | *Heat* · − target + (17 to 26 °C), *Auto · its schedule* | none |
 
-The power button is blue while on, an outline while off. The mode dropdown
-says what each mode does. Nothing is greyed out while off: picking a mode,
-a level, a profile or a target turns it on, and no option shows as picked
-until then. Power, the levels and the speeds are in the app's blue; the targets
-keep the humidity's blue and the temperature's orange.
+The room cards show air quality first, then humidity, then heating.
+
+### Devices
+
+The device cards on the *Devices* tab and the top of each device page:
+
+| | Mode track | Level track |
+|---|---|---|
+| A purifier | its own modes (*Auto*, *Sleep*, *Pet* and so on) | its speeds (1–3, 1–4, *Turbo* as the top) |
+| A humidifier | *Auto* · − target +, then its other modes | its mist levels (1–9) |
+| A thermostat or A/C unit | *Heat* or *Cool* · − target +, then its other modes | none |
+
+The purifier's Auto preference (*Default*, *Quiet*, *Room size* and so on) is
+in the *Automatic* section of its device page.
+
+### Cards
+
+The [dashboard cards](cards.md) use the same tracks. The room card has the
+room's controls, as in [Rooms](#rooms). The purifier, humidifier and list
+cards have the controls of each device, as in [Devices](#devices). On the
+small cards and in the list card, the device icon is the round button. The
+purifier's Auto preference is not on the cards.
 
 ## Devices tab
 
 Every purifier as a card, for using them. A line on top counts the purifiers
 running, off and offline, and names the one with the worst air. Each card has a
 small photo of the model (from tuct/levoit; an outline drawing while it loads
-or where there is none), an air quality dot, its [control row](#controls) at the bottom,
+or where there is none), an air quality dot, its [controls](#devices) at the bottom,
 PM2.5, the AQI (its word and dot, *Very good* to *Poor*, never the number) and
 the current CADR, the filter left, and the time left when a timer runs.
 *Update* at the top right shows an update that is out (for our firmware it opens Levoit
@@ -79,7 +108,7 @@ See [Other devices](mapping.md).
 ## Device page
 
 On top, what it is doing (*Running*, *Off*, *Offline*) and under it the
-[control row](#controls), with PM2.5, the air quality (its word and
+[controls](#devices), with PM2.5, the air quality (its word and
 dot) and CADR (the Eleva 300X also its AQI index, as a word; the Vital Pet
 Pro its TVOC, 1–500 without a unit, with its level's dot). Every reading is
 a small tile, here and on the cards: the type's icon, the value with its
@@ -112,7 +141,7 @@ read it.
 
 The Classic 300S, OasisMist 450S, LV600S and Superior 6000S have a page too: the target,
 and what their [humidifier entity](entities.md#humidifier) does not cover. On top: what it does ("Running", "target reached") and its
-[control row](#controls): power, the mode, and the mist level (the fan's
+[controls](#devices): power, the mode, and the mist level (the fan's
 speeds, 1–9) in Manual or the target in Auto; humidity, temperature and the running mist level, and
 the humidity history. Alerts for a removed or empty tank and a due cleaning.
 An empty or removed tank also shows next to the status, on the device's card and

@@ -11,6 +11,7 @@ from custom_components.room_climate.rooms_logic import RoomError
 from custom_components.room_climate.schedules_logic import (
     DAYS,
     HUMIDIFIERS,
+    MAX_CONDITIONS,
     PURIFIERS,
     Schedule,
     changed_groups,
@@ -162,3 +163,98 @@ def test_changed_groups() -> None:
         PURIFIERS,
         HUMIDIFIERS,
     ]
+
+
+OFF = {"mode": "off"}
+OPEN = {"window": "open"}
+EMPTY_CLOSED = {"presence": "empty", "window": "closed"}
+
+
+def test_conditions() -> None:
+    """A slot's conditions: one cell each, in the grid's order; own settings or the slot's."""
+    (slot,) = parse_day(
+        [
+            _slot(
+                "00:00",
+                "24:00",
+                conditions=[
+                    {"when": OPEN, HUMIDIFIERS: OFF},
+                    {"when": EMPTY_CLOSED, PURIFIERS: QUIET, HUMIDIFIERS: None},
+                ],
+            )
+        ],
+        "mon",
+    )
+    # window closed first
+    assert [c.as_dict() for c in slot.conditions] == [
+        {"when": EMPTY_CLOSED, PURIFIERS: QUIET, HUMIDIFIERS: None},
+        {"when": OPEN, PURIFIERS: None, HUMIDIFIERS: OFF},
+    ]
+    assert parse_day([slot.as_dict()], "mon") == (slot,)
+    # the room now: the condition it is in, else the slot's settings
+    occupied = {"window": "closed", "presence": "occupied"}
+    empty = {"window": "closed", "presence": "empty"}
+    opened = {"window": "open", "presence": "empty"}
+    assert slot.condition(occupied) is None
+    assert slot.effective(PURIFIERS, occupied) == NORMAL
+    assert slot.condition(empty).when == EMPTY_CLOSED
+    assert slot.effective(PURIFIERS, empty) == QUIET
+    assert slot.effective(HUMIDIFIERS, empty) == HUM  # the slot's
+    assert slot.effective(HUMIDIFIERS, opened) == OFF
+    assert slot.effective(PURIFIERS, opened) == NORMAL
+    # no sensor, or no state: no condition
+    assert slot.condition(None) is None
+    assert slot.condition({"window": None, "presence": None}) is None
+    # conditions count as settings: the same times and settings without them differ
+    (bare,) = parse_day([_slot("00:00", "24:00")], "mon")
+    assert not bare.same_settings(slot)
+    assert bare.as_dict()["conditions"] == []
+
+
+@pytest.mark.parametrize(
+    ("conditions", "message"),
+    [
+        ([{"when": OPEN}, {"when": {"window": "open", "presence": "occupied"}}], "same cell"),
+        ([{"when": OPEN}, {"when": OPEN}], "same cell"),
+        ([{"when": {}}], "when must name"),
+        ([{"when": {"door": "open"}}], "window or presence only"),
+        ([{"when": {"window": "ajar"}}], "window must be closed or open"),
+        ([{"when": {"presence": "here"}}], "presence must be empty or occupied"),
+        ([{"when": OPEN, PURIFIERS: {"mode": "turbo"}}], "mode must be"),
+        ("open", "conditions must be a list"),
+        (
+            [
+                {"when": {"window": w, "presence": p}}
+                for w in ("closed", "open")
+                for p in ("empty", "occupied")
+            ]
+            + [{"when": OPEN}],
+            f"more than {MAX_CONDITIONS} conditions",
+        ),
+    ],
+)
+def test_bad_conditions(conditions: Any, message: str) -> None:
+    """Each condition is one cell of the grid; cells never overlap."""
+    with pytest.raises(RoomError, match=message):
+        parse_day([_slot("00:00", "24:00", conditions=conditions)], "mon")
+
+
+def test_next_change_with_conditions() -> None:
+    """The next change, as the room is now: a condition's settings where it matches."""
+    schedule = parse_schedule(
+        {
+            "days": {
+                day: [
+                    _slot("00:00", "12:00", NORMAL, conditions=[{"when": OPEN, PURIFIERS: QUIET}]),
+                    _slot("12:00", "24:00", QUIET),
+                ]
+                for day in DAYS
+            }
+        }
+    )
+    monday = datetime(2026, 12, 21, 8, 0)
+    # window closed: normal, then quiet at 12:00
+    day, slot = next_change(schedule, monday, PURIFIERS, {"window": "closed"})
+    assert (day, slot.start) == (date(2026, 12, 21), 12 * 60)
+    # window open: quiet all along, so nothing changes
+    assert next_change(schedule, monday, PURIFIERS, {"window": "open"}) is None

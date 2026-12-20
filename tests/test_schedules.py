@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.room_climate.const import DOMAIN
 from custom_components.room_climate.schedules import instant
+from custom_components.room_climate.schedules_logic import DAYS
 from homeassistant.core import Context, Event, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.util import dt as dt_util
@@ -408,3 +409,94 @@ async def test_slot_times_across_clock_changes(hass: HomeAssistant) -> None:
     assert instant(datetime(2027, 3, 28, 3, 0)) == datetime(2027, 3, 28, 1, 0, tzinfo=utc)
     # 31 October 2027: 03:00 becomes 02:00 again; 02:30 is the first one (00:30 UTC)
     assert instant(datetime(2027, 10, 31, 2, 30)) == datetime(2027, 10, 31, 0, 30, tzinfo=utc)
+
+
+WINDOW_SENSOR = "binary_sensor.living_window"
+MOTION_SENSOR = "binary_sensor.living_motion"
+
+
+async def test_conditions_follow_window_and_presence(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """In a slot with conditions, the room's windows and presence pick the settings."""
+    entry, client, room_id = await _room(hass, hass_ws_client, freezer)
+    rooms = entry.runtime_data.rooms
+    hass.states.async_set(WINDOW_SENSOR, "off", {"device_class": "window"})
+    hass.states.async_set(MOTION_SENSOR, "on", {"device_class": "motion"})
+    msg = await _call(
+        client,
+        {
+            "type": "room_climate/rooms/save",
+            "room": {
+                "id": room_id,
+                "name": "Living room",
+                "purifiers": MEMBERS,
+                "rise": {"enabled": False},
+                "presence_hold_min": 1,
+                "sensors": [
+                    {"entity_id": WINDOW_SENSOR, "type": "window", "source": "manual"},
+                    {"entity_id": MOTION_SENSOR, "type": "presence", "source": "manual"},
+                ],
+            },
+        },
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    slot = {
+        "start": "00:00",
+        "end": "24:00",
+        "purifiers": NORMAL,
+        "humidifiers": {"mode": "auto", "target": 45},
+        "conditions": [
+            {"when": {"window": "open"}, "humidifiers": {"mode": "off"}},
+            {"when": {"window": "closed", "presence": "empty"}, "purifiers": QUIET},
+        ],
+    }
+    started: list[Event] = []
+    hass.bus.async_listen(f"{DOMAIN}_slot_started", started.append)
+    result = await _set(client, room_id, enabled=True, days={day: [slot] for day in DAYS})
+    await _settle(hass)
+    # occupied, window closed: the slot's own settings
+    assert result["status"]["condition"] is None
+    assert result["status"]["sensors"] == {"window": "closed", "presence": "occupied"}
+    assert result["status"]["conditions"] == 2
+    assert rooms.rooms[room_id].aq_mode == "normal"
+    assert rooms.rooms[room_id].hum_enabled is True
+    state = hass.states.get(SCHEDULE)
+    assert state.attributes["condition_window"] is None
+
+    # the window opens: the humidifiers go off at once; the purifiers keep the slot's
+    hass.states.async_set(WINDOW_SENSOR, "on", {"device_class": "window"})
+    await _settle(hass)
+    assert rooms.rooms[room_id].hum_enabled is False
+    assert rooms.rooms[room_id].aq_mode == "normal"
+    assert started[-1].data["condition"] == {"window": "open"}
+    assert started[-1].data["actions"] == {"humidifiers": {"mode": "off"}}
+    state = hass.states.get(SCHEDULE)
+    assert state.state == "following"
+    assert state.attributes["condition_window"] == "open"
+    assert state.attributes["condition_presence"] is None
+    assert state.attributes["humidifiers"] == "off"
+
+    # closed, and nobody there after the hold: quiet, the humidifiers back on
+    hass.states.async_set(WINDOW_SENSOR, "off", {"device_class": "window"})
+    hass.states.async_set(MOTION_SENSOR, "off", {"device_class": "motion"})
+    await _settle(hass)
+    assert rooms.rooms[room_id].hum_enabled is True
+    assert rooms.rooms[room_id].aq_mode == "normal"  # still occupied, for the hold
+    await _at(hass, freezer, "2026-12-21T23:17:30")
+    assert rooms.rooms[room_id].aq_mode == "quiet"
+    state = hass.states.get(SCHEDULE)
+    assert state.attributes["condition_window"] == "closed"
+    assert state.attributes["condition_presence"] == "empty"
+    assert state.attributes["purifiers"] == "quiet"
+
+    # a change by hand holds while the room stays as it is
+    await rooms.async_change(room_id, aq_mode="fast")
+    await _settle(hass)
+    assert hass.states.get(SCHEDULE).state == "overridden"
+    # someone comes in: other settings for the purifiers, so the schedule takes them back
+    hass.states.async_set(MOTION_SENSOR, "on", {"device_class": "motion"})
+    await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "normal"
+    assert hass.states.get(SCHEDULE).state == "following"

@@ -86,8 +86,7 @@ test("the Schedule page: the status, the week, the day and its slots", async () 
   const html = p._schedulePage();
   assert.match(html, /<span class="pill sc-badge fol"><i><\/i>Following<\/span>/);
   assert.match(html, /Purifiers Auto · Normal · Humidifiers Auto · 45 %/);
-  assert.match(html, /Purifiers: Auto · Quiet at 19:00/);
-  assert.match(html, /Humidifiers: the same all week/);
+  assert.match(html, /Next: Purifiers Auto · Quiet · Humidifiers Auto · 45 % at 19:00/);
   assert.equal((html.match(/class="sc-wrow/g) || []).length, 7);
   assert.match(html, /class="sc-wrow on" aria-pressed="true" aria-label="Monday, 3 slots"/);
   // the now marker: Monday 10:00
@@ -234,10 +233,167 @@ test("the schedule saved: days by name, times as HH:MM", async () => {
   assert.deepEqual(set.schedule.days.mon.map((x) => [x.id, x.start, x.end]), [
     ["s1", "00:00", "06:30"], ["s2", "06:30", "19:00"], ["s3", "19:00", "24:00"],
   ]);
-  assert.deepEqual(set.schedule.days.tue, DAY);
+  assert.deepEqual(set.schedule.days.tue, DAY.map((x) => ({ ...x, conditions: [] })));
   assert.deepEqual(set.schedule.override, { kind: "next_slot", minutes: 60 });
   // on or off is the switch's: an edit never sends it
   assert.equal("enabled" in set.schedule, false);
+});
+
+// a room with a window sensor and a presence sensor: the 2 × 2 grid
+const SENSED = {
+  ...ROOM,
+  sensors: [
+    { entity_id: "binary_sensor.office_window", type: "window" },
+    { entity_id: "binary_sensor.office_motion", type: "presence" },
+  ],
+  state: { ...ROOM.state, window: { open: false }, presence: { occupied: true } },
+};
+const COND = { when: { window: "closed", presence: "occupied" }, purifiers: { mode: "auto", profile: "fast" }, humidifiers: null };
+const withConditions = (conditions) => ({
+  ...SCHEDULE,
+  days: { ...SCHEDULE.days, mon: DAY.map((x) => (x.id === "s2" ? { ...x, conditions } : x)) },
+});
+async function sensed(schedule = SCHEDULE, room = SENSED) {
+  const p = await loaded(schedule);
+  p._rooms.rooms = [room];
+  return p;
+}
+const slot2 = (html) => html.slice(html.indexOf('aria-label="Slot 06:00–19:00"'), html.indexOf('aria-label="Slot 19:00–24:00"'));
+
+test("conditions: none and no sensors, the slot as before", async () => {
+  const p = await loaded();
+  const html = p._schedulePage();
+  assert.doesNotMatch(html, /sc-def|Add condition|◆/);
+});
+
+test("conditions: a room with sensors, the default box and Add condition", async () => {
+  const p = await sensed();
+  const html = slot2(p._schedulePage());
+  assert.match(html, /<span class="pill sc-dtag">Default<\/span><span class="hint">when no condition matches<\/span><\/div>/);
+  assert.match(html, /data-op="cond-open" data-k="1">.*Add condition<\/button>/);
+});
+
+test("conditions: the cell picker, a cell selected, the condition added", async () => {
+  const p = await sensed(withConditions([{ when: { window: "open" }, purifiers: null, humidifiers: { mode: "off" } }]));
+  await p._schedOp({ op: "cond-open", k: "1" });
+  let html = slot2(p._schedulePage());
+  assert.match(html, /Add condition · select a free cell/);
+  // the open row is used by the first condition
+  assert.match(html, /<span class="sc-pc used"><i>1<\/i>Empty · open · used<\/span>/);
+  assert.match(html, /<span class="sc-pc used"><i>1<\/i>Occupied · open · used<\/span>/);
+  assert.match(html, /Selected: <b>—<\/b>/);
+  assert.match(html, /<button class="btn primary" disabled data-action="sc" data-op="cond-add">Add<\/button>/);
+  await p._schedOp({ op: "cond-cell", cell: '{"window":"closed","presence":"occupied"}' });
+  html = slot2(p._schedulePage());
+  assert.match(html, /Selected: <b>Occupied · window closed<\/b>/);
+  assert.match(html, /<button class="sc-pc on" aria-pressed="true"/);
+  await p._schedOp({ op: "cond-add" });
+  assert.equal(p._saved, 1);
+  assert.equal(p._sched.pick, null);
+  // in the grid's order: window closed first
+  assert.deepEqual(
+    p._sched.draft.days[0][1].conditions.map((c) => c.when),
+    [{ window: "closed", presence: "occupied" }, { window: "open" }],
+  );
+  assert.deepEqual(p._sched.draft.days[0][1].conditions[0], { when: { window: "closed", presence: "occupied" }, purifiers: null, humidifiers: null });
+});
+
+test("conditions: a used cell is not added, Cancel closes the picker", async () => {
+  const p = await sensed(withConditions([COND]));
+  await p._schedOp({ op: "cond-open", k: "1" });
+  await p._schedOp({ op: "cond-cell", cell: '{"window":"closed","presence":"occupied"}' });
+  await p._schedOp({ op: "cond-add" });
+  assert.equal(p._saved, 0);
+  assert.equal(p._sched.draft.days[0][1].conditions.length, 1);
+  await p._schedOp({ op: "cond-open", k: "1" });
+  await p._schedOp({ op: "cond-cancel" });
+  assert.doesNotMatch(p._schedulePage(), /sc-pick/);
+});
+
+test("conditions: a room with a window sensor only, a single row", async () => {
+  const room = { ...SENSED, sensors: [SENSED.sensors[0]] };
+  const p = await sensed(SCHEDULE, room);
+  await p._schedOp({ op: "cond-open", k: "1" });
+  const html = slot2(p._schedulePage());
+  assert.match(html, /No presence sensor in this room/);
+  assert.equal((html.match(/<button class="sc-pc/g) || []).length, 2);
+  assert.match(html, /<i><\/i>Closed<\/button>/);
+  assert.match(html, /<i><\/i>Open<\/button>/);
+});
+
+test("conditions: a card each, Default or Set for each group, the one active now", async () => {
+  const p = await sensed(withConditions([COND]));
+  const page = p._schedulePage();
+  const html = slot2(page);
+  assert.match(html, /When <b>Occupied · window closed<\/b><\/span><span class="sc-nowtag">active now<\/span>/);
+  assert.match(html, /<div class="sc-cond now">/);
+  assert.match(html, /<div class="sc-def">/);
+  // the purifiers set: their controls, Fast lit; the humidifiers use the default
+  assert.match(html, /aria-pressed="true" data-action="sc" data-op="profile" data-k="1" data-c="0" data-group="purifiers" data-value="fast"/);
+  assert.match(html, /Uses the default: <b>Auto · 45 %<\/b>/);
+  assert.match(html, /Purifiers Auto · Normal · Humidifiers Auto · 45 % · 1 condition/);
+  // the week: ◆1 on the slot, its own colour (3 legend entries)
+  assert.match(page, />06:00 ◆1<\/span>/);
+  assert.match(page, /◆ slot has conditions/);
+  assert.equal((page.match(/<span><i style="background:/g) || []).length, 3);
+});
+
+test("conditions: the default active now when no condition matches", async () => {
+  const room = { ...SENSED, state: { ...SENSED.state, presence: { occupied: false } } };
+  const p = await sensed(withConditions([COND]), room);
+  const html = slot2(p._schedulePage());
+  assert.match(html, /<div class="sc-def now">/);
+  assert.match(html, /<div class="sc-cond">/);
+});
+
+test("conditions: Set takes the slot's setting, edits change the condition only, Default drops it", async () => {
+  const p = await sensed(withConditions([COND]));
+  const cond = () => p._sched.draft.days[0][1].conditions[0];
+  await p._schedOp({ op: "cond-use", k: "1", c: "0", group: "humidifiers", value: "set" });
+  assert.deepEqual(cond().humidifiers, { mode: "auto", target: 45 });
+  await p._schedOp({ op: "target", k: "1", c: "0", by: "5" });
+  assert.deepEqual(cond().humidifiers, { mode: "auto", target: 50 });
+  await p._schedOp({ op: "mode", k: "1", c: "0", group: "purifiers", value: "manual" });
+  await p._schedOp({ op: "level", k: "1", c: "0", group: "purifiers", value: "3" });
+  assert.deepEqual(cond().purifiers, { mode: "manual", level: 3 });
+  // the slot's own settings stay
+  assert.deepEqual(p._sched.draft.days[0][1].humidifiers, { mode: "auto", target: 45 });
+  assert.deepEqual(p._sched.draft.days[0][1].purifiers, { mode: "auto", profile: "normal" });
+  await p._schedOp({ op: "cond-use", k: "1", c: "0", group: "purifiers", value: "default" });
+  assert.equal(cond().purifiers, null);
+  await p._schedOp({ op: "cond-remove", k: "1", c: "0" });
+  assert.deepEqual(p._sched.draft.days[0][1].conditions, []);
+  assert.equal(p._saved, 6);
+});
+
+test("conditions: at most 4, Add condition gone when the grid is full", async () => {
+  const all = [
+    { window: "closed", presence: "empty" }, { window: "closed", presence: "occupied" },
+    { window: "open", presence: "empty" }, { window: "open", presence: "occupied" },
+  ].map((when) => ({ when, purifiers: null, humidifiers: null }));
+  const p = await sensed(withConditions(all));
+  assert.doesNotMatch(slot2(p._schedulePage()), /Add condition/);
+});
+
+test("conditions: saved and loaded with the slot", async () => {
+  const p = await sensed(withConditions([COND]));
+  await p._saveSchedule();
+  assert.deepEqual(p.calls.at(-1).schedule.days.mon[1].conditions, [COND]);
+  assert.deepEqual(p.calls.at(-1).schedule.days.mon[0].conditions, []);
+});
+
+test("conditions on the strip: the room's window and presence, the condition that matches", () => {
+  const live = { ...FOLLOWING, conditions: 1, condition: { window: "closed", presence: "occupied" }, sensors: { window: "closed", presence: "occupied" } };
+  const p = panel({ ...SENSED, state: { ...SENSED.state, schedule: live } });
+  const html = p._schedStatusCard(p._rooms.rooms[0], { strip: true });
+  assert.match(html, /<span class="sc-chip">Window closed<\/span><span class="sc-chip">Occupied<\/span>When <b>Occupied · window closed<\/b>/);
+  assert.match(html, /at 19:00 · conditions follow window and presence/);
+  const none = panel({ ...SENSED, state: { ...SENSED.state, schedule: { ...live, condition: null, sensors: { window: null, presence: "empty" } } } });
+  const other = none._schedStatusCard(none._rooms.rooms[0], { strip: true });
+  assert.match(other, /<span class="sc-chip">Empty<\/span>Default · no condition matches/);
+  // no conditions in the slot: no row
+  const plain = panel();
+  assert.doesNotMatch(plain._schedStatusCard(ROOM, { strip: true }), /sc-chip|conditions follow/);
 });
 
 test("the schedule not saved: a message, the saved schedule again", async () => {
@@ -290,7 +446,8 @@ test("the room's strip: off, with the switch and the link to the Schedule page",
   const room = { ...ROOM, state: { ...ROOM.state, schedule: { state: "off" } } };
   const html = panel(room)._schedStatusCard(room, { strip: true });
   assert.match(html, /<span class="pill sc-badge"><i><\/i>Off<\/span>/);
-  assert.match(html, /Schedule off/);
+  assert.match(html, /Schedule is off/);
+  assert.match(html, /Purifiers and humidifiers stay as you set them/);
   assert.match(html, /role="switch" aria-checked="false"[^>]*data-op="enable" data-room="r1" data-value="true"/);
   assert.match(html, /data-path="\/room-climate\/rooms\/r1\/schedule"/);
   assert.doesNotMatch(html, /Pause|Resume/);
@@ -368,4 +525,38 @@ test("the route: /rooms/<id>/schedule, the schedule loaded", async () => {
   p.route = { prefix: "/room-climate", path: "/rooms/r1" };
   assert.equal(p._view, "roomdetail");
   assert.equal(p._sched, null);
+});
+
+test("turning on takes a moment: a spinner, the switch as asked and the buttons wait", async () => {
+  const room = { ...ROOM, state: { ...ROOM.state, schedule: { state: "off" } } };
+  const p = panel(room);
+  let answer;
+  p._hass.callWS = (msg) =>
+    new Promise((resolve) => {
+      answer = () => resolve({ room_id: "r1", schedule: { ...SCHEDULE, enabled: msg.enabled }, status: FOLLOWING });
+    });
+  const done = p._schedOp({ op: "enable", room: "r1", value: "true" });
+  let html = p._schedStatusCard(room, { strip: true });
+  assert.match(html, /<span class="sc-busy" role="status"><span class="spinner"><\/span>Turning on…<\/span>/);
+  assert.match(html, /role="switch" aria-checked="true" aria-label="Schedule" disabled/);
+  // a second click while it runs: nothing
+  await p._schedOp({ op: "enable", room: "r1", value: "false" });
+  answer();
+  await done;
+  html = p._schedStatusCard(room, { strip: true });
+  assert.doesNotMatch(html, /sc-busy/);
+  assert.doesNotMatch(html, /disabled/);
+});
+
+test("pause takes a moment: its buttons wait", async () => {
+  const p = panel();
+  let answer;
+  p._hass.callService = () => new Promise((resolve) => { answer = resolve; });
+  const done = p._schedOp({ op: "pause", room: "r1" });
+  const html = p._schedStatusCard(ROOM, { strip: true });
+  assert.match(html, /Pausing…/);
+  assert.match(html, /<button disabled class="btn icon-text" data-action="sc" data-op="pause"/);
+  answer();
+  await done;
+  assert.doesNotMatch(p._schedStatusCard(ROOM, { strip: true }), /Pausing…/);
 });

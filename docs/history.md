@@ -118,7 +118,18 @@ only it does: putting Levoit units on ESPHome and updating them.
   room page has a **Schedule** card with its switch, pause and resume. The
   **Schedule** page shows the week as coloured bars and edits each day's
   slots, copies a day to other days and sets how long a change on the room
-  lasts. See [Rooms](rooms.md#schedule).
+  lasts. A slot can have conditions: other settings while a window is open
+  or the room is empty, one cell of the room's window and presence grid
+  each. The schedule follows the windows and the presence during the slot.
+  See [Rooms](rooms.md#schedule). The panel's controls take the
+  Tessera style, on the room cards and pages, the device cards and pages and
+  the thermostats: a round button for power, a mode track and a level track,
+  with the level that runs in another mode lit softly. The room cards show
+  air quality first, and so does the room page after the temperature. The
+  dashboard cards take the same tracks: the room card has a block each for
+  *Heating / AC*, *Humidity* and *Air quality*, and the list card has the
+  device icon as its round button. The humidifier card has − and + for its
+  target, not a slider. See [Controls](pages.md#controls).
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

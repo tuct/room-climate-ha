@@ -84,24 +84,24 @@ controls: [heating, ac, humidity, air_quality]                        # no key: 
   humidifier"), *Window open*, *Door open* and *Occupied* or *Empty* as chips, and the
   Room AQI as a pill. Each opens its sensor's dialog.
 - **Tiles** for temperature and humidity (with their min and max) and PM2.5.
-- **A block each,** in this order: *Heating / AC*, *Humidifiers*,
-  *Purifiers*. Each has its icon, its name with the level as bars, and its
-  [control row](pages.md#controls): power, then the mode, then its options.
+- **A block each,** in this order: *Heating / AC*, *Humidity*, *Air
+  quality*. Each has its name, its value on the right, and its
+  [controls](pages.md#cards): the round button, then the tracks.
   - *Heating / AC:* what the heating does and its target ("Idle · set to
     21.5 °C"), from the room's `sensor.<room>_heating`. With `heating`, the
-    main thermostat's row: power, *Heat* or *Auto*, and the target with −
-    and + (17 to 26 °C). With `ac`, each A/C unit of the room with its state
-    and its row.
-  - *Humidifiers:* Manual with the level 1–4 (none for on/off humidifiers),
-    Auto with the target.
-  - *Purifiers:* Manual with the level 1–4, Auto with Quiet, Normal or
-    Fast.
+    main thermostat: *Heat* with − target + (17 to 26 °C), and *Auto · its
+    schedule*. With `ac`, each A/C unit of the room with its state and its
+    controls.
+  - *Humidity:* the room's humidity. *Auto* with − target +, then the mist
+    levels 1–4 (*On* for on/off humidifiers).
+  - *Air quality:* the room's PM2.5. *Auto* with *Quiet*, *Normal* and
+    *Fast*, then the speeds 1–4.
 
 **Medium** (6 columns or fewer): air only (PM2.5 large), humidity only (the
-humidity large, with its target), or both: the values in one line and a
-row each, under its own header (*Humidifier*, then *Purifier*). Or heating
-only, with `controls: [heating]`: the temperature large with the
-thermostat's target and its row. `controls` picks which. The rows wrap
+humidity large, with its target), or both: the controls each, under its own
+header (*Purifier · PM2.5 6*, then *Humidifier · 46 %*). Or heating only,
+with `controls: [heating]`: the temperature large with the thermostat's target
+and its controls. `controls` picks which. The tracks go on a second line
 where the card is narrow.
 
 **Small** (1 row): the name, temperature, humidity, the Room AQI and the
@@ -133,18 +133,18 @@ grid_options:
 | `show` | `pm25`, `aqi`, `cadr`, `filter`, `group` | `group`: the chip of the room it is in |
 | `controls` | `speed`, `mode` | |
 
-- **Large** (12 × 4): PM2.5, AQI and CADR as tiles, and the
-  [control row](pages.md#controls): power, its mode, then its speeds in
-  Manual, its auto preference in Auto, or a note in Sleep and Pet.
-- **Medium** (6 × 4): PM2.5 large, CADR and the filter, and the row.
+- **Large** (12 × 4): the state ("Manual · 2"), the room and the filter on
+  top, PM2.5, AQI and CADR as tiles, and the [controls](pages.md#cards): the
+  round button, its own modes, then its speeds.
+- **Medium** (6 × 4): PM2.5 large, CADR and the filter, and the controls.
 - **Small** (6 × 2): the speeds.
 - **Compact** (6 × 1 or 3 × 1): the state only.
 
-The icon or the name opens the fan's dialog; on the small and compact cards
-the icon turns it on and off. Turbo shows as the top speed (the Everest Air's
-Turbo mode, the Eleva's level 4). On the small card, in Sleep, Auto or Pet
-the speeds are dimmed and show what it runs at; picking one switches to
-Manual. A change here is
+The name opens the fan's dialog. On the small and compact cards, the icon
+turns it on and off. Turbo shows as the top speed (the Everest Air's Turbo
+mode, the Eleva's level 4). In Sleep, Auto or Pet, a light fill shows the
+speed that runs now. A push on a speed sets Manual at that speed. The Auto
+preference is on the device page. A change here is
 a change by hand: a room that runs the purifier leaves it alone for 30
 minutes.
 
@@ -170,18 +170,17 @@ grid_options:
 | `show` | `pm25`, `aqi`, `cadr`, `members` | `members`: a chip per purifier |
 | `controls` | `mode`, `level` | |
 
-- **Large** (12 × 5): the Room AQI, the mode and the level as bars on top;
-  PM2.5 (and how it is combined, "median of 3"), the Room AQI and the total
-  CADR as tiles; a chip per purifier with what it runs at; the modes and the
-  levels.
+- **Large** (12 × 5): the Room AQI and the mode on top; PM2.5 (and how it
+  is combined, "median of 3"), the Room AQI and the total CADR as tiles; a
+  chip per purifier with what it runs at; the round button, *Auto* with
+  *Quiet*, *Normal* and *Fast*, then the levels 1–4.
 - **Medium** (6 × 4): PM2.5 large with the Room AQI, the purifiers and the
-  CADR, the modes and the levels.
-- **Small** (6 × 2): Auto and the levels in one row.
+  CADR, and the same controls.
+- **Small** (6 × 2): the levels.
 - **Compact** (6 × 1 or 3 × 1): "Fast · L5".
 
-The power button (on small cards the icon) turns the room's purifiers off
-and greys out the controls. A level switches the room to Manual at that
-level.
+The round button (on small cards the icon) turns the room's purifiers on
+and off. A level switches the room to Manual at that level.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-group.png?v=0.5.0" width="720" alt="The room air quality card in its sizes: large with the level bars, PM2.5, the Room AQI, CADR, its purifiers, the modes and the levels; medium; small with Auto and the levels in one row; compact">
 
@@ -204,19 +203,19 @@ grid_options:
 | `controls` | `target`, `mode`, `mist` | |
 
 - **Large** (12 × 4): the status ("Auto · to 55 % · target reached"), tiles
-  for the humidity, target, temperature and current mist level, a target
-  slider, the mist levels and the modes.
+  for the humidity, target, temperature and current mist level, and the
+  [controls](pages.md#cards): the round button, *Auto* with − target +, its
+  other modes, then the mist levels.
 - **Medium** (6 × 4): the humidity large with the target, temperature and
-  mist, the slider and the modes.
-- **Small** (6 × 2): the target with − and + (5 % steps).
+  mist, and the controls.
+- **Small** (6 × 2): *Auto* with − target + (1 % steps).
 - **Compact** (6 × 1 or 3 × 1): the state and the humidity.
 
-*Tank out*, *Tank empty* and *Cleaning due* show as a warning. The card calls
-the humidifier entity, so a new target switches a running unit to the mode
-that follows it first, as the entity does (Auto on the OasisMist 450S,
-Humidity on the LV600S and Superior 6000S). The mist levels set the fan: in
-Manual they show the level, in the other modes they are dimmed, and picking
-one switches to Manual.
+*Tank out*, *Tank empty* and *Cleaning due* show as a warning. − and + set
+the target. In another mode, they first set the mode that follows the target
+(Auto on the OasisMist 450S, Humidity on the LV600S and Superior 6000S). The
+mist levels set the fan. In another mode, a light fill shows the level that
+runs now. A push on a level sets Manual at that level.
 
 <img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/cards-humidifier.png?v=0.3.2" width="720" alt="The humidifier card in its sizes: large with humidity, target, temperature, mist level, target slider, mist levels and mode; medium with humidity, target slider and mode; small with the target; compact with the state only">
 
@@ -229,7 +228,7 @@ items: all            # see below
 nest_members: true    # the purifiers under their room
 controls: [mode, speed, power]
 grid_options:
-  columns: 12         # 6 = narrow: the controls on a second line
+  columns: 12         # 6 = narrow: the tracks under the icon
   rows: auto
 ```
 
@@ -247,17 +246,18 @@ grid_options:
 
 A row per room, purifier and humidifier:
 
-Each row is power, then the mode, then its option, as dropdowns:
+In each row, the icon is the round button (with `power`). The tracks are
+under the name (on a narrow card, under the icon). `mode` shows the mode
+tracks, `speed` the tracks with the speeds, levels or target:
 
-- **A room:** its PM2.5 and Room AQI; Manual with the level, or Auto with
-  the profile.
+- **A room:** its PM2.5 and Room AQI; *Auto* with *Quiet*, *Normal* and
+  *Fast*, then the speeds 1–4.
 - **Its main thermostat,** under the room: the temperature and what it does
-  (*Heating*, *Idle*); *Heat* or *Auto* with the target (17 to 26 °C), and
-  power apart.
-- **A purifier:** PM2.5 and its own AQI; its own modes with the speed in
-  Manual, the auto preference in Auto, or a note in Sleep and Pet.
-- **A humidifier:** the humidity and target (or its tank warning); its own
-  modes with the mist level or the target.
+  (*Heating*, *Idle*); *Heat* with − target + (17 to 26 °C), and *Auto · its
+  schedule*.
+- **A purifier:** PM2.5 and its own AQI; its own modes, then its speeds.
+- **A humidifier:** the humidity and target (or its tank warning); *Auto*
+  with − target +, its other modes, then its mist levels.
 
 While off, the option shows *—*; picking one turns it on. With both kinds,
 purifiers (and their rooms) and humidifiers each get a section. The name

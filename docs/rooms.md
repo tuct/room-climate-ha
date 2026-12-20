@@ -51,8 +51,9 @@ level you pick for the room, 1 to 4: one level for all of them, each on its
 own speed for it, up to its highest (as *Fast*). Without a level picked,
 Manual is hands off: each purifier runs as you set it. *Auto* follows the
 air, in the profile you pick: *Quiet*, *Normal* or *Fast*. The room keeps
-the profile while it is in Manual or off. Its controls are one row, as
-everywhere (see [Controls](pages.md#controls)):
+the profile while it is in Manual or off. On the room's card and page, its
+controls are the round button and two tracks (refer to
+[Controls](pages.md#rooms)):
 
 * **The air quality:** what the air is like, and nothing else, 0 to 3, named
   as the [Room AQI](#devices-and-sensors) is. Each PM type gives one, on the
@@ -109,8 +110,9 @@ on the room's humidity, to the target set with − and +, in their manual mode:
 ## Windows, doors and presence
 
 A room shows whether a window or a door is open and whether someone is in.
-Nothing in the room acts on them yet, but automations can use the room's
-three binary sensors: *Windows*, *Doors* and *Presence*.
+The conditions of the schedule use the windows and the presence. Refer to
+[Conditions](#conditions). Automations can use the room's three binary
+sensors: *Windows*, *Doors* and *Presence*.
 
 * **Windows:** the room's windows are open while any of them is, or while
   it detects an open window (below). The area's sensors with the device
@@ -164,13 +166,14 @@ and target, from 17 to 26 °C).
 * **Temperature:** their readings join the room's temperature sensors (a
   climate entity's `current_temperature`), and can be removed like any other.
 * **Shown and set:** a heating line on the room's card, with the main
-  thermostat's mode and target to set (the card's controls go heating,
-  humidity, air quality). On its page the
-  temperature card shows the state and sets the main thermostat: its mode
-  (*Off* first, then the thermostat's own, such as *Heat* and *Auto*) and,
-  unless it is off, its target from 17 to 26 °C in its own steps (within its
-  own limits, if they are narrower). Its card under *Devices* sets the same,
-  the mode as a dropdown. A change shows at once, *Sending…* until the
+  thermostat's mode and target to set (the card's controls go air quality,
+  humidity, heating). On its page the
+  temperature card shows the state and sets the main thermostat: the round
+  button turns it off or on, *Heat* sets its target from 17 to 26 °C in its
+  own steps (within its own limits, if they are narrower), and its other
+  modes are keys beside it, such as *Auto · its schedule*. Refer to
+  [Controls](pages.md#rooms). Its card under *Devices* sets the same,
+  with the same controls. A change shows at once, *Sending…* until the
   thermostat reports it.
 
 ## By hand
@@ -244,7 +247,9 @@ Use the buttons on the card:
 
 The Schedule page has these parts:
 
-* **Status**: the same as the Schedule card on the room page.
+* **Status**: the same as the Schedule card on the room page. In a slot with
+  conditions, the status also shows the window, the presence and the
+  condition that matches.
 * **A change on the room**: how long a change on the room lasts. Refer to
   [A change on the room](#a-change-on-the-room).
 * **Week**: a bar for each day. Slots with the same settings have the same
@@ -279,6 +284,56 @@ To copy a day to other days:
 
 The copy replaces the slots of those days. **Reset to default** gives the
 selected day the three default slots again.
+
+### Conditions
+
+A slot can have other settings while a window is open or while the room is
+empty. These are the conditions of the slot. The settings of the slot are
+its default. The room uses the default when no condition matches.
+
+The Schedule page shows **Add condition** on each slot when the room has a
+window sensor, detects open windows, or has a presence sensor. The doors do
+not count.
+
+Each condition is one cell of the room's grid:
+
+| | Empty | Occupied |
+|---|---|---|
+| **Window closed** | cell | cell |
+| **Window open** | cell | cell |
+
+A room with only window sensors has the two rows. A room with only presence
+sensors has the two columns. A condition can also be a full row or column,
+for example *Window open*. Two conditions never cover the same cell, thus no
+condition comes first. A slot has a maximum of four conditions.
+
+To add a condition:
+
+1. Push **Add condition** on the slot.
+2. Select a free cell. A grey cell is used by another condition.
+3. Push **Add**.
+4. For the purifiers, select **Default** or **Set**.
+5. For **Set**, select the settings of the purifiers.
+6. Do steps 4 and 5 again for the humidifiers.
+
+**Default** uses the settings of the slot. **Set** starts from the settings of
+the slot. The slot card shows *active now* on the condition that matches
+now. The week shows ◆ and the number of conditions on each slot that has
+conditions.
+
+To delete a condition, push **Delete** on the condition.
+
+The schedule watches the windows and the presence during the slot:
+
+* When the room changes, the schedule applies the settings of the condition
+  that matches, or the default. It sends only the groups that change.
+* A change on the room holds while the room stays the same. When the window
+  or the presence gives the group other settings, the schedule takes the
+  group back.
+* A sensor that is unavailable matches no condition. For example, the room
+  uses the default when its presence is not known.
+* *Occupied for … min after* also applies. The room changes to *Empty* only
+  after that time.
 
 ### What the schedule does
 
@@ -410,7 +465,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level. `purifiers` lists its purifiers; `offline` and `filter_low` list the purifiers with that problem (empty when all is well). `names`, `modes` (`offline`, `off`, or the purifier's own mode in lower case: `auto`, `manual`, `sleep`), `speeds` (its own speed, 0 while off) and `filters` (its filter life left in %, -1 without a filter sensor) and `held_until` (until when the room leaves a purifier alone after you changed it yourself, a local ISO time, empty while the room sets it) have one entry per purifier, in the order of `purifiers`, for wall screens. They are not kept in the history |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's. `humidifiers` lists its humidifiers; `offline`, `no_tank` (the tank is out) and `no_water` (the tank is in and empty) list the humidifiers with that problem, each humidifier in one list at most (empty when all is well). `names`, `modes` (as for the purifiers) and `levels` (its own mist level, 0 while off or without one) and `held_until` (as for the purifiers) have one entry per humidifier, in the order of `humidifiers`. They are not kept in the history |
 | **Schedule** (switch) | On: the room follows its weekly schedule. Turned on, the room applies the current slot immediately. Off: the room keeps its settings |
-| **Schedule** (sensor) | *off*, *following*, *overridden* (a change on the room holds a group) or *paused*. For each group (`purifiers`, `humidifiers`): its setting now and next as one word (`off`, `manual_2`, `quiet`, `normal`, `fast`, `auto_45`), `..._next_start`, `..._override` and `..._override_until`. Also `slot_end`, `next_start` (the next slot with other settings) and `paused_until`. The times are local ISO text: characters 11–16 are the time (HH:MM) |
+| **Schedule** (sensor) | *off*, *following*, *overridden* (a change on the room holds a group) or *paused*. For each group (`purifiers`, `humidifiers`): its setting now and next as one word (`off`, `manual_2`, `quiet`, `normal`, `fast`, `auto_45`), `..._next_start`, `..._override` and `..._override_until`. Also `slot_end`, `next_start` (the next slot with other settings) and `paused_until`. `condition_window` and `condition_presence`: the cell of the condition that matches now (`open`, `closed`, `occupied`, `empty`), or none for the default. The times are local ISO text: characters 11–16 are the time (HH:MM) |
 | **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–4, the level that the air quality asks for, with the reason; 0 while it lets go. The room's speed is this level after the mode |

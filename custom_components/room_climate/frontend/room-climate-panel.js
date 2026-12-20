@@ -152,15 +152,6 @@ const HVAC_ACTIONS = {
   idle: "Idle",
   defrosting: "Defrosting",
 };
-// a thermostat's modes in the row's dropdown: what each does
-const HVAC_HINTS = {
-  heat: "to the target",
-  cool: "to the target",
-  heat_cool: "within a range",
-  auto: "its own schedule",
-  dry: "dries the air",
-  fan_only: "air only",
-};
 const hvacMode = (mode) => (mode == null ? "" : HVAC_MODES[mode] || String(mode));
 const hvacAction = (action) => (action == null ? "" : HVAC_ACTIONS[action] || String(action));
 // a series' swatch, in the legend and the hover: its colour, a line solid or
@@ -758,10 +749,34 @@ const SCHED_SAVE_MS = 600; // a run of clicks is saved once
 const schedTime = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const schedMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const schedDefaultDay = () => [
-  { id: "s1", start: 0, end: 360, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 } },
-  { id: "s2", start: 360, end: 1140, purifiers: { mode: "auto", profile: "normal" }, humidifiers: { mode: "auto", target: 45 } },
-  { id: "s3", start: 1140, end: 1440, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 } },
+  { id: "s1", start: 0, end: 360, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
+  { id: "s2", start: 360, end: 1140, purifiers: { mode: "auto", profile: "normal" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
+  { id: "s3", start: 1140, end: 1440, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
 ];
+// a slot's conditions: each one cell of the room's grid (window closed or
+// open, presence empty or occupied); cells never overlap
+const SCHED_MAX_CONDITIONS = 4;
+const SCHED_CELL = { window: ["closed", "open"], presence: ["empty", "occupied"] };
+const schedCopy = (g) => (g ? { ...g } : null);
+// both can match at once: they agree on what both name
+const schedOverlap = (a, b) => Object.keys(a).every((key) => !(key in b) || a[key] === b[key]);
+const schedSameCell = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b || {}).sort());
+// the grid's order: window closed first, then empty first
+const schedCellOrder = (when) => ["window", "presence"].map((key) => (key in when ? SCHED_CELL[key].indexOf(when[key]) : -1));
+const schedSortConditions = (list) =>
+  list.sort((x, y) => {
+    const [a, b] = [schedCellOrder(x.when), schedCellOrder(y.when)];
+    return a[0] - b[0] || a[1] - b[1];
+  });
+// a cell in words: "Occupied · window closed", "Window open", "Empty"
+const schedCellWords = (when) =>
+  when.presence && when.window ? `${cap(when.presence)} · window ${when.window}` : when.window ? `Window ${when.window}` : cap(when.presence || "");
+// the room's cells, by the sensors it has: [[when, …] per window row]
+const schedGrid = (dims) => {
+  const windows = dims.window ? SCHED_CELL.window : [null];
+  const presences = dims.presence ? SCHED_CELL.presence : [null];
+  return windows.map((w) => presences.map((p) => ({ ...(w ? { window: w } : {}), ...(p ? { presence: p } : {}) })));
+};
 // a schedule as the backend sends it (days by name, HH:MM) and as edited (days 0-6, minutes)
 const schedFromApi = (s) => ({
   enabled: Boolean(s.enabled),
@@ -773,6 +788,7 @@ const schedFromApi = (s) => ({
       end: schedMin(x.end),
       purifiers: { ...x.purifiers },
       humidifiers: { ...x.humidifiers },
+      conditions: (x.conditions || []).map((c) => ({ when: { ...c.when }, purifiers: schedCopy(c.purifiers), humidifiers: schedCopy(c.humidifiers) })),
     })),
   ),
 });
@@ -789,6 +805,7 @@ const schedToApi = (s) => ({
         end: schedTime(x.end),
         purifiers: x.purifiers,
         humidifiers: x.humidifiers,
+        conditions: x.conditions || [],
       })),
     ]),
   ),
@@ -804,7 +821,9 @@ const schedWords = (group, g) =>
         : group === "purifiers"
           ? `Auto · ${cap(g.profile || "normal")}`
           : `Auto · ${g.target} %`;
-const schedKey = (x) => JSON.stringify([x.purifiers, x.humidifiers]);
+// same settings, same colour: conditions included
+const schedKey = (x) => JSON.stringify([x.purifiers, x.humidifiers, x.conditions || []]);
+const schedCount = (n) => (n ? ` · ${n} condition${n > 1 ? "s" : ""}` : "");
 // a button of the schedule: data-action="sc", its op and values
 const schedOp = (op, values = {}) =>
   `data-action="sc" data-op="${op}"${Object.entries(values)
@@ -846,6 +865,9 @@ class RoomClimatePanel extends HTMLElement {
     // the Schedule page: {roomId, draft, status, sel (day 0-6), copyOpen, copyTo, saving} or {error}
     this._sched = null;
     this._schedTimer = null;
+    // a room's schedule action that runs (turning on applies the slot, which takes
+    // a moment): room id -> {label, on}
+    this._schedBusy = new Map();
     // the editor: {draft, addOpen ("sensor", "onoff"), saving, preview, previewError, previewSeq, suggested}
     this._edit = null;
     // a custom section being edited: {device, id (null: new), title, rows, error, saving}
@@ -1196,28 +1218,14 @@ class RoomClimatePanel extends HTMLElement {
       this._edit.addOpen = null;
       this._render();
     }
-    // a control row's mode dropdown: any click closes it (a pick acts too)
-    if (this._ddOpen && !ev.target.closest('[data-action="dd"]')) {
-      this._ddOpen = null;
-      this._render();
-    }
     const target = ev.target.closest("[data-action]");
     if (!target) return;
     const { action, path } = target.dataset;
     if (target.tagName === "A") ev.preventDefault();
     switch (action) {
       case "none":
-        // a control inside an overview card (the mode dropdown): not the card's link
+        // between the keys of a control inside an overview card: not the card's link
         break;
-      case "dd": {
-        this._ddOpen = this._ddOpen === target.dataset.key ? null : target.dataset.key;
-        // too little room under the button: the menu opens upwards
-        const box = target.getBoundingClientRect?.();
-        const below = box ? (window.innerHeight || 0) - box.bottom : 1e4;
-        this._ddUp = Boolean(box) && below < 200 && box.top > below;
-        this._render();
-        break;
-      }
       case "room-set":
         await this._setRoom(target.dataset.id, JSON.parse(target.dataset.set));
         break;
@@ -1992,7 +2000,9 @@ class RoomClimatePanel extends HTMLElement {
         }</div>
         ${
           onSched && this._sched?.draft
-            ? `<label class="sc-en tb-switch">${schedOn ? "On" : "Off"} <button class="switch${schedOn ? " on" : ""}" role="switch" aria-checked="${schedOn}" aria-label="Schedule on" ${schedOp(
+            ? `<label class="sc-en tb-switch">${this._schedBusyHtml(this._schedId) || (schedOn ? "On" : "Off")} <button class="switch${schedOn ? " on" : ""}" role="switch" aria-checked="${schedOn}" aria-label="Schedule on"${
+                this._schedBusy?.has(this._schedId) ? " disabled" : ""
+              } ${schedOp(
                 "enable",
                 { room: this._schedId, value: String(!schedOn) },
               )}><span></span></button></label>`
@@ -2774,138 +2784,101 @@ class RoomClimatePanel extends HTMLElement {
   // `current`: the mode's value; `opts`: the mode's options. Off greys nothing
   // out: picking a mode or an option switches it on, and while it is off no
   // option shows as picked.
-  _ctlRow({ key, on, name, power, modes = [], current = null, opts = "", disabled = false }) {
-    const dis = disabled ? " disabled" : "";
-    const powerBtn = `<button class="gpwr${on ? " on" : ""}" aria-pressed="${on}" aria-label="${esc(
-      `Power of ${name}`,
-    )}" title="${on ? "Turn off" : "Turn on"}"${dis} ${power}>${icon("power")}</button>`;
-    const cur = modes.find((m) => m.value === current);
-    const open = !disabled && this._ddOpen === key;
-    const menu = open
-      ? `<div class="ddmenu${this._ddUp ? " up" : ""}" role="listbox" aria-label="${esc(`Mode of ${name}`)}" data-action="none">${modes
-          .map(
-            (m) =>
-              `<button class="${m.value === current ? "cur" : ""}" role="option" aria-selected="${m.value === current}" ${
-                m.attrs
-              }><span>${esc(m.label)}</span>${m.hint ? `<span class="hint">${esc(m.hint)}</span>` : ""}</button>`,
-          )
-          .join("")}</div>`
-      : "";
-    const dd = modes.length
-      ? `<div class="dd"><button class="ddbtn${open ? " open" : ""}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(
-          `Mode of ${name}: ${cur?.label || "none"}`,
-        )}"${dis} data-action="dd" data-key="${esc(key)}"><span>${esc(cur?.label || "Mode")}</span>${icon(
-          "chevron",
-        )}</button>${menu}</div>`
-      : "";
-    return `<div class="gctl" data-action="none">${powerBtn}${dd}${opts && !disabled ? `<div class="gopts">${opts}</div>` : ""}</div>`;
-  }
-
-  // a row's buttons: levels, speeds, profiles or an Auto preference
-  _ctlSeg(items, label, { tight = false } = {}) {
-    return `<div class="segs${tight ? " tight" : ""}" role="group" aria-label="${esc(label)}">${items
-      .map(
-        (x) =>
-          `<button class="seg${x.on ? " on" : ""}" aria-pressed="${Boolean(x.on)}"${
-            x.aria ? ` aria-label="${esc(x.aria)}"` : ""
-          } ${x.attrs}>${esc(x.label)}</button>`,
-      )
-      .join("")}</div>`;
-  }
-
-  // a row's target: − 50 % + and its icon (`down`/`up`: the actions, none at a limit)
-  _ctlTarget(text, down, up, kind) {
-    const what = kind === "temp" ? "Target temperature" : "Target humidity";
-    return `<span class="gstep"><span class="stepper"><button class="step" aria-label="Lower the target" ${
-      down || "disabled"
-    }>−</button><span class="val">${esc(text)}</span><button class="step" aria-label="Raise the target" ${
-      up || "disabled"
-    }>+</button></span><svg class="tgt c-${kind}" viewBox="0 0 24 24" role="img" aria-label="${what}"><title>${what}</title><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="4"></circle><circle class="dot" cx="12" cy="12" r="0.8"></circle></svg></span>`;
-  }
-
-  _ctlNote(text) {
-    return `<span class="ctl-note">${esc(text)}</span>`;
-  }
-
   // a room's change, as the row's action
   _roomSet(r, changes) {
     return `data-action="room-set" data-id="${esc(r.id)}" data-set="${esc(JSON.stringify(changes))}"`;
   }
 
-  // the room's purifiers: Manual at a level 1-4, or Auto in a profile
+  // Tessera style, on the room's card and page: the icon is the power; Auto's
+  // keys (its profiles, its target) pick Auto, a level picks Manual. In Auto
+  // the level the room runs at is lit softly.
+  _tkCtl(disc, tracks, { dim = false } = {}) {
+    return `<div class="tk-ctl${dim ? " dim" : ""}" data-action="none">${disc}<div class="tk-trks">${tracks.join("")}</div></div>`;
+  }
+
+  _tkDisc(kind, ico, on, label, attrs) {
+    return `<button class="tk-disc${kind ? ` ${kind}` : ""}${on ? "" : " off"}" aria-pressed="${on}" aria-label="${esc(label)}" title="${esc(
+      label,
+    )}" ${attrs}>${icon(ico)}</button>`;
+  }
+
+  _tkTrack(label, on, buttons, aria, cls = "") {
+    return `<div class="tk-trk${cls ? ` ${cls}` : ""}${on ? "" : " off"}" role="group" aria-label="${esc(aria)}">${
+      label ? `<span class="tk-lab">${esc(label)}</span>` : ""
+    }${buttons}</div>`;
+  }
+
+  // a track's key: `lit` on (the pick), ton (a temperature's pick), soft (Auto runs it)
+  _tkKey(text, lit, attrs, aria = "") {
+    const picked = lit === "on" || lit === "ton";
+    return `<button class="tk-sg${lit ? ` ${lit}` : ""}" aria-pressed="${picked}"${aria ? ` aria-label="${esc(aria)}"` : ""} ${attrs}>${esc(
+      text,
+    )}</button>`;
+  }
+
+  // − or + beside a target (`attrs` none at a limit)
+  _tkStep(sign, label, attrs) {
+    return `<button class="tk-tb" aria-label="${esc(label)}" ${attrs || "disabled"}>${sign}</button>`;
+  }
+
+  // the room's purifiers: Auto in a profile, or Manual at a speed 1-4
   _roomAqRow(r) {
     const on = Boolean(r.enabled);
     const manual = r.aq_mode === "manual";
-    const profile = AQ_PROFILES.includes(r.aq_mode) ? r.aq_mode : AQ_PROFILES.includes(r.aq_profile) ? r.aq_profile : "normal";
+    const level = on && !manual ? r.state?.level || 0 : 0;
     const set = (changes) => this._roomSet(r, { enabled: true, ...changes });
-    const modes = [
-      { value: "manual", label: "Manual", hint: "speed 1–4", attrs: set({ aq_mode: "manual" }) },
-      { value: "auto", label: "Auto", hint: "by air quality", attrs: set({ aq_mode: profile }) },
-    ];
-    const opts = manual
-      ? this._ctlSeg(
-          ROOM_LEVELS.map((l) => ({
-            label: String(l),
-            on: on && r.manual_level === l,
-            aria: `Level ${l}`,
-            attrs: set({ aq_mode: "manual", manual_level: l }),
-          })),
-          `Purifier level for ${r.name}`,
-        )
-      : this._ctlSeg(
-          AQ_PROFILES.map((p) => ({ label: AQ_WORDS[p], on: on && r.aq_mode === p, attrs: set({ aq_mode: p, aq_profile: p }) })),
-          `Auto profile for ${r.name}`,
-        );
-    return this._ctlRow({
-      key: `aq:${r.id}`,
-      on,
-      name: `the purifiers in ${r.name}`,
-      power: this._roomSet(r, { enabled: !on }),
-      modes,
-      current: manual ? "manual" : "auto",
-      opts,
-    });
+    const profiles = AQ_PROFILES.map((p) =>
+      this._tkKey(AQ_WORDS[p], on && !manual && r.aq_mode === p ? "on" : "", set({ aq_mode: p, aq_profile: p })),
+    ).join("");
+    const speeds = ROOM_LEVELS.map((l) =>
+      this._tkKey(
+        String(l),
+        on && manual && r.manual_level === l ? "on" : level === l ? "soft" : "",
+        set({ aq_mode: "manual", manual_level: l }),
+        `Speed ${l}`,
+      ),
+    ).join("");
+    return this._tkCtl(
+      this._tkDisc("", "purifier", on, `${on ? "Switch off" : "Switch on"} the purifiers in ${r.name}`, this._roomSet(r, { enabled: !on })),
+      [this._tkTrack("Auto", on, profiles, `Auto profiles for ${r.name}`), this._tkTrack("", on, speeds, `Speeds for ${r.name}`)],
+    );
   }
 
-  // the room's humidifiers: Manual at a mist level 1-4 (on/off ones: just on),
-  // or Auto to the target
+  // the room's humidifiers: Auto to the target, or Manual at a mist level 1-4
+  // (on/off ones: On)
   _roomHumRow(r) {
     const on = Boolean(r.hum_enabled);
     const manual = r.hum_mode === "manual";
     const mist = (r.humidifiers || []).some((h) => this._humidifierInfo(h));
+    const level = on && !manual ? r.state?.humidity?.level || 0 : 0;
     const set = (changes) => this._roomSet(r, { hum_enabled: true, ...changes });
-    const modes = [
-      { value: "manual", label: "Manual", hint: mist ? "mist 1–4" : "on / off", attrs: set({ hum_mode: "manual" }) },
-      { value: "auto", label: "Auto", hint: "to the target", attrs: set({ hum_mode: "auto" }) },
-    ];
-    let opts = "";
-    if (manual && mist)
-      opts = this._ctlSeg(
-        ROOM_LEVELS.map((l) => ({
-          label: String(l),
-          on: on && r.hum_manual_level === l,
-          aria: `Mist level ${l}`,
-          attrs: set({ hum_mode: "manual", hum_manual_level: l }),
-        })),
-        `Mist level for ${r.name}`,
-      );
-    else if (!manual) {
-      const target = Number(r.hum_target) || 50;
-      const to = (delta) => {
-        const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
-        return next === target ? "" : set({ hum_mode: "auto", hum_target: next });
-      };
-      opts = this._ctlTarget(`${target} %`, to(-1), to(1), "hum");
-    }
-    return this._ctlRow({
-      key: `hum:${r.id}`,
-      on,
-      name: `the humidifiers in ${r.name}`,
-      power: this._roomSet(r, { hum_enabled: !on }),
-      modes,
-      current: manual ? "manual" : "auto",
-      opts,
-    });
+    const target = Number(r.hum_target) || 50;
+    const to = (delta) => {
+      const next = Math.min(HUM_TARGET[1], Math.max(HUM_TARGET[0], target + delta));
+      return next === target ? "" : set({ hum_mode: "auto", hum_target: next });
+    };
+    const auto = `${this._tkStep("−", "Lower the target", to(-1))}${this._tkKey(
+      `Target ${target} %`,
+      on && !manual ? "on" : "",
+      set({ hum_mode: "auto" }),
+    )}${this._tkStep("+", "Raise the target", to(1))}`;
+    const levels = (mist ? ROOM_LEVELS : [1])
+      .map((l) =>
+        this._tkKey(
+          mist ? String(l) : "On",
+          on && manual && (!mist || r.hum_manual_level === l) ? "on" : (mist ? level === l : level > 0) ? "soft" : "",
+          set(mist ? { hum_mode: "manual", hum_manual_level: l } : { hum_mode: "manual" }),
+          mist ? `Mist level ${l}` : "",
+        ),
+      )
+      .join("");
+    return this._tkCtl(
+      this._tkDisc("h", "water", on, `${on ? "Switch off" : "Switch on"} the humidifiers in ${r.name}`, this._roomSet(r, { hum_enabled: !on })),
+      [
+        this._tkTrack("Auto", on, auto, `Auto for ${r.name}`),
+        this._tkTrack("", on, levels, `${mist ? "Mist levels" : "Power"} for ${r.name}`),
+      ],
+    );
   }
 
   // a thermostat: power (off, or back to its last mode), its modes (Heat, Auto…)
@@ -2933,48 +2906,78 @@ class RoomClimatePanel extends HTMLElement {
     const power = (a.hvac_modes || []).includes("off")
       ? `data-action="ac-mode" ${ent} data-value="${on ? "off" : esc(back || "")}"`
       : `data-action="ac-power" ${ent} data-value="${on ? "off" : "on"}"`;
-    const modes = list.map((m) => ({
-      value: m,
-      label: hvacMode(m),
-      hint: HVAC_HINTS[m] || "",
-      attrs: `data-action="ac-mode" ${ent} data-value="${esc(m)}"`,
-    }));
     const unit = this._hass?.config?.unit_system?.temperature || "°C";
     this._lastTarget ||= {};
     const actual = Number(a.temperature);
     if (a.temperature != null && Number.isFinite(actual)) this._lastTarget[entityId] = actual;
     const value = Number(shown("target", this._lastTarget[entityId]));
-    let target = "";
+    let tk = null; // the target in words and the next one up or down
     if (Number.isFinite(value) && this._lastTarget[entityId] != null) {
       const stepBy = Number(a.target_temp_step) || Number(step) || (unit === "°F" ? 1 : 0.5);
       const [lo, hi] = unit === "°C" ? THERMO_TARGET_C : [-Infinity, Infinity];
       const min = Math.max(lo, Number.isFinite(Number(a.min_temp)) ? Number(a.min_temp) : -Infinity);
       const max = Math.min(hi, Number.isFinite(Number(a.max_temp)) ? Number(a.max_temp) : Infinity);
-      const to = (delta) => {
-        const next = Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
-        return next === value
-          ? ""
-          : `data-action="thermo-target" ${ent} data-value="${next}"${on ? "" : ` data-mode="${esc(back || "")}"`}`;
-      };
-      target = this._ctlTarget(`${value.toFixed(stepBy < 1 ? 1 : 0)} ${unit}`, to(-stepBy), to(stepBy), "temp");
+      const next = (delta) => Number((Math.round(Math.min(max, Math.max(min, value + delta)) / stepBy) * stepBy).toFixed(2));
+      tk = { text: `${value.toFixed(stepBy < 1 ? 1 : 0)} ${unit}`, value, stepBy, next };
     }
     // nothing to set but power: its state in words instead
-    if (!list.length && !target) return "";
-    return `${this._ctlRow({
-      key: `thermo:${entityId}`,
-      on,
-      name: title || "the thermostat",
-      power,
-      modes,
-      current,
-      opts: target,
-      disabled: !usable,
-    })}${this._acNotes(pending)}`;
+    if (!list.length && !tk) return "";
+    return `${this._thermoTracks({ ent, on, current, back, list, power, tk, title, usable })}${this._acNotes(pending)}`;
   }
 
-  // a purifier or humidifier: power, its own modes, then the mode's options:
-  // Manual its speeds (mist levels), Auto its preference (a humidifier's
-  // target), Sleep or Pet a note. `get`: controls key -> state.
+  // a thermostat in tracks (Tessera style): Heat (or Cool) − target +, then its
+  // other modes (Auto: its own schedule). A target or a mode switches it on.
+  _thermoTracks({ ent, on, current, back, list, power, tk, title, usable }) {
+    const withTarget = list.filter((m) => ["heat", "cool", "heat_cool"].includes(m));
+    const tMode = withTarget.includes(current) ? current : withTarget.includes(back) ? back : withTarget[0];
+    const lit = (m) => (!on || current !== m ? "" : ["cool", "dry", "fan_only"].includes(m) ? "on" : "ton");
+    const mode = (m) => `data-action="ac-mode" ${ent} data-value="${esc(m)}"`;
+    const tracks = [];
+    let rest = list;
+    if (tk && tMode) {
+      const inMode = on && current === tMode;
+      const step = (delta, sign, label) => {
+        const n = tk.next(delta);
+        return this._tkStep(
+          sign,
+          label,
+          n === tk.value ? "" : `data-action="thermo-target" ${ent} data-value="${n}"${inMode ? "" : ` data-mode="${esc(tMode)}"`}`,
+        );
+      };
+      tracks.push(
+        this._tkTrack(
+          hvacMode(tMode),
+          on,
+          `${step(-tk.stepBy, "−", "Lower the target temperature")}${this._tkKey(`Target ${tk.text}`, lit(tMode), mode(tMode))}${step(
+            tk.stepBy,
+            "+",
+            "Raise the target temperature",
+          )}`,
+          `${hvacMode(tMode)} to a target`,
+        ),
+      );
+      rest = list.filter((m) => m !== tMode);
+    }
+    if (rest.length)
+      tracks.push(
+        this._tkTrack(
+          "",
+          on,
+          rest.map((m) => this._tkKey(m === "auto" ? "Auto · its schedule" : hvacMode(m), lit(m), mode(m))).join(""),
+          `Modes of ${title || "the thermostat"}`,
+        ),
+      );
+    return this._tkCtl(
+      this._tkDisc("t", "thermometer", on, `${on ? "Switch off" : "Switch on"} ${title || "the thermostat"}`, power),
+      tracks,
+      { dim: !usable },
+    );
+  }
+
+  // a purifier or humidifier, Tessera style: the disc is the power; its own
+  // modes as keys (a humidifier's Auto with its target, − and +); a speed (mist
+  // level) picks Manual, the speed it runs at in another mode lit softly. The
+  // purifier's Auto preference is on its page (Automatic). `get`: controls key -> state.
   _devRow(dev, get, { name, offline = false } = {}) {
     const fan = get("fan.fan") || get("fan.humidifier");
     const hum = fan ? null : get("humidifier.humidifier");
@@ -3009,44 +3012,31 @@ class RoomClimatePanel extends HTMLElement {
     // no preset set: its speeds, so Manual
     const current = list.includes(presetNow) ? presetNow : (list.find((m) => kindOf(m) === "manual") ?? null);
     const mode = current ? kindOf(current) : null;
-    const hints = {
-      manual: fan ? (humid ? "pick a mist level" : "pick a speed") : "",
-      auto: humid ? "to the target" : "device's own",
-      sleep: "quiet, dark",
-      pet: "pet hair, odours",
-      turbo: "top speed",
-    };
+    const id = ent.entity_id;
     const pick = (m) => {
       if (m === MANUAL_MODE) return svc("fan", "set_percentage", { percentage: pct(level || 1) });
       if (fan) return on ? svc("fan", "set_preset_mode", { preset_mode: m }) : svc("fan", "turn_on", { preset_mode: m });
       return on
         ? svc("humidifier", "set_mode", { mode: m })
         : seq([
-            ["humidifier", "turn_on", ent.entity_id, {}],
-            ["humidifier", "set_mode", ent.entity_id, { mode: m }],
+            ["humidifier", "turn_on", id, {}],
+            ["humidifier", "set_mode", id, { mode: m }],
           ]);
     };
-    const modes = list.map((m) => ({
-      value: m,
-      label: m === MANUAL_MODE ? "Manual" : m.charAt(0).toUpperCase() + m.slice(1),
-      hint: hints[kindOf(m)] || "",
-      attrs: pick(m),
-    }));
-    let opts = "";
-    if (mode === "manual" && count > 1) {
-      const turbo = topTurbo(dev, fan);
-      opts = this._ctlSeg(
-        Array.from({ length: count }, (_, i) => i + 1).map((n) => ({
-          label: turbo && n === count ? "Turbo" : String(n),
-          on: on && n === level,
-          aria: turbo && n === count ? "Turbo" : `${humid ? "Mist" : "Speed"} ${n}`,
-          attrs: svc("fan", "set_percentage", { percentage: pct(n) }),
-        })),
-        humid ? `Mist level of ${name}` : `Speed of ${name}`,
-        { tight: count > 5 },
-      );
-    } else if (mode === "auto" && humid) {
-      // the humidifier's own target: its number, or its humidifier entity's
+    const speeds = fan && count > 1;
+    // a speed: Manual at it (its Manual preset first, where it has one)
+    const manualPreset = own.find((m) => kindOf(m) === "manual");
+    const speedAt = (n) =>
+      !manualPreset || (on && mode === "manual")
+        ? svc("fan", "set_percentage", { percentage: pct(n) })
+        : seq([
+            ["fan", on ? "set_preset_mode" : "turn_on", id, { preset_mode: manualPreset }],
+            ["fan", "set_percentage", id, { percentage: pct(n) }],
+          ]);
+    // a humidifier's Auto: its own target, − and + beside it (they pick Auto too)
+    const autoMode = list.find((m) => kindOf(m) === "auto");
+    let auto = "";
+    if (humid && autoMode) {
       const number = get("number.humidity_target");
       const humEnt = hum || get("humidifier.humidifier");
       const [entity, domain, service, field, value, ta] = this._usable(number)
@@ -3056,42 +3046,58 @@ class RoomClimatePanel extends HTMLElement {
         const now = Math.round(value);
         const low = Number(ta.min ?? ta.min_humidity ?? HUM_TARGET[0]);
         const high = Number(ta.max ?? ta.max_humidity ?? HUM_TARGET[1]);
+        const toAuto = fan
+          ? [["fan", on ? "set_preset_mode" : "turn_on", id, { preset_mode: autoMode }]]
+          : [...(on ? [] : [["humidifier", "turn_on", id, {}]]), ["humidifier", "set_mode", id, { mode: autoMode }]];
         const to = (delta) => {
           const next = Math.min(high, Math.max(low, now + delta));
           if (next === now) return "";
-          const set = [domain, service, entity, { [field]: next }];
-          return on ? this._svc(domain, service, entity, { [field]: next }) : seq([[fan ? "fan" : "humidifier", "turn_on", ent.entity_id, {}], set]);
+          if (on && mode === "auto") return this._svc(domain, service, entity, { [field]: next });
+          return seq([...toAuto, [domain, service, entity, { [field]: next }]]);
         };
-        opts = this._ctlTarget(`${now} %`, to(-1), to(1), "hum");
+        auto = `${this._tkStep("−", "Lower the target", to(-1))}${this._tkKey(
+          `Auto · ${now} %`,
+          on && mode === "auto" ? "on" : "",
+          pick(autoMode),
+        )}${this._tkStep("+", "Raise the target", to(1))}`;
       }
-    } else if (mode === "auto") {
-      // the purifier's Auto preference (Default, Quiet, Room Size…): picking one switches to Auto
-      const pref = get("select.auto_mode");
-      if (pref && (pref.attributes.options || []).length)
-        opts = this._ctlSeg(
-          pref.attributes.options.map((o) => ({
-            label: o,
-            on: on && pref.state === o,
-            attrs: seq([
-              ["select", "select_option", pref.entity_id, { option: o }],
-              ...(on ? [] : [["fan", "turn_on", ent.entity_id, { preset_mode: current }]]),
-            ]),
-          })),
-          `Auto preference of ${name}`,
-        );
-    } else if (mode === "sleep") opts = this._ctlNote(humid ? "Quiet mist, display off" : "Lowest speed, display off");
-    else if (mode === "pet") opts = this._ctlNote("Stronger on pet hair and odours");
-    else if (mode === "turbo") opts = this._ctlNote("Top speed");
-    return this._ctlRow({
-      key: `dev:${ent.entity_id}`,
-      on,
-      name,
-      power: svc(fan ? "fan" : "humidifier", on ? "turn_off" : "turn_on"),
-      modes,
-      current,
-      opts,
-      disabled: offline,
-    });
+    }
+    // its other modes as keys, Auto first; Manual is its speeds
+    const label = (m) => (m === MANUAL_MODE ? "Manual" : m.charAt(0).toUpperCase() + m.slice(1));
+    const keys = list
+      .filter((m) => !(speeds && kindOf(m) === "manual") && !(auto && m === autoMode))
+      .sort((x, y) => (kindOf(y) === "auto") - (kindOf(x) === "auto"))
+      .map((m) => this._tkKey(label(m), on && m === current ? "on" : "", pick(m)))
+      .join("");
+    const tracks = [];
+    if (auto || keys) tracks.push(this._tkTrack("", on, `${auto}${keys}`, `Modes of ${name}`, "modes"));
+    if (speeds) {
+      const turbo = topTurbo(dev, fan);
+      const keyOf = (n) => (turbo && n === count ? "Turbo" : String(n));
+      tracks.push(
+        this._tkTrack(
+          "",
+          on,
+          Array.from({ length: count }, (_, i) => i + 1)
+            .map((n) =>
+              this._tkKey(
+                keyOf(n),
+                on && n === level ? (mode === "manual" ? "on" : "soft") : "",
+                speedAt(n),
+                turbo && n === count ? "Turbo" : `${humid ? "Mist" : "Speed"} ${n}`,
+              ),
+            )
+            .join(""),
+          humid ? `Mist levels of ${name}` : `Speeds of ${name}`,
+          count > 5 ? "tight" : "",
+        ),
+      );
+    }
+    return this._tkCtl(
+      this._tkDisc(humid ? "h" : "", humid ? "water" : "purifier", on, `${on ? "Switch off" : "Switch on"} ${name}`, svc(fan ? "fan" : "humidifier", on ? "turn_off" : "turn_on")),
+      tracks,
+      { dim: offline },
+    );
   }
 
   // a value of the room: 21.4 °C, with its unit from a sensor
@@ -3258,15 +3264,14 @@ class RoomClimatePanel extends HTMLElement {
       )
       .join("");
     const air = r.purifiers.length
-      ? `<div class="rc-sec">
-          <div class="rc-sh"><span>Air quality${this._roomAqiWord(r) ? ` · ${this._roomAqiWord(r)}` : ""}</span>${this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds)}</div>
+      ? `<div class="rc-sec rc-line">
+          <div class="rc-sh"><span>Air quality</span>${this._roomAqiSegs(r)}</div>
           ${this._roomAqRow(r)}
         </div>`
       : "";
-    const hum = st.humidity || {};
     const humidity = humidifiers.length
       ? `<div class="rc-sec rc-line">
-          <div class="rc-sh"><span>Humidity</span>${this._levelBars(r.hum_enabled ? hum.level || 0 : 0, 4, "h")}</div>
+          <div class="rc-sh"><span>Humidity</span></div>
           ${this._roomHumRow(r)}
         </div>`
       : "";
@@ -3299,7 +3304,7 @@ class RoomClimatePanel extends HTMLElement {
       ${noArea}
       ${this._roomFlags(r)}
       ${tiles ? `<div class="stiles">${tiles}</div>` : ""}
-      ${heating}${humidity}${air}
+      ${air}${humidity}${heating}
       <div class="gc-foot"><button class="btn text" data-action="navigate" data-path="${esc(
         this._roomsPath(`${encodeURIComponent(r.id)}/edit`),
       )}">Edit</button></div>
@@ -3372,8 +3377,9 @@ class RoomClimatePanel extends HTMLElement {
         .filter(Boolean)
         .join(" · ");
     };
+    // with controls (`ico` none): their disc is the icon
     const row = (ico, color, title, sub, why = "", end = "") =>
-      `<div class="rt-row"><span class="rt-ico c-${color}" aria-hidden="true">${icon(ico)}</span><span class="rt-state"${
+      `<div class="rt-row">${ico ? `<span class="rt-ico c-${color}" aria-hidden="true">${icon(ico)}</span>` : ""}<span class="rt-state"${
         why ? ` title="${esc(why)}"` : ""
       }>${esc(title)}<span class="rt-sub">${sub}</span></span>${end}</div>`;
     const card = (label, value, body, ctl) => `<section class="card rt-card" aria-label="${esc(label)}">
@@ -3430,7 +3436,7 @@ class RoomClimatePanel extends HTMLElement {
         );
       const body = heat
         ? row(
-            "thermometer",
+            link ? "" : "thermometer",
             "temp",
             main && acs.length ? "Heating / A/C" : main ? "Heating" : "A/C",
             // with its controls: the thermostat's name, and a change by hand
@@ -3442,21 +3448,22 @@ class RoomClimatePanel extends HTMLElement {
       cards.push(card("Temperature", big(temp, this._trendArrow(r, "temperature")), body, ctl.join("")));
     }
 
+    // air quality before humidity, as on the room's card
+    let humCard = "";
     const humidity = this._roomValue(r, "humidity");
     if (humidity || humidifiers.length) {
       const mode = this._humMode(r);
-      const level = r.hum_enabled ? st.humidity?.level || 0 : 0;
       const body = humidifiers.length
         ? row(
-            "water",
+            "",
             "hum",
             humidifiers.length > 1 ? "Humidifiers" : "Humidifier",
-            this._levelBars(level, 4, "h"),
+            "",
             mode === "off" ? "Humidity control is off · its humidifiers are off" : this._humReason(r),
           )
         : row("water", "hum", "Sensors", esc(from("humidity")));
       const ctl = humidifiers.length ? this._roomHumRow(r) : "";
-      cards.push(card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl));
+      humCard = card("Humidity", big(humidity, this._trendArrow(r, "humidity")), body, ctl);
     }
 
     const quality = st.air_quality;
@@ -3464,14 +3471,8 @@ class RoomClimatePanel extends HTMLElement {
       // the room's AQI (Room AQI from): a segment per level of its source,
       // lit up to it, and its word; without one, the air quality (0-3)
       const a = this._roomAqi(r);
-      const colors = AQI_SCALES[this._aqiSourceOf(r)].colors;
-      const segs = colors
-        .map((c, i) => `<i class="${!a || i > a.level ? "dim" : ""}" style="background: ${c}"></i>`)
-        .join("");
       const word = a ? a.word : "No air value";
-      const value = `<span class="rt-aq"><span class="rt-segs" role="img" aria-label="${esc(
-        a ? `Room AQI ${word}, ${a.level + 1} of ${colors.length}` : word,
-      )}" title="${esc(a ? `${a.title} (Room AQI from, in the editor)` : word)}">${segs}</span><span class="rt-word">${this._trendArrow(
+      const value = `<span class="rt-aq">${this._roomAqiSegs(r)}<span class="rt-word">${this._trendArrow(
         r,
         "pm25",
       )}${a ? `<i class="gd-dot" style="background: ${a.color}"></i>` : ""}${esc(word)}</span></span>${this._aqiSourceLine(r)}`;
@@ -3485,17 +3486,29 @@ class RoomClimatePanel extends HTMLElement {
       const mode = this._aqMode(r);
       const body = r.purifiers.length
         ? row(
-            "purifier",
+            "",
             "air",
             r.purifiers.length > 1 ? "Purifiers" : "Purifier",
-            this._speedBars(r.purifiers, r.enabled ? r.aq_mode : "off", st.level || 0, r.member_speeds),
+            "",
             mode === "off" ? "Air control is off · its purifiers are off" : this._aqReason(r),
             pmBox,
           )
         : row("purifier", "air", "Sensors", "No purifier in this room", "", pmBox);
       cards.push(card("Air quality", value, body, r.purifiers.length ? this._roomAqRow(r) : ""));
     }
+    if (humCard) cards.push(humCard);
     return cards.length ? `<div class="rt-grid">${cards.join("")}</div>` : "";
+  }
+
+  // the room's AQI: a segment per level of its source, lit up to it
+  _roomAqiSegs(r) {
+    const a = this._roomAqi(r);
+    const colors = AQI_SCALES[this._aqiSourceOf(r)].colors;
+    const word = a ? a.word : "No air value";
+    const segs = colors.map((c, i) => `<i class="${!a || i > a.level ? "dim" : ""}" style="background: ${c}"></i>`).join("");
+    return `<span class="rt-segs" role="img" aria-label="${esc(
+      a ? `Room AQI ${word}, ${a.level + 1} of ${colors.length}` : word,
+    )}" title="${esc(a ? `${a.title} (Room AQI from, in the editor)` : word)}">${segs}</span>`;
   }
 
   // under the room page's air quality: what rates it
@@ -3806,8 +3819,10 @@ class RoomClimatePanel extends HTMLElement {
     return `${SCHED_DAY_SHORT[day]} ${iso.slice(11, 16)}`;
   }
 
-  // the schedule on: the room's live state, else as loaded
+  // the schedule on: as it is being turned, else the room's live state, else as loaded
   _schedOn(r) {
+    const busy = this._schedBusy?.get(r.id);
+    if (busy && busy.on !== undefined) return busy.on;
     const live = r.state?.schedule;
     if (live) return live.state !== "off";
     return Boolean(this._sched?.roomId === r.id && this._sched.draft?.enabled);
@@ -3869,7 +3884,32 @@ class RoomClimatePanel extends HTMLElement {
     this._render();
   }
 
-  async _schedEnable(roomId, enabled) {
+  // runs `work` for a room's schedule with a spinner; one at a time per room
+  async _schedRun(roomId, busy, work) {
+    this._schedBusy ??= new Map();
+    if (this._schedBusy.has(roomId)) return;
+    this._schedBusy.set(roomId, busy);
+    this._render();
+    try {
+      await work();
+    } finally {
+      this._schedBusy.delete(roomId);
+      this._render();
+    }
+  }
+
+  _schedBusyHtml(roomId) {
+    const busy = this._schedBusy?.get(roomId);
+    return busy ? `<span class="sc-busy" role="status"><span class="spinner"></span>${esc(busy.label)}</span>` : "";
+  }
+
+  _schedEnable(roomId, enabled) {
+    return this._schedRun(roomId, { label: enabled ? "Turning on…" : "Turning off…", on: enabled }, () =>
+      this._schedEnableNow(roomId, enabled),
+    );
+  }
+
+  async _schedEnableNow(roomId, enabled) {
     try {
       const res = await this._hass.callWS({ type: "room_climate/schedule/enable", room_id: roomId, enabled });
       if (this._sched?.roomId === roomId && this._sched.draft) {
@@ -3879,15 +3919,17 @@ class RoomClimatePanel extends HTMLElement {
     } catch (err) {
       this._toast(`Schedule: ${err.message || err}`);
     }
-    this._render();
   }
 
-  async _schedService(service, data) {
-    try {
-      await this._hass.callService("room_climate", service, data);
-    } catch (err) {
-      this._toast(`Schedule: ${err.message || err}`);
-    }
+  _schedService(service, data) {
+    const label = service === "schedule_pause" ? "Pausing…" : "Resuming…";
+    return this._schedRun(data.room, { label }, async () => {
+      try {
+        await this._hass.callService("room_climate", service, data);
+      } catch (err) {
+        this._toast(`Schedule: ${err.message || err}`);
+      }
+    });
   }
 
   _schedNewId(day) {
@@ -3914,11 +3956,14 @@ class RoomClimatePanel extends HTMLElement {
     const days = sc.draft.days;
     const day = days[sc.sel];
     const k = Number(d.k);
+    // a group's setting: the slot's, or one condition's own (`c`)
+    const holder = d.c != null && d.c !== "" ? day[k]?.conditions?.[Number(d.c)] : day[k];
     switch (op) {
       case "day":
         sc.sel = Number(d.day);
         sc.copyOpen = false;
         sc.copyTo = [];
+        sc.pick = null;
         return this._render();
       case "copy-open":
         sc.copyOpen = !sc.copyOpen;
@@ -3976,10 +4021,10 @@ class RoomClimatePanel extends HTMLElement {
         day.splice(k, 1);
         break;
       case "mode": {
-        const g = day[k][d.group];
+        const g = holder[d.group];
         const mode = d.value;
         if (g.mode === mode) return;
-        day[k][d.group] =
+        holder[d.group] =
           mode === "off"
             ? { mode }
             : mode === "manual"
@@ -3990,15 +4035,47 @@ class RoomClimatePanel extends HTMLElement {
         break;
       }
       case "level":
-        day[k][d.group] = { mode: "manual", level: Number(d.value) };
+        holder[d.group] = { mode: "manual", level: Number(d.value) };
         break;
       case "profile":
-        day[k].purifiers = { mode: "auto", profile: d.value };
+        holder.purifiers = { mode: "auto", profile: d.value };
         break;
       case "target": {
         const [low, high] = SCHED_TARGET;
-        const t = Math.max(low, Math.min(high, (day[k].humidifiers.target || 45) + Number(d.by)));
-        day[k].humidifiers = { mode: "auto", target: t };
+        const t = Math.max(low, Math.min(high, (holder.humidifiers.target || 45) + Number(d.by)));
+        holder.humidifiers = { mode: "auto", target: t };
+        break;
+      }
+      // conditions: the cell picker, then the new condition with the slot's settings
+      case "cond-open":
+        sc.pick = { day: sc.sel, k, cell: null };
+        return this._render();
+      case "cond-cell":
+        if (sc.pick) sc.pick.cell = JSON.parse(d.cell);
+        return this._render();
+      case "cond-cancel":
+        sc.pick = null;
+        return this._render();
+      case "cond-add": {
+        const cell = sc.pick?.cell;
+        const slot = day[sc.pick?.k];
+        sc.pick = null;
+        if (!cell || !slot) return this._render();
+        slot.conditions ||= [];
+        if (slot.conditions.length >= SCHED_MAX_CONDITIONS || slot.conditions.some((c) => schedOverlap(c.when, cell))) return this._render();
+        slot.conditions.push({ when: cell, purifiers: null, humidifiers: null });
+        schedSortConditions(slot.conditions);
+        break;
+      }
+      case "cond-remove":
+        day[k].conditions.splice(Number(d.c), 1);
+        break;
+      case "cond-use": {
+        // Default: the slot's setting; Set: its own, from the slot's
+        const cond = day[k].conditions[Number(d.c)];
+        const own = d.value === "set";
+        if (Boolean(cond[d.group]) === own) return;
+        cond[d.group] = own ? { ...day[k][d.group] } : null;
         break;
       }
       case "reset":
@@ -4008,6 +4085,36 @@ class RoomClimatePanel extends HTMLElement {
         return;
     }
     this._schedChanged();
+  }
+
+  // a slot's settings: with conditions (or a room that can have them), the
+  // Default box, a card per condition and Add condition
+  _schedSlotBody(x, k, { isNow, dims, grid, groupCtl, condGroup, miniGrid, nowTag, picker, inCell }) {
+    const sc = this._sched;
+    const conds = x.conditions || [];
+    const groups = `<div class="sc-groups">${groupCtl(k, "purifiers", x.purifiers)}${groupCtl(k, "humidifiers", x.humidifiers)}</div>`;
+    if (!conds.length && !dims.window && !dims.presence) return groups;
+    const active = isNow ? conds.findIndex((c) => inCell(c.when)) : -1;
+    const defNow = isNow && conds.length > 0 && active < 0;
+    const cards = conds
+      .map(
+        (c, ci) => `<div class="sc-cond${ci === active ? " now" : ""}">
+          <div class="sc-ch"><span class="sc-cn">${ci + 1}</span>${miniGrid(c.when)}<span>When <b>${esc(schedCellWords(c.when))}</b></span>${ci === active ? nowTag : ""}
+            <button class="sc-link sc-end" aria-label="${esc(`Delete the condition ${schedCellWords(c.when)}`)}" ${schedOp("cond-remove", { k, c: ci })}>Delete</button></div>
+          <div class="sc-groups">${condGroup(x, k, ci, "purifiers")}${condGroup(x, k, ci, "humidifiers")}</div>
+        </div>`,
+      )
+      .join("");
+    const free = grid.flat().some((cell) => !conds.some((c) => schedOverlap(c.when, cell)));
+    const picking = sc.pick && sc.pick.day === sc.sel && sc.pick.k === k;
+    const add = picking
+      ? picker(x, k)
+      : (dims.window || dims.presence) && free && conds.length < SCHED_MAX_CONDITIONS
+        ? `<button class="sc-add sc-addc" ${schedOp("cond-open", { k })}>${icon("plus")}Add condition</button>`
+        : "";
+    return `<div class="sc-def${defNow ? " now" : ""}"><div class="sc-ch"><span class="pill sc-dtag">Default</span><span class="hint">when no condition matches</span>${
+      defNow ? nowTag : ""
+    }</div>${groups}</div>${cards}${add}`;
   }
 
   // devices left alone after a change on the device: [names]
@@ -4038,31 +4145,52 @@ class RoomClimatePanel extends HTMLElement {
     let buttons = "";
     if (live.state === "off") {
       pill = `<span class="pill sc-badge"><i></i>Off</span>`;
-      line = "Schedule off";
-      rows = [`<span class="hint">The room keeps its settings. Turn the schedule on to follow the week.</span>`];
+      line = "Schedule is off";
+      rows = [`<span class="hint">Purifiers and humidifiers stay as you set them</span>`];
     } else if (live.state === "paused") {
       pill = `<span class="pill sc-badge"><i></i>Paused</span>`;
       line = live.paused_until ? `Paused until ${this._schedWhen(live.paused_until)}` : "Paused until you resume";
       rows = [`<span class="hint">The schedule applies nothing. Resume applies the current slot.</span>`];
-      buttons = `<button class="btn primary" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`;
+      buttons = `<button class="btn" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`;
     } else {
       const over = live.state === "overridden";
       pill = over
         ? `<span class="pill sc-badge ovr"><i></i>Set on room</span>`
         : `<span class="pill sc-badge fol"><i></i>Following</span>`;
       line = shown.map(([g, label]) => `${label} ${schedWords(g, live[g]?.setting)}`).join(" · ");
-      rows = shown.map(([g, label]) => {
-        const x = live[g] || {};
-        if (x.overridden)
-          return `<span class="sc-grp"><b>${esc(label)}</b> set on the room · back to the schedule ${
-            x.override_until ? `at ${esc(this._schedWhen(x.override_until))}` : "when you resume"
-          } <button class="sc-link" ${schedOp("resume", { room: r.id, group: g })}>End now</button></span>`;
-        return `<span class="sc-grp hint">${esc(label)}: ${
-          x.next ? `${esc(schedWords(g, x.next))} at ${esc(this._schedWhen(x.next_start))}` : "the same all week"
-        }</span>`;
-      });
+      // a group set on the room: until when, and End now
+      rows = shown
+        .filter(([g]) => live[g]?.overridden)
+        .map(
+          ([g, label]) =>
+            `<span class="sc-grp"><b>${esc(label)}</b> set on the room · back to the schedule ${
+              live[g].override_until ? `at ${esc(this._schedWhen(live[g].override_until))}` : "when you resume"
+            } <button class="sc-link" ${schedOp("resume", { room: r.id, group: g })}>End now</button></span>`,
+        );
+      // a slot with conditions: the one that matches (or the default), and the room now
+      if (live.conditions) {
+        const sensed = Object.entries(live.sensors || {})
+          .filter(([, v]) => v)
+          .map(([key, v]) => `<span class="sc-chip">${esc(key === "window" ? `Window ${v}` : cap(v))}</span>`)
+          .join("");
+        rows.push(
+          `<span class="sc-grp">${sensed}${
+            live.condition ? `When <b>${esc(schedCellWords(live.condition))}</b>` : "Default · no condition matches"
+          }</span>`,
+        );
+      }
+      // the next change: each group as it is set then
+      rows.push(
+        `<span class="sc-grp hint">${
+          live.next_start
+            ? `Next: ${esc(
+                shown.map(([g, label]) => `${label} ${schedWords(g, live[g]?.next || live[g]?.setting)}`).join(" · "),
+              )} at ${esc(this._schedWhen(live.next_start))}`
+            : "The same all week"
+        }${live.conditions ? " · conditions follow window and presence" : ""}</span>`,
+      );
       buttons = over
-        ? `<button class="btn primary" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`
+        ? `<button class="btn" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`
         : `<button class="btn icon-text" ${schedOp("pause", { room: r.id })} title="Pause until the next slot with other settings">${icon(
             "pause",
           )}Pause</button>`;
@@ -4075,9 +4203,14 @@ class RoomClimatePanel extends HTMLElement {
       buttons += `<button class="btn" ${schedOp("resume", { room: r.id, devices: "1" })} title="Set the devices changed by hand again">${
         live.state === "off" ? "Take back devices" : "Resume all"
       }</button>`;
-    const on = live.state !== "off";
+    const busy = this._schedBusy?.has(r.id);
+    // while an action runs: its buttons wait
+    if (busy) buttons = buttons.replaceAll("<button ", "<button disabled ");
+    const on = this._schedOn(r);
     const toggle = strip
-      ? `<label class="sc-en">Schedule <button class="switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Schedule" ${schedOp(
+      ? `<label class="sc-en">Schedule <button class="switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Schedule"${
+          busy ? " disabled" : ""
+        } ${schedOp(
           "enable",
           { room: r.id, value: String(!on) },
         )}><span></span></button></label><button class="btn icon-text" data-action="navigate" data-path="${esc(
@@ -4087,7 +4220,7 @@ class RoomClimatePanel extends HTMLElement {
     return `<section class="card sc-strip" aria-label="Schedule" data-room="${room}">
       ${pill}
       <div class="sc-text"><div class="sc-line">${esc(line)}</div>${rows.join("")}</div>
-      <div class="sc-actions">${buttons}${toggle}</div>
+      <div class="sc-actions">${this._schedBusyHtml(r.id)}${buttons}${toggle}</div>
     </section>`;
   }
 
@@ -4113,7 +4246,21 @@ class RoomClimatePanel extends HTMLElement {
     for (const day of s.days) for (const x of day) if (!keys.includes(schedKey(x))) keys.push(schedKey(x));
     const colorOf = (x) => SCHED_COLORS[keys.indexOf(schedKey(x)) % SCHED_COLORS.length];
     const both = (x) => `Purifiers ${schedWords("purifiers", x.purifiers)} · Humidifiers ${schedWords("humidifiers", x.humidifiers)}`;
+    const sum = (x) => `${both(x)}${schedCount(x.conditions?.length)}`;
     const span = (x) => `${schedTime(x.start)}–${schedTime(x.end)}`;
+    // the room's grid (by its window and presence sensors), and the room now
+    const dims = {
+      window: r.sensors.some((x) => x.type === "window") || detects(r.window_detect),
+      presence: r.sensors.some((x) => x.type === "presence"),
+    };
+    const grid = schedGrid(dims);
+    const winOpen = r.state?.window?.open;
+    const occupied = r.state?.presence?.occupied;
+    const sensors = {
+      window: winOpen == null ? null : winOpen ? "open" : "closed",
+      presence: occupied == null ? null : occupied ? "occupied" : "empty",
+    };
+    const inCell = (when) => Object.entries(when).every(([key, v]) => sensors[key] === v);
 
     // how long a change on the room holds
     const ov = s.override;
@@ -4145,9 +4292,10 @@ class RoomClimatePanel extends HTMLElement {
         const segs = day
           .map((x) => {
             const len = x.end - x.start;
+            const n = x.conditions?.length || 0;
             return `<span class="sc-wseg${len < 360 ? " short" : ""}" style="flex: 0 0 ${(len / 14.4).toFixed(3)}%; background: ${colorOf(x)}" title="${esc(
-              `${span(x)} · ${both(x)}`,
-            )}">${len >= 120 ? schedTime(x.start) : ""}</span>`;
+              `${span(x)} · ${sum(x)}`,
+            )}">${len >= 120 ? `${schedTime(x.start)}${n ? ` ◆${n}` : ""}` : ""}</span>`;
           })
           .join("");
         const marker = i === now.day ? `<span class="sc-now" style="left: ${(now.minute / 14.4).toFixed(2)}%"></span>` : "";
@@ -4160,9 +4308,9 @@ class RoomClimatePanel extends HTMLElement {
       .join("");
     const legend = keys
       .map((key, i) => {
-        const [p, h] = JSON.parse(key);
+        const [p, h, c] = JSON.parse(key);
         return `<span><i style="background: ${SCHED_COLORS[i % SCHED_COLORS.length]}"></i>${esc(
-          both({ purifiers: p, humidifiers: h }),
+          sum({ purifiers: p, humidifiers: h, conditions: c }),
         )}</span>`;
       })
       .join("");
@@ -4197,33 +4345,92 @@ class RoomClimatePanel extends HTMLElement {
           </div>
         </div>`
       : "";
-    const segs = (k, group, op, options, current, label) =>
+    const at = (k, c) => (c == null ? { k } : { k, c });
+    const segs = (k, group, op, options, current, label, c) =>
       `<div class="segs" role="group" aria-label="${esc(label)}">${options
         .map(
           ([v, text]) =>
             `<button class="seg sm${v === current ? " on" : ""}" aria-pressed="${v === current}" ${schedOp(op, {
-              k,
+              ...at(k, c),
               group,
               value: v,
             })}>${esc(text)}</button>`,
         )
         .join("")}</div>`;
-    const groupCtl = (k, group, g) => {
-      const label = group === "purifiers" ? "Purifiers" : "Humidifiers";
-      const mode = segs(k, group, "mode", [["off", "Off"], ["manual", "Manual"], ["auto", "Auto"]], g.mode, `${label} mode`);
+    const NAMES = { purifiers: "Purifiers", humidifiers: "Humidifiers" };
+    const ctlOf = (k, group, g, c) => {
+      const label = NAMES[group];
+      const mode = segs(k, group, "mode", [["off", "Off"], ["manual", "Manual"], ["auto", "Auto"]], g.mode, `${label} mode`, c);
       const more =
         g.mode === "manual"
-          ? segs(k, group, "level", [1, 2, 3, 4].map((n) => [String(n), String(n)]), String(g.level), `${label} level`)
+          ? segs(k, group, "level", [1, 2, 3, 4].map((n) => [String(n), String(n)]), String(g.level), `${label} level`, c)
           : g.mode === "auto" && group === "purifiers"
-            ? segs(k, group, "profile", [["quiet", "Quiet"], ["normal", "Normal"], ["fast", "Fast"]], g.profile, "Purifiers profile")
+            ? segs(k, group, "profile", [["quiet", "Quiet"], ["normal", "Normal"], ["fast", "Fast"]], g.profile, "Purifiers profile", c)
             : g.mode === "auto"
               ? `<span class="stepper"><button class="step" aria-label="Lower the target humidity" ${
                   g.target <= SCHED_TARGET[0] ? "disabled" : ""
-                } ${schedOp("target", { k, by: -5 })}>−</button><span class="val">${g.target} %</span><button class="step" aria-label="Raise the target humidity" ${
+                } ${schedOp("target", { ...at(k, c), by: -5 })}>−</button><span class="val">${g.target} %</span><button class="step" aria-label="Raise the target humidity" ${
                   g.target >= SCHED_TARGET[1] ? "disabled" : ""
-                } ${schedOp("target", { k, by: 5 })}>+</button></span>`
+                } ${schedOp("target", { ...at(k, c), by: 5 })}>+</button></span>`
               : "";
-      return `<div class="sc-part"><span class="sc-ph">${label}</span><div class="sc-ctl">${mode}${more}</div></div>`;
+      return `<div class="sc-ctl">${mode}${more}</div>`;
+    };
+    const groupCtl = (k, group, g) => `<div class="sc-part"><span class="sc-ph">${NAMES[group]}</span>${ctlOf(k, group, g)}</div>`;
+    // in a condition: Default (the slot's setting) or Set (its own)
+    const condGroup = (x, k, c, group) => {
+      const own = x.conditions[c][group];
+      const choice = `<div class="segs" role="group" aria-label="${esc(`${NAMES[group]} in this condition`)}">${[
+        ["default", "Default"],
+        ["set", "Set"],
+      ]
+        .map(([v, text]) => {
+          const on = (v === "set") === Boolean(own);
+          return `<button class="seg sm${on ? " on" : ""}" aria-pressed="${on}" ${schedOp("cond-use", { k, c, group, value: v })}>${text}</button>`;
+        })
+        .join("")}</div>`;
+      return `<div class="sc-part"><div class="sc-cg"><span class="sc-ph">${NAMES[group]}</span>${choice}</div>${
+        own ? ctlOf(k, group, own, c) : `<span class="hint">Uses the default: <b>${esc(schedWords(group, x[group]))}</b></span>`
+      }</div>`;
+    };
+    // a cell of the grid, small: its row and column filled where the condition covers them
+    const miniGrid = (when) =>
+      `<span class="sc-mg" style="--cols: ${grid[0].length}" aria-hidden="true">${grid
+        .flat()
+        .map((cell) => `<i class="${schedOverlap(when, cell) ? "on" : ""}"></i>`)
+        .join("")}</span>`;
+    const nowTag = `<span class="sc-nowtag">active now</span>`;
+    const picker = (x, k) => {
+      const chosen = sc.pick.cell;
+      const used = (cell) => (x.conditions || []).findIndex((c) => schedOverlap(c.when, cell));
+      const head = dims.presence
+        ? `<span></span>${SCHED_CELL.presence.map((p) => `<span class="sc-pl"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STRIP_ICONS.presence}"></path></svg>${cap(p)}</span>`).join("")}`
+        : "";
+      const rows = grid
+        .map((row) => {
+          const w = row[0].window;
+          return `<span class="sc-pl">${w ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STRIP_ICONS.window}"></path></svg>${cap(w)}` : ""}</span>${row
+            .map((cell) => {
+              const n = used(cell);
+              const text = [cell.presence ? cap(cell.presence) : "", cell.window ? (cell.presence ? cell.window : cap(cell.window)) : ""]
+                .filter(Boolean)
+                .join(" · ");
+              if (n >= 0) return `<span class="sc-pc used"><i>${n + 1}</i>${esc(text)} · used</span>`;
+              const on = schedSameCell(cell, chosen);
+              return `<button class="sc-pc${on ? " on" : ""}" aria-pressed="${on}" ${schedOp("cond-cell", { cell: JSON.stringify(cell) })}><i></i>${esc(
+                text,
+              )}</button>`;
+            })
+            .join("")}`;
+        })
+        .join("");
+      const missing = !dims.presence ? "No presence sensor in this room" : !dims.window ? "No window sensor in this room" : "";
+      return `<div class="sc-pick" role="group" aria-label="Add a condition">
+        <div class="sc-row"><b>Add condition · select a free cell</b>${missing ? `<span class="hint">${missing}</span>` : ""}</div>
+        <div class="sc-pgrid" style="--cols: ${grid[0].length}">${head}${rows}</div>
+        <div class="sc-row"><span class="hint sc-grow">Selected: <b>${chosen ? esc(schedCellWords(chosen)) : "—"}</b>. One cell for each condition. A cell that another condition uses is grey.</span>
+          <button class="btn" ${schedOp("cond-cancel")}>Cancel</button>
+          <button class="btn primary" ${chosen ? "" : "disabled"} ${schedOp("cond-add")}>Add</button></div>
+      </div>`;
     };
     const slots = day
       .map((x, k) => {
@@ -4239,7 +4446,7 @@ class RoomClimatePanel extends HTMLElement {
           <div class="sc-sh">
             <div class="sc-st"><div class="sc-tt"><b>${span(x)}</b>${
               isNow ? `<span class="pill act"><i></i>Now</span>` : ""
-            }</div><span class="hint">${esc(both(x))}</span></div>
+            }</div><span class="hint">${esc(sum(x))}</span></div>
             <div class="sc-times"><span>Start</span>${time(k - 1, x.start, "Start")}<span>End</span>${time(last ? -1 : k, x.end, "End")}${
               day.length > 1
                 ? `<button class="sc-del" aria-label="Delete the slot ${span(x)}" title="Delete the slot" ${schedOp("remove", { k })}>${icon(
@@ -4248,7 +4455,7 @@ class RoomClimatePanel extends HTMLElement {
                 : ""
             }</div>
           </div>
-          <div class="sc-groups">${groupCtl(k, "purifiers", x.purifiers)}${groupCtl(k, "humidifiers", x.humidifiers)}</div>
+          ${this._schedSlotBody(x, k, { isNow, dims, grid, groupCtl, condGroup, miniGrid, nowTag, picker, inCell })}
         </article>`;
       })
       .join("");
@@ -4256,7 +4463,7 @@ class RoomClimatePanel extends HTMLElement {
     const dayCard = `<section class="card sc-card" aria-labelledby="sc-day-h">
       <div class="sc-row"><h2 id="sc-day-h">${SCHED_DAY_NAMES[sc.sel]}</h2><span class="hint sc-grow">${day.length} slot${
         day.length > 1 ? "s" : ""
-      } · 00:00–24:00${sc.saving ? " · saving…" : ""}</span>
+      } · 00:00–24:00${day.some((x) => x.conditions?.length) ? " · ◆ slot has conditions" : ""}${sc.saving ? " · saving…" : ""}</span>
         <button class="btn" ${schedOp("reset")}>Reset to default</button>
         <button class="btn icon-text" aria-expanded="${Boolean(sc.copyOpen)}" ${schedOp("copy-open")}>${icon("copy")}Copy this day</button>
       </div>
@@ -8171,45 +8378,6 @@ select:disabled { opacity: 0.6; }
 .dc-update { margin-left: auto; align-self: flex-start; flex: none; }
 
 /* one control row everywhere: power, then the mode, then its options */
-.gctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.gpwr { width: 28px; height: 28px; padding: 0; border-radius: 50%; flex: none; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 1.5px solid var(--divider-color); background: transparent; color: var(--secondary-text-color); }
-.gpwr svg { width: 16px; height: 16px; fill: currentColor; }
-.gpwr.on { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
-.gpwr:hover:not(:disabled):not(.on) { border-color: var(--primary-color); color: var(--lv-accent-text); }
-.gpwr:disabled, .ddbtn:disabled { opacity: 0.45; cursor: default; }
-.dd { position: relative; flex: none; }
-.ddbtn { height: 28px; min-width: 88px; padding: 0 6px 0 12px; border-radius: 14px; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: space-between; gap: 4px;
-  border: 1px solid var(--divider-color); background: var(--card-background-color, #fff);
-  color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; }
-.ddbtn svg { width: 16px; height: 16px; fill: var(--secondary-text-color); }
-.ddbtn.open, .ddbtn:hover:not(:disabled) { border-color: var(--primary-color); }
-/* a card lets its open menu out: cards clip what overflows them */
-.card:has(.ddmenu) { overflow: visible; position: relative; z-index: 5; }
-.ddmenu.up { top: auto; bottom: calc(100% + 6px); }
-.ddmenu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 170px; padding: 6px;
-  display: flex; flex-direction: column; gap: 2px; border-radius: 12px; border: 1px solid var(--divider-color);
-  background: var(--card-background-color, #fff); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
-.ddmenu button { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%;
-  padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--primary-text-color);
-  font: inherit; font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
-.ddmenu button:hover { background: var(--lv-track); }
-.ddmenu button.cur { background: color-mix(in srgb, var(--primary-color) 12%, transparent); color: var(--lv-accent-text); font-weight: 500; }
-.ddmenu .hint { margin: 0; font-size: 11px; font-weight: 400; }
-.gctl .gopts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 28px; }
-.gctl .gopts .segs { display: inline-flex; flex: none; flex-wrap: nowrap; padding: 2px; }
-.gctl .gopts .seg { flex: none; height: 24px; min-width: 28px; padding: 0 9px; font-size: 12px; border-radius: 12px; }
-.gctl .gopts .segs.tight .seg { min-width: 22px; padding: 0 6px; }
-.gctl .gstep { display: inline-flex; align-items: center; gap: 6px; }
-.gctl .gstep .step { width: 28px; height: 28px; font-size: 16px; }
-.gctl .gstep .val { min-width: 58px; font-size: 13px; font-weight: 500; text-align: center; }
-.tgt { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
-.tgt .dot { fill: currentColor; }
-.tgt.c-hum { color: var(--lv-hum); } .tgt.c-temp { color: var(--lv-temp); }
-.ctl-note { font-size: 12px; color: var(--secondary-text-color); }
-.hero-rows .gctl { margin-top: 2px; }
 .aqi-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .aqi-dot.q0 { background: var(--lv-q0); } .aqi-dot.q1 { background: var(--lv-q1); }
 .aqi-dot.q2 { background: var(--lv-q2); } .aqi-dot.q3 { background: var(--lv-q3); }
@@ -9002,6 +9170,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .sc-actions svg { width: 18px; height: 18px; fill: currentColor; }
 .sc-en { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.sc-busy { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--secondary-text-color); }
+.toolbar .sc-busy { color: inherit; }
 .sc-link { border: 0; background: transparent; color: var(--lv-accent-text); font: inherit; font-size: 12px; font-weight: 500;
   cursor: pointer; padding: 2px 4px; text-decoration: underline; }
 .sc-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -9067,6 +9237,71 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-wbar { container-type: inline-size; }
 @container (max-width: 480px) { .sc-wseg.short { font-size: 0; padding: 0; } }
 .sc-del:hover { background: rgba(127, 127, 127, 0.1); }
+.sc-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px;
+  background: var(--lv-track); color: var(--secondary-text-color); }
+.sc-def, .sc-cond { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--divider-color); }
+.sc-def { background: var(--lv-track); border-color: transparent; }
+.sc-def.now, .sc-cond.now { box-shadow: inset 0 0 0 1.5px var(--primary-color); }
+.sc-ch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+.sc-ch b { font-weight: 500; }
+.sc-ch .hint { margin: 0; }
+.sc-dtag { height: 22px; background: var(--card-background-color, #fff); color: var(--primary-text-color); }
+.sc-nowtag { font-size: 12px; font-weight: 500; color: var(--primary-color); }
+.sc-end { margin-left: auto; }
+.sc-cg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sc-cg .sc-ph { min-width: 88px; }
+.sc-part > .hint { margin: 0; }
+.sc-part > .hint b { font-weight: 500; color: var(--primary-text-color); }
+.sc-mg { display: inline-grid; grid-template-columns: repeat(var(--cols), 8px); gap: 2px; }
+.sc-mg i { width: 8px; height: 8px; border-radius: 2px; background: var(--divider-color); }
+.sc-mg i.on { background: var(--primary-color); }
+.sc-addc { min-height: 40px; }
+.sc-pick { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--primary-color); }
+.sc-pick b { font-size: 13px; font-weight: 500; }
+.sc-pgrid { display: grid; grid-template-columns: auto repeat(var(--cols), minmax(0, 220px)); gap: 6px 8px; align-items: center; justify-content: start; }
+.sc-cn { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px;
+  background: var(--lv-track); color: var(--secondary-text-color); }
+.sc-pl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
+.sc-pl svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.sc-pc { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 13px;
+  border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); cursor: pointer; text-align: left; }
+.sc-pc i { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--divider-color); font-style: normal;
+  font-size: 10px; line-height: 14px; text-align: center; }
+.sc-pc.on { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+.sc-pc.on i { border-color: var(--primary-color); background: var(--primary-color); }
+.sc-pc.used { color: var(--secondary-text-color); background: var(--lv-track); border-color: transparent; cursor: default; }
+.sc-pc.used i { border: 0; border-radius: 50%; background: var(--divider-color); color: var(--primary-text-color); }
+/* Tessera style (the room's card and page): the disc is the power; the tracks
+   pick Auto (its keys) or a level, the level Auto runs at lit softly */
+.tk-ctl { display: flex; align-items: flex-start; gap: 10px; align-self: stretch; flex: 1 1 100%; min-width: 0; }
+.tk-ctl.dim { opacity: 0.4; pointer-events: none; }
+.tk-disc { width: 44px; height: 44px; border-radius: 50%; border: 0; padding: 0; flex: none; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--primary-color) 16%, transparent); color: var(--lv-accent-text); }
+.tk-disc svg { width: 22px; height: 22px; fill: currentColor; }
+.tk-disc.h { background: color-mix(in srgb, var(--lv-hum) 16%, transparent); color: var(--lv-hum); }
+.tk-disc.t { background: color-mix(in srgb, var(--lv-temp) 14%, transparent); color: var(--lv-temp); }
+.tk-disc.off { background: var(--lv-track); color: var(--secondary-text-color); }
+.tk-trks { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
+.tk-trk { display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 999px; background: var(--lv-track);
+  flex: 1 1 210px; min-width: 0; box-sizing: border-box; }
+.tk-trk.off .tk-sg, .tk-trk.off .tk-lab { opacity: 0.55; }
+.tk-lab { flex: none; padding: 0 4px 0 8px; font-size: 12px; font-weight: 500; color: var(--secondary-text-color); }
+.tk-sg { flex: 1; min-width: 0; height: 34px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.tk-sg:hover { background: rgba(127, 127, 127, 0.12); }
+.tk-sg.soft { background: color-mix(in srgb, var(--primary-color) 26%, transparent); }
+.tk-sg.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.tk-sg.ton { background: var(--lv-temp); color: #fff; }
+.tk-tb { width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; flex: none; cursor: pointer;
+  background: var(--card-background-color, #fff); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); color: var(--primary-text-color);
+  font-size: 17px; line-height: 1; }
+.tk-tb:disabled { opacity: 0.4; cursor: default; }
+.tk-trk.modes { flex: 0 1 auto; }
+.tk-trk.modes .tk-sg { flex: 1 0 auto; padding: 0 12px; }
+.tk-trk.tight .tk-sg { padding: 0 4px; }
 `;
 
 customElements.get("room-climate-panel") || customElements.define("room-climate-panel", RoomClimatePanel);

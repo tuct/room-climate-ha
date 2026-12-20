@@ -149,24 +149,20 @@ test("the main thermostat set on the room's page: its mode, Off first, and its t
   p._history = { name: "x" };
   p._fold = { devices: true };
   const html = p._roomDetail();
-  // on top: power, the mode (Off is power), the target; the thermostat named in the line
-  assert.match(html, /Heating \/ A\/C<span class="rt-sub"><span>Heating · <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand<\/span><\/span>/);
-  assert.match(html, /<div class="rt-ctl"><div class="gctl" data-action="none"><button class="gpwr on" aria-pressed="true" aria-label="Power of Office VT" title="Turn off" data-action="ac-mode" data-entity="climate\.office_vt" data-value="off">/);
-  assert.match(html, /aria-label="Mode of Office VT: Heat" data-action="dd" data-key="thermo:climate\.office_vt"><span>Heat<\/span>/);
-  assert.match(html, /data-action="thermo-target" data-entity="climate\.office_vt" data-value="20\.5">−<\/button><span class="val">21\.0 °C<\/span>[\s\S]*?<\/button><\/span><svg class="tgt c-temp"[^>]*aria-label="Target temperature">/);
+  // on top, Tessera style: the disc is the power (Off), Heat − target +, Auto its schedule
+  assert.match(html, /<div class="rt-row"><span class="rt-state"[^>]*>Heating \/ A\/C<span class="rt-sub"><span>Heating · <a href="\/room-climate\/device\/office-vt"[^>]*>Office VT<\/a> · changed by hand<\/span><\/span>/);
+  assert.match(html, /<div class="rt-ctl"><div class="tk-ctl" data-action="none"><button class="tk-disc t" aria-pressed="true" aria-label="Switch off Office VT" title="Switch off Office VT" data-action="ac-mode" data-entity="climate\.office_vt" data-value="off">/);
+  assert.match(html, /aria-label="Heat to a target"><span class="tk-lab">Heat<\/span><button class="tk-tb" aria-label="Lower the target temperature" data-action="thermo-target" data-entity="climate\.office_vt" data-value="20\.5">−<\/button><button class="tk-sg ton" aria-pressed="true" data-action="ac-mode" data-entity="climate\.office_vt" data-value="heat">Target 21\.0 °C<\/button>/);
+  assert.match(html, /<button class="tk-sg" aria-pressed="false" data-action="ac-mode" data-entity="climate\.office_vt" data-value="auto">Auto · its schedule<\/button>/);
   assert.doesNotMatch(html, /Set to <b>21 °C<\/b>/);
-  // its device card: the same row
-  assert.match(html, /<div class="ac-ctl"><div class="gctl" data-action="none"><button class="gpwr on"/);
-  // the modes, Off left out: Heat to the target, Auto its own schedule
-  p._ddOpen = "thermo:climate.office_vt";
-  const menu = p._thermoRow("climate.office_vt", { title: "Office VT" });
-  assert.deepEqual(
-    [...menu.matchAll(/data-value="(\w+)"><span>(\w+)<\/span><span class="hint">([^<]+)</g)].map((m) => m.slice(1)),
-    [
-      ["heat", "Heat", "to the target"],
-      ["auto", "Auto", "its own schedule"],
-    ],
-  );
+  // its device card: the same controls
+  assert.match(html, /<div class="ac-ctl"><div class="tk-ctl" data-action="none"><button class="tk-disc t" aria-pressed="true"/);
+  // the modes, Off left out (the disc): Heat to the target, Auto its own schedule
+  const row = p._thermoRow("climate.office_vt", { title: "Office VT" });
+  assert.deepEqual([...row.matchAll(/data-action="ac-mode" data-entity="climate\.office_vt" data-value="(\w+)">([^<]+)</g)].map((m) => m.slice(1)), [
+    ["heat", "Target 21.0 °C"],
+    ["auto", "Auto · its schedule"],
+  ]);
 });
 
 test("the thermostat's target stays within 17 and 26 °C; off, its last one switches it on", () => {
@@ -179,22 +175,22 @@ test("the thermostat's target stays within 17 and 26 °C; off, its last one swit
     };
     return p._thermoRow("climate.office_vt");
   };
-  assert.match(at(17), /aria-label="Lower the target" disabled>/);
-  assert.match(at(26), /aria-label="Raise the target" disabled>/);
+  assert.match(at(17), /aria-label="Lower the target temperature" disabled>/);
+  assert.match(at(26), /aria-label="Raise the target temperature" disabled>/);
   // a frost or eco target below 17: + goes to 17
-  assert.match(at(8), /aria-label="Raise the target" data-action="thermo-target"[^>]*data-value="17">/);
+  assert.match(at(8), /aria-label="Raise the target temperature" data-action="thermo-target"[^>]*data-value="17">/);
   // off: nothing greyed out; its last target, and a pick switches it back on in Heat
   at(21);
   const off = at(null, "off");
-  assert.match(off, /<button class="gpwr" aria-pressed="false"[^>]*data-action="ac-mode" data-entity="climate\.office_vt" data-value="heat">/);
-  assert.match(off, /data-action="thermo-target" data-entity="climate\.office_vt" data-value="20\.5" data-mode="heat">−[\s\S]*class="val">21\.0 °C</);
+  assert.match(off, /<button class="tk-disc t off" aria-pressed="false"[^>]*data-action="ac-mode" data-entity="climate\.office_vt" data-value="heat">/);
+  assert.match(off, /data-action="thermo-target" data-entity="climate\.office_vt" data-value="20\.5" data-mode="heat">−<\/button><button class="tk-sg" aria-pressed="false"[^>]*>Target 21\.0 °C</);
   // a mode picked: shown at once, sent as its hvac mode
   const calls = [];
   p._hass.callService = async (...args) => calls.push(args);
   at(21);
   p._acSet("climate.office_vt", "mode", "off");
   assert.deepEqual(calls, [["climate", "set_hvac_mode", { entity_id: "climate.office_vt", hvac_mode: "off" }]]);
-  assert.match(p._thermoRow("climate.office_vt"), /<button class="gpwr" aria-pressed="false"/);
+  assert.match(p._thermoRow("climate.office_vt"), /<button class="tk-disc t off" aria-pressed="false"/);
   // a target picked while off: its mode first, then the target
   calls.length = 0;
   const click = (dataset) =>
@@ -213,7 +209,7 @@ test("the room's card in the list: heating, humidity, air quality, the thermosta
     attributes: { hvac_modes: ["off", "heat"], temperature: 21 },
   };
   const html = p._roomCard(ROOM);
-  assert.match(html, /<div class="gctl" data-action="none"><button class="gpwr on" aria-pressed="true" aria-label="Power of Office VT"/);
+  assert.match(html, /<div class="tk-ctl" data-action="none"><button class="tk-disc t" aria-pressed="true" aria-label="Switch off Office VT"/);
   assert.match(html, /data-action="thermo-target" data-entity="climate\.office_vt" data-value="21\.5"/);
 });
 

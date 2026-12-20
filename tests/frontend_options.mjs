@@ -9,7 +9,6 @@ await import("../custom_components/room_climate/frontend/room-climate-panel.js")
 
 function hero(options, fanAttributes) {
   const p = Object.create(Panel.prototype);
-  p._ddOpen = "dev:fan.unit"; // its modes, in the open dropdown
   p._page = { id: "d", name: "unit", model: "ANY", options, controls: { "fan.fan": "fan.unit" } };
   p._pageName = "unit";
   p._data = { devices: [p._page] };
@@ -28,7 +27,7 @@ test("a fan with a Turbo preset (Everest Air) keeps it as a mode", () => {
   const everest = { percentage: 33, percentage_step: 100 / 3, preset_modes: ["Manual", "Auto", "Turbo"] };
   const html = hero({ top_speed_turbo: true }, everest);
   assert.match(html, /aria-label="Speed 3"[^>]*>3</);
-  assert.match(html, /data-args="\{&quot;preset_mode&quot;:&quot;Turbo&quot;\}"><span>Turbo<\/span><span class="hint">top speed</);
+  assert.match(html, /data-args="\{&quot;preset_mode&quot;:&quot;Turbo&quot;\}">Turbo<\/button>/);
 });
 
 test("the room editor names the purifier's top step Turbo with the option", () => {

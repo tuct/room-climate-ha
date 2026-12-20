@@ -767,6 +767,8 @@ class RoomManager:
     def async_notify(self, room_id: str | None = None) -> None:
         """A room (or the list) changed: entities and panels follow."""
         if room_id is not None:
+            # a schedule follows the room's windows and presence
+            self.schedules.sensors_changed(room_id)
             async_dispatcher_send(self.hass, signal_room(room_id))
         for listener in list(self._listeners):
             listener()
@@ -1457,13 +1459,13 @@ class RoomManager:
             if runner is not None
             else idle_humidity(config, humidity)
         )
-        # windows, doors and presence, shown only; an open window detected
-        # (from the temperature, from the CO2) among the windows
+        # windows, doors and presence, shown (and a schedule's conditions);
+        # an open window detected (from the temperature, from the CO2) among the windows
         detect = config.window_detect
         by_temp = runner.window.state if runner is not None and detect.temperature else None
         by_co2 = runner.window_co2.state if runner is not None and detect.co2 else None
-        window = with_detected(window_state(contacts_of(self.hass, config, WINDOW)), by_temp)
-        state["window"] = window_dict(with_detected(window, by_co2, DETECTED_CO2))
+        window, presence = self._window_presence(config, runner)
+        state["window"] = window_dict(window)
         state["window"]["detected"] = (
             {
                 "temperature": detected_dict(by_temp) if by_temp is not None else None,
@@ -1473,16 +1475,46 @@ class RoomManager:
             else None
         )
         state["door"] = window_dict(window_state(contacts_of(self.hass, config, DOOR)))
-        presence = (
-            runner.presence.state
-            if runner is not None
-            else PresenceKeeper().step(contacts_of(self.hass, config, PRESENCE), _now(), 0)
-        )
         state["presence"] = presence_dict(presence)
         # heating, shown only
         state["heating"] = self.heating(config)
         state["schedule"] = self.schedules.status(room_id)
         return state
+
+    @callback
+    def _window_presence(
+        self, config: RoomConfig, runner: RoomRunner | None
+    ) -> tuple[WindowState, PresenceState]:
+        """The room's windows (its own detection among them) and its presence (with its hold)."""
+        detect = config.window_detect
+        by_temp = runner.window.state if runner is not None and detect.temperature else None
+        by_co2 = runner.window_co2.state if runner is not None and detect.co2 else None
+        window = with_detected(window_state(contacts_of(self.hass, config, WINDOW)), by_temp)
+        presence = (
+            runner.presence.state
+            if runner is not None
+            else PresenceKeeper().step(contacts_of(self.hass, config, PRESENCE), _now(), 0)
+        )
+        return with_detected(window, by_co2, DETECTED_CO2), presence
+
+    @callback
+    def schedule_sensors(self, room_id: str) -> dict[str, str | None]:
+        """The room's windows and presence in words, for its schedule's conditions.
+
+        None where it has no such sensor or none reports.
+        """
+        config = self.rooms.get(room_id)
+        if config is None:
+            return {WINDOW: None, PRESENCE: None}
+        window, presence = self._window_presence(config, self._runners.get(room_id))
+        return {
+            WINDOW: None if window.open is None else "open" if window.open else "closed",
+            PRESENCE: None
+            if presence.occupied is None
+            else "occupied"
+            if presence.occupied
+            else "empty",
+        }
 
     @callback
     def has_type(self, room_id: str, kind: str) -> bool:
