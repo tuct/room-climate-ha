@@ -335,7 +335,7 @@ test("the room's strip: paused, a time on another day with its day", () => {
   assert.match(html, />Resume schedule</);
 });
 
-test("the room's page: the schedule strip after the devices", () => {
+test("the room's page: the schedule strip above the history", () => {
   const p = panel();
   p._view = "roomdetail";
   p._detailRoom = () => ROOM;
@@ -343,6 +343,9 @@ test("the room's page: the schedule strip after the devices", () => {
   p._fold = {};
   const html = p._roomDetail();
   assert.match(html, /<section class="card sc-strip" aria-label="Schedule"/);
+  const strip = html.indexOf("sc-strip");
+  const devices = html.indexOf(">Devices<"); // no history without sensors: the devices come after it
+  assert.ok(devices > 0 && strip < devices, `strip ${strip}, devices ${devices}`);
 });
 
 test("the route: /rooms/<id>/schedule, the schedule loaded", async () => {

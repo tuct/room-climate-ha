@@ -3765,7 +3765,7 @@ class RoomClimatePanel extends HTMLElement {
         )
       : "";
     const schedule = this._schedStatusCard(r, { strip: true });
-    return `<div class="gd">${flags}${top}${history}${historyNote}${devices}${schedule}${sensors}</div>`;
+    return `<div class="gd">${flags}${top}${schedule}${history}${historyNote}${devices}${sensors}</div>`;
   }
 
   // --- schedule ---------------------------------------------------------------------

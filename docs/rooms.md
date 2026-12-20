@@ -211,7 +211,7 @@ A new schedule has three slots on each day:
 To turn on the schedule:
 
 1. Open the room's page in the **Room Climate** panel.
-2. Find the **Schedule** card below the devices.
+2. Find the **Schedule** card above the history.
 3. Turn on the **Schedule** switch.
 
 The room applies the current slot immediately. The room's device in Home
