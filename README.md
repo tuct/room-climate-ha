@@ -340,9 +340,8 @@ there too (*Correct the mapping*).
 
 - **More profiles,** one integration at a time: your mapping's *Copy for a
   profile* is a good start for one.
-- **Rooms:** a page in the panel to edit the weekly schedule (the
-  schedule runs from 0.7.0), then rules on the sensors: pause the room on
-  an open window, Quiet while someone is in.
+- **Rooms:** rules on the sensors for the weekly schedule (0.7.0): pause
+  the room on an open window, Quiet while someone is in.
 
 The plan is in [docs/design/devices.md](docs/design/devices.md). Ideas and
 questions go to the

@@ -20,7 +20,7 @@ nothing that was applied before: a change by hand made before it stays.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import logging
@@ -320,9 +320,12 @@ class Schedules:
         """Save a room's schedule; turned on, its current slot is applied at once.
 
         An edit applies the current slot where its settings changed (for a
-        group not overridden).
+        group not overridden). Without `enabled` it stays on or off as it
+        is: the panel's edits never undo its switch.
         """
         self._room(room_id)
+        if isinstance(data, Mapping) and "enabled" not in data:
+            data = {**data, "enabled": self.get(room_id).enabled}
         schedule = parse_schedule(data)
         async with self._lock(room_id):
             old = self.get(room_id)

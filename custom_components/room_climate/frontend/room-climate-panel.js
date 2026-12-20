@@ -46,6 +46,9 @@ const ICONS = {
   close:
     "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z",
   check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  // mdi:pause, mdi:calendar: the schedule
+  pause: "M14,19H18V5H14M6,19H10V5H6V19Z",
+  calendar: "M19,19H5V8H19M16,1V3H8V1H6V3H5C3.89,3 3,3.89 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5C21,3.89 20.1,3 19,3H18V1M17,12H12V17H17V12Z",
   play: "M8,5.14V19.14L19,12.14L8,5.14Z",
   pencil:
     "M20.71,7.04C21.1,6.65 21.1,6 20.71,5.63L18.37,3.29C18,2.9 17.35,2.9 16.96,3.29L15.12,5.12L18.87,8.87M3,17.25V21H6.75L17.81,9.93L14.06,6.18L3,17.25Z",
@@ -432,7 +435,7 @@ const ROOM_DEFAULTS = {
   thermostat: null,
   ac_units: [],
 };
-const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail"]);
+const ROOM_VIEWS = new Set(["rooms", "room", "roomdetail", "schedule"]);
 // the room's level: what its purifiers do, 1 (lowest) to 4 (the profile's top)
 const ROOM_LEVELS = [1, 2, 3, 4];
 const MAX_LEVEL = 4;
@@ -742,6 +745,72 @@ const icon = (name) =>
 const topTurbo = (device, fan) =>
   Boolean(device?.options?.top_speed_turbo) && !(fan?.attributes?.preset_modes || []).includes("Turbo");
 
+// --- schedules: a room's week, edited on its Schedule page -----------------------
+
+const SCHED_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const SCHED_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const SCHED_DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// a colour per setting (same settings, same colour), across the week
+const SCHED_COLORS = ["#5c6bc0", "#009ac7", "#8d6e63", "#8e5bb5", "#2e8b57", "#d84315", "#2a7fb8", "#26a69a"];
+const SCHED_OVERRIDE_MIN = [15, 30, 45, 60, 90, 120, 180, 240];
+const SCHED_TARGET = [30, 70];
+const SCHED_SAVE_MS = 600; // a run of clicks is saved once
+const schedTime = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const schedMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const schedDefaultDay = () => [
+  { id: "s1", start: 0, end: 360, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 } },
+  { id: "s2", start: 360, end: 1140, purifiers: { mode: "auto", profile: "normal" }, humidifiers: { mode: "auto", target: 45 } },
+  { id: "s3", start: 1140, end: 1440, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 } },
+];
+// a schedule as the backend sends it (days by name, HH:MM) and as edited (days 0-6, minutes)
+const schedFromApi = (s) => ({
+  enabled: Boolean(s.enabled),
+  override: { kind: s.override?.kind || "next_slot", minutes: s.override?.minutes || 60 },
+  days: SCHED_DAYS.map((d) =>
+    (s.days?.[d] || []).map((x) => ({
+      id: x.id,
+      start: schedMin(x.start),
+      end: schedMin(x.end),
+      purifiers: { ...x.purifiers },
+      humidifiers: { ...x.humidifiers },
+    })),
+  ),
+});
+// the slots and how long a change on the room lasts: on or off is the switch's
+// (schedule/enable), so an edit never undoes the switch
+const schedToApi = (s) => ({
+  override: { ...s.override },
+  days: Object.fromEntries(
+    SCHED_DAYS.map((d, i) => [
+      d,
+      s.days[i].map((x) => ({
+        id: x.id,
+        start: schedTime(x.start),
+        end: schedTime(x.end),
+        purifiers: x.purifiers,
+        humidifiers: x.humidifiers,
+      })),
+    ]),
+  ),
+});
+// a group's setting in words
+const schedWords = (group, g) =>
+  !g
+    ? "—"
+    : g.mode === "off"
+      ? "Off"
+      : g.mode === "manual"
+        ? `Manual · ${g.level}`
+        : group === "purifiers"
+          ? `Auto · ${cap(g.profile || "normal")}`
+          : `Auto · ${g.target} %`;
+const schedKey = (x) => JSON.stringify([x.purifiers, x.humidifiers]);
+// a button of the schedule: data-action="sc", its op and values
+const schedOp = (op, values = {}) =>
+  `data-action="sc" data-op="${op}"${Object.entries(values)
+    .map(([k, v]) => ` data-${k}="${esc(v)}"`)
+    .join("")}`;
+
 class RoomClimatePanel extends HTMLElement {
   constructor() {
     super();
@@ -753,7 +822,7 @@ class RoomClimatePanel extends HTMLElement {
     this._deferred = false;
     // device page (route /room-climate/device/<name>): which entity is which setting
     this._route = null;
-    this._view = "rooms"; // rooms, roomdetail, room (the editor), overview or device
+    this._view = "rooms"; // rooms, roomdetail, schedule, room (the editor), overview or device
     this._pageName = null;
     this._page = null; // the open device, from room_climate/devices
     this._pageError = null;
@@ -773,6 +842,10 @@ class RoomClimatePanel extends HTMLElement {
     this._roomsSubscribing = false;
     this._roomKey = null; // the editor's room id, "new" or "new/<area_id>"
     this._detailId = null; // the room page's room id
+    this._schedId = null; // the Schedule page's room id
+    // the Schedule page: {roomId, draft, status, sel (day 0-6), copyOpen, copyTo, saving} or {error}
+    this._sched = null;
+    this._schedTimer = null;
     // the editor: {draft, addOpen ("sensor", "onoff"), saving, preview, previewError, previewSeq, suggested}
     this._edit = null;
     // a custom section being edited: {device, id (null: new), title, rows, error, saving}
@@ -892,6 +965,7 @@ class RoomClimatePanel extends HTMLElement {
     // a mapping page opened before Home Assistant was there: load it now
     if (first && this._view === "mapedit" && !this._map) this._loadMap();
     if (first && this._view === "mappings") this._loadMappings();
+    if (first && this._view === "schedule") this._loadSchedule();
     if (
       (this._page || this._view === "roomdetail") &&
       this._history &&
@@ -904,7 +978,7 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   // Routes under the panel: "" the rooms (the start page), "/rooms/<id>" a
-  // room's page, "/rooms/<id>/edit" and "/rooms/new[/<area_id>]" the editor,
+  // room's page, "/rooms/<id>/schedule" its schedule, "/rooms/<id>/edit" and "/rooms/new[/<area_id>]" the editor,
   // "/devices" the device overview, "/mappings" the profiles and the mapped
   // and unmapped devices ("/devices/add" before), "/devices/map/<device id>"
   // the mapping editor and "/device/<name>" a
@@ -915,6 +989,7 @@ class RoomClimatePanel extends HTMLElement {
     let name = null;
     let roomKey = null;
     let detailId = null;
+    let schedId = null;
     if (parts[0] === "groups") {
       // an old link or bookmark: the same place under /rooms
       parts[0] = "rooms";
@@ -937,8 +1012,15 @@ class RoomClimatePanel extends HTMLElement {
       const rest = parts[0] === "rooms" ? parts.slice(1) : [];
       if (rest[0] === "new") roomKey = rest.join("/");
       else if (rest[1] === "edit") roomKey = rest[0];
+      else if (rest[1] === "schedule") schedId = rest[0];
       else if (rest[0]) detailId = rest[0];
-      this._view = roomKey ? "room" : detailId ? "roomdetail" : "rooms";
+      this._view = roomKey ? "room" : schedId ? "schedule" : detailId ? "roomdetail" : "rooms";
+    }
+    if (schedId !== this._schedId) {
+      this._schedId = schedId;
+      clearTimeout(this._schedTimer);
+      this._sched = null;
+      if (schedId) this._loadSchedule();
     }
     if (roomKey !== this._roomKey) {
       this._roomKey = roomKey;
@@ -1138,6 +1220,9 @@ class RoomClimatePanel extends HTMLElement {
       }
       case "room-set":
         await this._setRoom(target.dataset.id, JSON.parse(target.dataset.set));
+        break;
+      case "sc":
+        await this._schedOp(target.dataset);
         break;
       case "thermo-target":
         // a target picked while off: back on in its last mode first
@@ -1819,6 +1904,8 @@ class RoomClimatePanel extends HTMLElement {
     const onRooms = this._view === "rooms";
     const onEditor = this._view === "room";
     const onDetail = this._view === "roomdetail";
+    const onSched = this._view === "schedule";
+    const schedRoom = onSched ? (this._rooms?.rooms || []).find((x) => x.id === this._schedId) || null : null;
     const detail = onDetail ? this._detailRoom() : null;
     const pageTitle =
       this._page?.title || this._device(this._pageName)?.title || this._pageName || "";
@@ -1827,7 +1914,7 @@ class RoomClimatePanel extends HTMLElement {
     const onMap = this._view === "mapedit";
     const attention = this._mapAttention();
     const tabs =
-      onPage || onEditor || onDetail || onMap
+      onPage || onEditor || onDetail || onMap || onSched
         ? ""
         : `<div class="tabs" role="tablist">
           <button class="tab${onRooms ? " on" : ""}" role="tab" aria-selected="${onRooms}" data-action="navigate" data-path="${esc(this._roomsPath())}">Rooms</button>
@@ -1849,19 +1936,23 @@ class RoomClimatePanel extends HTMLElement {
             ? this._roomEditor()
             : onDetail
               ? this._roomDetail()
-              : this._overview();
+              : onSched
+                ? this._schedulePage()
+                : this._overview();
     const draft = onEditor ? this._edit?.draft : null;
     const invalid = !draft || !this._draftName() || Boolean(this._thresholdError()) || this._edit.saving;
-    const detailCount = detail
+    const counted = detail || schedRoom;
+    const detailCount = counted
       ? [
-          detail.purifiers.length ? `${detail.purifiers.length} purifier${detail.purifiers.length > 1 ? "s" : ""}` : "",
-          (detail.humidifiers || []).length
-            ? `${detail.humidifiers.length} humidifier${detail.humidifiers.length > 1 ? "s" : ""}`
+          counted.purifiers.length ? `${counted.purifiers.length} purifier${counted.purifiers.length > 1 ? "s" : ""}` : "",
+          (counted.humidifiers || []).length
+            ? `${counted.humidifiers.length} humidifier${counted.humidifiers.length > 1 ? "s" : ""}`
             : "",
         ]
           .filter(Boolean)
           .join(" · ")
       : "";
+    const schedOn = schedRoom ? this._schedOn(schedRoom) : false;
     // the theme's light or dark mode: a few colours of our own follow it
     this.toggleAttribute("dark", Boolean(this._hass?.themes?.darkMode));
     const haDevice = onPage && this._page?.id ? `/config/devices/device/${this._page.id}` : null;
@@ -1880,6 +1971,8 @@ class RoomClimatePanel extends HTMLElement {
               ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._mappingsPath)}" aria-label="All mappings" title="All mappings">${icon("back")}</button>`
             : onEditor && draft?.id
               ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath(encodeURIComponent(draft.id)))}" aria-label="Back to the room" title="Back to the room">${icon("back")}</button>`
+              : onSched
+                ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath(encodeURIComponent(this._schedId)))}" aria-label="Back to the room" title="Back to the room">${icon("back")}</button>`
               : onEditor || onDetail
                 ? `<button class="icon-btn back" data-action="navigate" data-path="${esc(this._roomsPath())}" aria-label="All rooms" title="All rooms">${icon("back")}</button>`
                 : ""
@@ -1893,8 +1986,18 @@ class RoomClimatePanel extends HTMLElement {
               ? `${esc(this._draftName() || (draft?.id ? "Room" : "New room"))}<div class="subtitle">Room</div>`
               : detail
                 ? `${esc(detail.name)}<div class="subtitle">Room${detailCount ? ` · ${esc(detailCount)}` : ""}</div>`
-                : "Room Climate"
+                : onSched
+                  ? `Schedule<div class="subtitle">${esc(schedRoom?.name || "Room")}${detailCount ? ` · ${esc(detailCount)}` : ""}</div>`
+                  : "Room Climate"
         }</div>
+        ${
+          onSched && this._sched?.draft
+            ? `<label class="sc-en tb-switch">${schedOn ? "On" : "Off"} <button class="switch${schedOn ? " on" : ""}" role="switch" aria-checked="${schedOn}" aria-label="Schedule on" ${schedOp(
+                "enable",
+                { room: this._schedId, value: String(!schedOn) },
+              )}><span></span></button></label>`
+            : ""
+        }
         ${
           detail
             ? `<button class="tb-btn" data-action="navigate" data-path="${esc(
@@ -3661,7 +3764,507 @@ class RoomClimatePanel extends HTMLElement {
           { start: false },
         )
       : "";
-    return `<div class="gd">${flags}${top}${history}${historyNote}${devices}${sensors}</div>`;
+    const schedule = this._schedStatusCard(r, { strip: true });
+    return `<div class="gd">${flags}${top}${history}${historyNote}${devices}${schedule}${sensors}</div>`;
+  }
+
+  // --- schedule ---------------------------------------------------------------------
+
+  // now in Home Assistant's time zone: the day (0 Monday), the minute and the date
+  _haNow() {
+    const opts = {
+      weekday: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    };
+    let parts;
+    try {
+      parts = new Intl.DateTimeFormat("en-GB", { ...opts, timeZone: this._hass?.config?.time_zone || undefined }).formatToParts(
+        new Date(),
+      );
+    } catch {
+      parts = new Intl.DateTimeFormat("en-GB", opts).formatToParts(new Date());
+    }
+    const get = (type) => parts.find((p) => p.type === type)?.value || "";
+    return {
+      day: SCHED_DAY_SHORT.indexOf(get("weekday")),
+      minute: Number(get("hour")) * 60 + Number(get("minute")),
+      date: `${get("year")}-${get("month")}-${get("day")}`,
+    };
+  }
+
+  // a time the backend sends (local ISO text): HH:MM, with its day when not today
+  _schedWhen(iso) {
+    if (!iso) return "";
+    const date = iso.slice(0, 10);
+    if (date === this._haNow().date) return iso.slice(11, 16);
+    const day = (new Date(`${date}T12:00:00Z`).getUTCDay() + 6) % 7;
+    return `${SCHED_DAY_SHORT[day]} ${iso.slice(11, 16)}`;
+  }
+
+  // the schedule on: the room's live state, else as loaded
+  _schedOn(r) {
+    const live = r.state?.schedule;
+    if (live) return live.state !== "off";
+    return Boolean(this._sched?.roomId === r.id && this._sched.draft?.enabled);
+  }
+
+  _schedPath(roomId) {
+    return this._roomsPath(`${encodeURIComponent(roomId)}/schedule`);
+  }
+
+  async _loadSchedule(force = false) {
+    const id = this._schedId;
+    if (!id || !this._hass || (!force && this._sched?.roomId === id)) return;
+    if (!force) this._sched = { roomId: id, loading: true };
+    try {
+      const res = await this._hass.callWS({ type: "room_climate/schedule/get", room_id: id });
+      if (this._schedId !== id) return;
+      const sel = this._sched?.sel ?? Math.max(this._haNow().day, 0);
+      this._sched = { roomId: id, draft: schedFromApi(res.schedule), status: res.status, sel, copyOpen: false, copyTo: [] };
+    } catch (err) {
+      this._sched = { roomId: id, error: err.message || String(err) };
+    }
+    this._render();
+  }
+
+  // an edit: shown now, saved a moment later (one save for a run of clicks)
+  _schedChanged() {
+    clearTimeout(this._schedTimer);
+    this._render();
+    this._schedTimer = setTimeout(() => this._saveSchedule(), SCHED_SAVE_MS);
+  }
+
+  async _saveSchedule() {
+    const sc = this._sched;
+    if (!sc?.draft) return;
+    if (sc.saving) {
+      sc.again = true;
+      return;
+    }
+    sc.saving = true;
+    try {
+      const res = await this._hass.callWS({
+        type: "room_climate/schedule/set",
+        room_id: sc.roomId,
+        schedule: schedToApi(sc.draft),
+      });
+      sc.status = res.status;
+    } catch (err) {
+      sc.saving = false;
+      this._toast(`Schedule not saved: ${err.message || err}`);
+      await this._loadSchedule(true);
+      return;
+    }
+    sc.saving = false;
+    if (sc.again) {
+      sc.again = false;
+      await this._saveSchedule();
+      return;
+    }
+    this._render();
+  }
+
+  async _schedEnable(roomId, enabled) {
+    try {
+      const res = await this._hass.callWS({ type: "room_climate/schedule/enable", room_id: roomId, enabled });
+      if (this._sched?.roomId === roomId && this._sched.draft) {
+        this._sched.draft.enabled = res.schedule.enabled;
+        this._sched.status = res.status;
+      }
+    } catch (err) {
+      this._toast(`Schedule: ${err.message || err}`);
+    }
+    this._render();
+  }
+
+  async _schedService(service, data) {
+    try {
+      await this._hass.callService("room_climate", service, data);
+    } catch (err) {
+      this._toast(`Schedule: ${err.message || err}`);
+    }
+  }
+
+  _schedNewId(day) {
+    const ids = new Set(day.map((x) => x.id));
+    let n = 1;
+    while (ids.has(`s${n}`)) n += 1;
+    return `s${n}`;
+  }
+
+  // a click on the schedule page or the room's strip (data-action="sc")
+  async _schedOp(d) {
+    const { op } = d;
+    if (op === "enable") return this._schedEnable(d.room, d.value === "true");
+    if (op === "pause") return this._schedService("schedule_pause", { room: d.room, until_next_slot: true });
+    if (op === "resume")
+      return this._schedService("schedule_resume", {
+        room: d.room,
+        ...(d.group ? { group: d.group } : {}),
+        ...(d.devices ? { devices: true } : {}),
+      });
+    if (op === "reload") return this._loadSchedule(true);
+    const sc = this._sched;
+    if (!sc?.draft) return;
+    const days = sc.draft.days;
+    const day = days[sc.sel];
+    const k = Number(d.k);
+    switch (op) {
+      case "day":
+        sc.sel = Number(d.day);
+        sc.copyOpen = false;
+        sc.copyTo = [];
+        return this._render();
+      case "copy-open":
+        sc.copyOpen = !sc.copyOpen;
+        sc.copyTo = [];
+        return this._render();
+      case "copy-pick": {
+        const i = Number(d.day);
+        sc.copyTo = sc.copyTo.includes(i) ? sc.copyTo.filter((j) => j !== i) : [...sc.copyTo, i];
+        return this._render();
+      }
+      case "copy-set":
+        sc.copyTo = JSON.parse(d.days).filter((i) => i !== sc.sel);
+        return this._render();
+      case "copy":
+        if (!sc.copyTo.length) return;
+        for (const i of sc.copyTo) days[i] = JSON.parse(JSON.stringify(day));
+        sc.copyOpen = false;
+        sc.copyTo = [];
+        break;
+      case "override":
+        sc.draft.override.kind = d.value;
+        break;
+      case "override-min": {
+        const list = SCHED_OVERRIDE_MIN;
+        const at = list.indexOf(sc.draft.override.minutes);
+        sc.draft.override.minutes = list[Math.max(0, Math.min(list.length - 1, (at < 0 ? 3 : at) + Number(d.by)))];
+        break;
+      }
+      case "edge": {
+        // the time between slot k and the next one: k's end, the next one's start
+        const v = day[k].end + Number(d.by);
+        if (k + 1 >= day.length || v < day[k].start + 30 || v > day[k + 1].end - 30) return;
+        day[k].end = v;
+        day[k + 1].start = v;
+        break;
+      }
+      case "add": {
+        // the longest slot, cut in half (on the half hour)
+        let at = 0;
+        day.forEach((x, i) => {
+          if (x.end - x.start > day[at].end - day[at].start) at = i;
+        });
+        const x = day[at];
+        if (x.end - x.start < 60) return;
+        const middle = x.start + Math.floor((x.end - x.start) / 60) * 30;
+        day.splice(at + 1, 0, { ...JSON.parse(JSON.stringify(x)), id: this._schedNewId(day), start: middle });
+        x.end = middle;
+        break;
+      }
+      case "remove":
+        // its time goes to the slot before it (the first one's to the next)
+        if (day.length < 2) return;
+        if (k > 0) day[k - 1].end = day[k].end;
+        else day[1].start = 0;
+        day.splice(k, 1);
+        break;
+      case "mode": {
+        const g = day[k][d.group];
+        const mode = d.value;
+        if (g.mode === mode) return;
+        day[k][d.group] =
+          mode === "off"
+            ? { mode }
+            : mode === "manual"
+              ? { mode, level: 2 }
+              : d.group === "purifiers"
+                ? { mode, profile: "normal" }
+                : { mode, target: 45 };
+        break;
+      }
+      case "level":
+        day[k][d.group] = { mode: "manual", level: Number(d.value) };
+        break;
+      case "profile":
+        day[k].purifiers = { mode: "auto", profile: d.value };
+        break;
+      case "target": {
+        const [low, high] = SCHED_TARGET;
+        const t = Math.max(low, Math.min(high, (day[k].humidifiers.target || 45) + Number(d.by)));
+        day[k].humidifiers = { mode: "auto", target: t };
+        break;
+      }
+      case "reset":
+        days[sc.sel] = schedDefaultDay();
+        break;
+      default:
+        return;
+    }
+    this._schedChanged();
+  }
+
+  // devices left alone after a change on the device: [names]
+  _schedHeld(r) {
+    const st = r.state || {};
+    return [
+      ...(st.members || []).filter((m) => m.paused_until).map((m) => this._purifier(m.entity_id)?.title || this._friendly(m.entity_id)),
+      ...(st.humidity?.units || [])
+        .filter((u) => u.paused_until)
+        .map((u) => this._humidifierInfo(u.entity_id)?.title || this._friendly(u.entity_id)),
+    ];
+  }
+
+  // what the schedule does now: a badge, its lines and buttons. On the room
+  // page (`strip`) with its switch and a link to the Schedule page.
+  _schedStatusCard(r, { strip = false } = {}) {
+    const live = r.state?.schedule || (this._sched?.roomId === r.id ? this._sched.status : null) || { state: "off" };
+    const room = esc(r.id);
+    const groups = [
+      ["purifiers", "Purifiers", r.purifiers.length],
+      ["humidifiers", "Humidifiers", (r.humidifiers || []).length],
+    ].filter(([, , n]) => n);
+    const shown = groups.length ? groups : [["purifiers", "Purifiers", 0]];
+    const held = this._schedHeld(r);
+    let pill;
+    let line;
+    let rows = [];
+    let buttons = "";
+    if (live.state === "off") {
+      pill = `<span class="pill sc-badge"><i></i>Off</span>`;
+      line = "Schedule off";
+      rows = [`<span class="hint">The room keeps its settings. Turn the schedule on to follow the week.</span>`];
+    } else if (live.state === "paused") {
+      pill = `<span class="pill sc-badge"><i></i>Paused</span>`;
+      line = live.paused_until ? `Paused until ${this._schedWhen(live.paused_until)}` : "Paused until you resume";
+      rows = [`<span class="hint">The schedule applies nothing. Resume applies the current slot.</span>`];
+      buttons = `<button class="btn primary" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`;
+    } else {
+      const over = live.state === "overridden";
+      pill = over
+        ? `<span class="pill sc-badge ovr"><i></i>Set on room</span>`
+        : `<span class="pill sc-badge fol"><i></i>Following</span>`;
+      line = shown.map(([g, label]) => `${label} ${schedWords(g, live[g]?.setting)}`).join(" · ");
+      rows = shown.map(([g, label]) => {
+        const x = live[g] || {};
+        if (x.overridden)
+          return `<span class="sc-grp"><b>${esc(label)}</b> set on the room · back to the schedule ${
+            x.override_until ? `at ${esc(this._schedWhen(x.override_until))}` : "when you resume"
+          } <button class="sc-link" ${schedOp("resume", { room: r.id, group: g })}>End now</button></span>`;
+        return `<span class="sc-grp hint">${esc(label)}: ${
+          x.next ? `${esc(schedWords(g, x.next))} at ${esc(this._schedWhen(x.next_start))}` : "the same all week"
+        }</span>`;
+      });
+      buttons = over
+        ? `<button class="btn primary" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`
+        : `<button class="btn icon-text" ${schedOp("pause", { room: r.id })} title="Pause until the next slot with other settings">${icon(
+            "pause",
+          )}Pause</button>`;
+    }
+    if (held.length)
+      rows.push(
+        `<span class="sc-grp"><b>${held.length} device${held.length > 1 ? "s" : ""}</b> set on the device: ${esc(held.join(", "))}</span>`,
+      );
+    if (held.length)
+      buttons += `<button class="btn" ${schedOp("resume", { room: r.id, devices: "1" })} title="Set the devices changed by hand again">${
+        live.state === "off" ? "Take back devices" : "Resume all"
+      }</button>`;
+    const on = live.state !== "off";
+    const toggle = strip
+      ? `<label class="sc-en">Schedule <button class="switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Schedule" ${schedOp(
+          "enable",
+          { room: r.id, value: String(!on) },
+        )}><span></span></button></label><button class="btn icon-text" data-action="navigate" data-path="${esc(
+          this._schedPath(r.id),
+        )}">${icon("calendar")}Edit schedule</button>`
+      : "";
+    return `<section class="card sc-strip" aria-label="Schedule" data-room="${room}">
+      ${pill}
+      <div class="sc-text"><div class="sc-line">${esc(line)}</div>${rows.join("")}</div>
+      <div class="sc-actions">${buttons}${toggle}</div>
+    </section>`;
+  }
+
+  _schedulePage() {
+    const status = this._roomsStatus();
+    if (status) return status;
+    const r = (this._rooms?.rooms || []).find((x) => x.id === this._schedId);
+    if (!r)
+      return `<div class="card empty"><p>This room no longer exists.</p>
+        <button class="btn" data-action="navigate" data-path="${esc(this._roomsPath())}">All rooms</button></div>`;
+    const sc = this._sched;
+    if (!sc || sc.roomId !== r.id || sc.loading) {
+      if (!sc || sc.roomId !== r.id) Promise.resolve().then(() => this._loadSchedule());
+      return `<div class="card empty"><p class="muted">Loading the schedule…</p></div>`;
+    }
+    if (sc.error)
+      return `<div class="card empty"><p class="bad">${esc(sc.error)}</p>
+        <button class="btn" ${schedOp("reload")}>Try again</button></div>`;
+    const s = sc.draft;
+    const enabled = this._schedOn(r);
+    const now = this._haNow();
+    const keys = [];
+    for (const day of s.days) for (const x of day) if (!keys.includes(schedKey(x))) keys.push(schedKey(x));
+    const colorOf = (x) => SCHED_COLORS[keys.indexOf(schedKey(x)) % SCHED_COLORS.length];
+    const both = (x) => `Purifiers ${schedWords("purifiers", x.purifiers)} · Humidifiers ${schedWords("humidifiers", x.humidifiers)}`;
+    const span = (x) => `${schedTime(x.start)}–${schedTime(x.end)}`;
+
+    // how long a change on the room holds
+    const ov = s.override;
+    const ovMin = ov.minutes < 60 ? `${ov.minutes} min` : `${formatNumber(ov.minutes / 60)} h`;
+    const overrideCard = `<section class="card sc-card" aria-labelledby="sc-ov-h"><div class="sc-row">
+      <div class="sc-grow"><h2 id="sc-ov-h">A change on the room</h2>
+        <div class="hint">Set on the room page, a card, the room's fan or an automation. The schedule leaves that group alone, then takes over again.</div></div>
+      <div class="segs" role="group" aria-label="A change on the room lasts">${[
+        ["next_slot", "Until the next slot"],
+        ["minutes", "For a time"],
+      ]
+        .map(
+          ([v, label]) =>
+            `<button class="seg sm${ov.kind === v ? " on" : ""}" aria-pressed="${ov.kind === v}" ${schedOp("override", { value: v })}>${label}</button>`,
+        )
+        .join("")}</div>
+      ${
+        ov.kind === "minutes"
+          ? `<span class="stepper"><button class="step" aria-label="Shorter" ${schedOp("override-min", { by: -1 })}>−</button><span class="val">${esc(
+              ovMin,
+            )}</span><button class="step" aria-label="Longer" ${schedOp("override-min", { by: 1 })}>+</button></span>`
+          : ""
+      }
+    </div></section>`;
+
+    // the week: a bar per day, coloured by settings
+    const week = s.days
+      .map((day, i) => {
+        const segs = day
+          .map((x) => {
+            const len = x.end - x.start;
+            return `<span class="sc-wseg${len < 360 ? " short" : ""}" style="flex: 0 0 ${(len / 14.4).toFixed(3)}%; background: ${colorOf(x)}" title="${esc(
+              `${span(x)} · ${both(x)}`,
+            )}">${len >= 120 ? schedTime(x.start) : ""}</span>`;
+          })
+          .join("");
+        const marker = i === now.day ? `<span class="sc-now" style="left: ${(now.minute / 14.4).toFixed(2)}%"></span>` : "";
+        const sel = i === sc.sel;
+        return `<button class="sc-wrow${sel ? " on" : ""}" aria-pressed="${sel}" aria-label="${SCHED_DAY_NAMES[i]}, ${day.length} slots" ${schedOp(
+          "day",
+          { day: i },
+        )}><span class="sc-wday">${SCHED_DAY_SHORT[i]}</span><span class="sc-wbar${enabled ? "" : " off"}">${segs}${marker}</span><span class="sc-wcnt">${day.length}</span></button>`;
+      })
+      .join("");
+    const legend = keys
+      .map((key, i) => {
+        const [p, h] = JSON.parse(key);
+        return `<span><i style="background: ${SCHED_COLORS[i % SCHED_COLORS.length]}"></i>${esc(
+          both({ purifiers: p, humidifiers: h }),
+        )}</span>`;
+      })
+      .join("");
+    const weekCard = `<section class="card sc-card" aria-labelledby="sc-wk-h">
+      <div class="sc-row"><h2 id="sc-wk-h">Week</h2><span class="hint">Same colour, same settings · select a day to edit it</span></div>
+      <div class="sc-ticks" aria-hidden="true"><span></span><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><span></span></div>
+      ${week}
+      <div class="sc-legend">${legend}</div>
+    </section>`;
+
+    // the selected day: its slots as cards
+    const day = s.days[sc.sel];
+    const copy = sc.copyOpen
+      ? `<div class="sc-copy">
+          <div class="sc-row"><b>Copy ${SCHED_DAY_SHORT[sc.sel]} to</b>${SCHED_DAY_SHORT.map((label, i) => {
+            const src = i === sc.sel;
+            const on = sc.copyTo.includes(i);
+            return `<button class="sc-dchip${on ? " on" : ""}" aria-pressed="${on}" ${src ? "disabled" : ""} ${schedOp("copy-pick", {
+              day: i,
+            })}>${label}</button>`;
+          }).join("")}</div>
+          <div class="sc-row">
+            <button class="sc-link" ${schedOp("copy-set", { days: "[0,1,2,3,4]" })}>Weekdays</button>
+            <button class="sc-link" ${schedOp("copy-set", { days: "[5,6]" })}>Weekend</button>
+            <button class="sc-link" ${schedOp("copy-set", { days: "[0,1,2,3,4,5,6]" })}>All days</button>
+            <button class="sc-link" ${schedOp("copy-set", { days: "[]" })}>None</button>
+            <span class="hint sc-grow">${sc.copyTo.length ? "Replaces the slots of those days" : "Select one or more days"}</span>
+            <button class="btn" ${schedOp("copy-open")}>Cancel</button>
+            <button class="btn primary" ${sc.copyTo.length ? "" : "disabled"} ${schedOp("copy")}>${
+              sc.copyTo.length ? `Copy to ${sc.copyTo.length} day${sc.copyTo.length > 1 ? "s" : ""}` : "Copy"
+            }</button>
+          </div>
+        </div>`
+      : "";
+    const segs = (k, group, op, options, current, label) =>
+      `<div class="segs" role="group" aria-label="${esc(label)}">${options
+        .map(
+          ([v, text]) =>
+            `<button class="seg sm${v === current ? " on" : ""}" aria-pressed="${v === current}" ${schedOp(op, {
+              k,
+              group,
+              value: v,
+            })}>${esc(text)}</button>`,
+        )
+        .join("")}</div>`;
+    const groupCtl = (k, group, g) => {
+      const label = group === "purifiers" ? "Purifiers" : "Humidifiers";
+      const mode = segs(k, group, "mode", [["off", "Off"], ["manual", "Manual"], ["auto", "Auto"]], g.mode, `${label} mode`);
+      const more =
+        g.mode === "manual"
+          ? segs(k, group, "level", [1, 2, 3, 4].map((n) => [String(n), String(n)]), String(g.level), `${label} level`)
+          : g.mode === "auto" && group === "purifiers"
+            ? segs(k, group, "profile", [["quiet", "Quiet"], ["normal", "Normal"], ["fast", "Fast"]], g.profile, "Purifiers profile")
+            : g.mode === "auto"
+              ? `<span class="stepper"><button class="step" aria-label="Lower the target humidity" ${
+                  g.target <= SCHED_TARGET[0] ? "disabled" : ""
+                } ${schedOp("target", { k, by: -5 })}>−</button><span class="val">${g.target} %</span><button class="step" aria-label="Raise the target humidity" ${
+                  g.target >= SCHED_TARGET[1] ? "disabled" : ""
+                } ${schedOp("target", { k, by: 5 })}>+</button></span>`
+              : "";
+      return `<div class="sc-part"><span class="sc-ph">${label}</span><div class="sc-ctl">${mode}${more}</div></div>`;
+    };
+    const slots = day
+      .map((x, k) => {
+        const last = k === day.length - 1;
+        const isNow = sc.sel === now.day && x.start <= now.minute && now.minute < x.end;
+        const time = (edge, value, label) =>
+          edge < 0 || edge >= day.length - 1
+            ? `<b>${schedTime(value)}</b>`
+            : `<button class="step" aria-label="${label} 30 minutes earlier" ${schedOp("edge", { k: edge, by: -30 })}>−</button><b>${schedTime(
+                value,
+              )}</b><button class="step" aria-label="${label} 30 minutes later" ${schedOp("edge", { k: edge, by: 30 })}>+</button>`;
+        return `<article class="card sc-slot${day.length > 1 ? " del" : ""}" style="--c: ${colorOf(x)}" aria-label="Slot ${span(x)}">
+          <div class="sc-sh">
+            <div class="sc-st"><div class="sc-tt"><b>${span(x)}</b>${
+              isNow ? `<span class="pill act"><i></i>Now</span>` : ""
+            }</div><span class="hint">${esc(both(x))}</span></div>
+            <div class="sc-times"><span>Start</span>${time(k - 1, x.start, "Start")}<span>End</span>${time(last ? -1 : k, x.end, "End")}${
+              day.length > 1
+                ? `<button class="sc-del" aria-label="Delete the slot ${span(x)}" title="Delete the slot" ${schedOp("remove", { k })}>${icon(
+                    "delete",
+                  )}</button>`
+                : ""
+            }</div>
+          </div>
+          <div class="sc-groups">${groupCtl(k, "purifiers", x.purifiers)}${groupCtl(k, "humidifiers", x.humidifiers)}</div>
+        </article>`;
+      })
+      .join("");
+    const canAdd = day.some((x) => x.end - x.start >= 60);
+    const dayCard = `<section class="card sc-card" aria-labelledby="sc-day-h">
+      <div class="sc-row"><h2 id="sc-day-h">${SCHED_DAY_NAMES[sc.sel]}</h2><span class="hint sc-grow">${day.length} slot${
+        day.length > 1 ? "s" : ""
+      } · 00:00–24:00${sc.saving ? " · saving…" : ""}</span>
+        <button class="btn" ${schedOp("reset")}>Reset to default</button>
+        <button class="btn icon-text" aria-expanded="${Boolean(sc.copyOpen)}" ${schedOp("copy-open")}>${icon("copy")}Copy this day</button>
+      </div>
+      ${copy}
+      <div class="sc-slots">${slots}</div>
+      <button class="sc-add" ${canAdd ? "" : "disabled"} ${schedOp("add")}>${icon("plus")}Add a slot <span class="hint">cuts the longest slot in half</span></button>
+    </section>`;
+    return `<div class="gd sc">${this._schedStatusCard(r)}${overrideCard}${weekCard}${dayCard}</div>`;
   }
 
   // --- room editor -------------------------------------------------------------------
@@ -8383,6 +8986,87 @@ details.section[open] > summary { padding-bottom: 8px; }
 /* a line swatch as its line is drawn: after each colour's own rule */
 .sw.sw.solid { border-top-style: solid; }
 .sw.sw.dashed { border-top-style: dashed; }
+/* the schedule: the room page's strip and the Schedule page */
+.tb-switch { margin-right: 8px; }
+/* on the coloured toolbar: a light track */
+.toolbar .switch { background: rgba(255, 255, 255, 0.3); }
+.toolbar .switch.on { background: rgba(255, 255, 255, 0.9); }
+.toolbar .switch.on span { background: var(--primary-color); }
+.sc-tt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.sc-tt .pill { height: 22px; }
+.sc-strip { padding: 14px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.sc-text { display: flex; flex-direction: column; gap: 3px; flex: 1 1 280px; min-width: 0; }
+.sc-line { font-size: 15px; font-weight: 500; }
+.sc-grp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; }
+.sc-grp b { font-weight: 500; }
+.sc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.sc-actions svg { width: 18px; height: 18px; fill: currentColor; }
+.sc-en { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.sc-link { border: 0; background: transparent; color: var(--lv-accent-text); font: inherit; font-size: 12px; font-weight: 500;
+  cursor: pointer; padding: 2px 4px; text-decoration: underline; }
+.sc-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.sc-card h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.sc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.sc-row .hint { margin: 0; }
+.sc-row svg { width: 18px; height: 18px; fill: currentColor; }
+.sc-grow { flex: 1 1 240px; min-width: 0; }
+.sc-ticks, .sc-wrow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 24px; gap: 10px; align-items: center; }
+.sc-ticks { padding: 0 6px; }
+.sc-ticks > div { display: flex; justify-content: space-between; font-size: 10px; color: var(--secondary-text-color);
+  font-variant-numeric: tabular-nums; }
+.sc-wrow { padding: 4px 6px; border-radius: 10px; border: 0; background: transparent; width: 100%; font: inherit;
+  color: inherit; text-align: left; cursor: pointer; }
+.sc-wrow:hover { background: rgba(127, 127, 127, 0.08); }
+.sc-wrow.on { background: color-mix(in srgb, var(--primary-color) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--primary-color); }
+.sc-wday { font-size: 13px; font-weight: 500; }
+.sc-wbar { position: relative; display: flex; height: 28px; border-radius: 7px; overflow: hidden; background: var(--lv-track); }
+.sc-wbar.off { opacity: 0.45; }
+.sc-wseg { display: flex; align-items: center; padding: 0 6px; min-width: 0; overflow: hidden; font-size: 11px; font-weight: 500;
+  white-space: nowrap; color: #fff; box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.22); }
+.sc-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--error-color, #db4437); }
+.sc-wcnt { font-size: 11px; color: var(--secondary-text-color); text-align: right; }
+.sc-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--secondary-text-color); padding: 4px 6px 0; }
+.sc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.sc-copy { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--lv-track); }
+.sc-copy b { font-size: 13px; font-weight: 500; }
+.sc-dchip { height: 32px; min-width: 52px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--divider-color);
+  background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.sc-dchip.on { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
+.sc-dchip:disabled { opacity: 0.5; cursor: default; }
+.sc-slots { display: flex; flex-direction: column; gap: 10px; }
+.sc-slot { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; border-left: 4px solid var(--c); }
+.sc-sh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.sc-st { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.sc-st b { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sc-st .hint { margin: 0; }
+.sc-times { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
+.sc-times b { font-size: 14px; font-weight: 500; color: var(--primary-text-color); min-width: 42px; text-align: center;
+  font-variant-numeric: tabular-nums; }
+.sc-times .step, .sc-ctl .step { width: 30px; height: 30px; font-size: 16px; }
+.sc-times > span:not(:first-child) { margin-left: 6px; }
+.sc-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px 28px; }
+.sc-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sc-ph { font-size: 13px; font-weight: 500; }
+.sc-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sc-ctl .stepper .val { min-width: 52px; }
+.sc-add { min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--divider-color);
+  border-radius: 12px; background: transparent; color: var(--lv-accent-text); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.sc-add:disabled { opacity: 0.5; cursor: default; }
+.sc-add .hint { margin: 0; }
+.sc-add svg, .sc-del svg { width: 18px; height: 18px; fill: currentColor; }
+.sc-del { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 50%; border: 0;
+  background: transparent; color: var(--secondary-text-color); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.sc-slot { position: relative; }
+.sc-slot.del .sc-sh { padding-right: 36px; }
+.sc-badge { flex: none; align-self: flex-start; margin-top: 1px; background: var(--lv-track); color: var(--secondary-text-color); }
+.sc-badge.fol { background: rgba(67, 160, 71, 0.15); color: var(--success-color, #43a047); }
+.sc-badge.fol i { background: var(--success-color, #43a047); }
+.sc-badge.ovr { background: var(--lv-q2-bg); color: var(--lv-q2-fg); }
+.sc-badge.ovr i { background: var(--lv-q2); }
+/* a narrow week: the start time only on the long slots */
+.sc-wbar { container-type: inline-size; }
+@container (max-width: 480px) { .sc-wseg.short { font-size: 0; padding: 0; } }
+.sc-del:hover { background: rgba(127, 127, 127, 0.1); }
 `;
 
 customElements.get("room-climate-panel") || customElements.define("room-climate-panel", RoomClimatePanel);

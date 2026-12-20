@@ -208,12 +208,77 @@ A new schedule has three slots on each day:
 | 06:00–19:00 | Auto · Normal | Auto · 45 % |
 | 19:00–24:00 | Auto · Quiet | Auto · 45 % |
 
-To use the schedule:
+To turn on the schedule:
 
-1. Open the room's device in Home Assistant.
-2. Turn on the **Schedule** switch.
+1. Open the room's page in the **Room Climate** panel.
+2. Find the **Schedule** card below the devices.
+3. Turn on the **Schedule** switch.
 
-The room applies the current slot immediately.
+The room applies the current slot immediately. The room's device in Home
+Assistant has the same **Schedule** switch.
+
+### The Schedule card on the room page
+
+The **Schedule** card shows what the schedule does now:
+
+| Badge | Meaning |
+|-------|---------|
+| Following | The room has the settings of the current slot. |
+| Set on room | You changed a group of the room. The card shows when the schedule takes over again. |
+| Paused | The schedule applies nothing until you resume it. |
+| Off | The room keeps its settings. |
+
+The card also shows the next change for each group. It shows the devices
+that you changed yourself, which the room leaves alone for some minutes.
+
+Use the buttons on the card:
+
+* **Pause**: pauses the schedule until the next slot with other settings.
+* **Resume schedule**: ends a pause or a change on the room. The room applies
+  the current slot immediately.
+* **End now**: ends the change on one group only.
+* **Resume all**: also takes back the devices that you changed yourself.
+* **Edit schedule**: opens the Schedule page.
+
+### The Schedule page
+
+The Schedule page has these parts:
+
+* **Status**: the same as the Schedule card on the room page.
+* **A change on the room**: how long a change on the room lasts. Refer to
+  [A change on the room](#a-change-on-the-room).
+* **Week**: a bar for each day. Slots with the same settings have the same
+  colour. A red line shows the time now.
+* **The day**: the slots of the selected day, one card for each slot.
+
+The switch at the top of the page turns the schedule on or off. The page
+saves each change immediately.
+
+To change a day:
+
+1. Select the day in the **Week** card.
+2. Push **−** or **+** adjacent to **Start** or **End** to move a slot
+   boundary by 30 minutes.
+3. Select **Off**, **Manual** or **Auto** for each group of a slot.
+4. For **Manual**, select the level 1–4.
+5. For **Auto**, select **Quiet**, **Normal** or **Fast** for the
+   purifiers, or set the target humidity for the humidifiers.
+
+To add a slot, push **Add a slot**. The page cuts the longest slot of the day
+in half. The new slot has the same settings.
+
+To delete a slot, push the delete button on the slot. The slot before it gets
+its time. The first slot gives its time to the next slot.
+
+To copy a day to other days:
+
+1. Select the day in the **Week** card.
+2. Push **Copy this day**.
+3. Select the days, or push **Weekdays**, **Weekend** or **All days**.
+4. Push **Copy to N days**.
+
+The copy replaces the slots of those days. **Reset to default** gives the
+selected day the three default slots again.
 
 ### What the schedule does
 

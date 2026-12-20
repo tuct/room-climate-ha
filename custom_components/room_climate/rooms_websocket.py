@@ -12,8 +12,10 @@
 * room_climate/rooms/dismiss: hide the room suggestion for an area
 * room_climate/rooms/suggest: what a new room in an area starts with
 * room_climate/schedule/get: a room's weekly schedule and what it does now
-* room_climate/schedule/set: save it (turned on, the current slot applies)
+* room_climate/schedule/set: save it (turned on, the current slot applies;
+  without `enabled` it stays on or off)
 * room_climate/schedule/copy_day: copy one day's slots to other days
+* room_climate/schedule/enable: turn it on (the current slot applies) or off
 
 The purifier groups' commands (room_climate/groups/*, with `group` and
 `group_id`) stay for one release: the same, with each room as a group (its
@@ -438,7 +440,7 @@ def async_register(hass: HomeAssistant) -> None:
     for prefix, legacy in (("rooms", False), ("groups", True)):
         for handler in _commands(prefix, legacy):
             websocket_api.async_register_command(hass, handler)
-    for handler in (ws_schedule_get, ws_schedule_set, ws_schedule_copy_day):
+    for handler in (ws_schedule_get, ws_schedule_set, ws_schedule_copy_day, ws_schedule_enable):
         websocket_api.async_register_command(hass, handler)
     websocket_api.async_register_command(hass, ws_cards)
     websocket_api.async_register_command(hass, ws_cards_set_room)
@@ -678,6 +680,29 @@ async def ws_schedule_copy_day(
         return
     try:
         await manager.schedules.async_copy_day(msg["room_id"], msg["from"], msg["to"])
+    except RoomError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], schedule_snapshot(manager, msg["room_id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/schedule/enable",
+        probatio.Required("room_id"): str,
+        probatio.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_schedule_enable(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Turn a room's schedule on (its current slot applies at once) or off."""
+    if (manager := _room_or_error(hass, connection, msg)) is None:
+        return
+    try:
+        await manager.schedules.async_set_enabled(msg["room_id"], msg["enabled"])
     except RoomError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return

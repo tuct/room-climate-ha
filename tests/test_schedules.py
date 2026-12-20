@@ -361,6 +361,43 @@ async def test_edit_copy_and_delete(
     assert msg["error"]["code"] == "not_found"
 
 
+async def test_enable_and_an_edit_without_enabled(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """The panel's switch: schedule/enable. An edit without `enabled` keeps it as it is."""
+    entry, client, room_id = await _room(hass, hass_ws_client, freezer)
+    rooms = entry.runtime_data.rooms
+    msg = await _call(
+        client, {"type": "room_climate/schedule/enable", "room_id": room_id, "enabled": True}
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert msg["result"]["schedule"]["enabled"] is True
+    assert msg["result"]["status"]["state"] == "following"
+    assert rooms.rooms[room_id].aq_mode == "quiet"
+    assert hass.states.get(SWITCH).state == "on"
+
+    # an edit from the panel: no `enabled`, the schedule stays on
+    result = await _set(client, room_id, override={"kind": "minutes", "minutes": 30})
+    assert result["schedule"]["enabled"] is True
+    assert result["schedule"]["override"] == {"kind": "minutes", "minutes": 30}
+
+    msg = await _call(
+        client, {"type": "room_climate/schedule/enable", "room_id": room_id, "enabled": False}
+    )
+    assert msg["success"], msg
+    await _settle(hass)
+    assert msg["result"]["status"] == {"state": "off"}
+    assert hass.states.get(SWITCH).state == "off"
+    result = await _set(client, room_id, override={"kind": "next_slot", "minutes": 30})
+    assert result["schedule"]["enabled"] is False
+
+    msg = await _call(
+        client, {"type": "room_climate/schedule/enable", "room_id": "nope", "enabled": True}
+    )
+    assert msg["error"]["code"] == "not_found"
+
+
 async def test_slot_times_across_clock_changes(hass: HomeAssistant) -> None:
     """A slot in the hour the clocks skip starts when they jump; a doubled hour, the first time."""
     await hass.config.async_set_time_zone("Europe/Vienna")

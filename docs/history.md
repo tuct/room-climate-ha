@@ -114,8 +114,11 @@ only it does: putting Levoit units on ESPHome and updating them.
   schedule does, for each group, with its overrides; the actions
   `room_climate.schedule_pause` and `room_climate.schedule_resume` pause it
   and end overrides. The room's fan and humidifier tell until when each
-  device changed by hand is left alone (`held_until`). The schedule page
-  in the panel comes next. See [Rooms](rooms.md#schedule).
+  device changed by hand is left alone (`held_until`). In the panel, the
+  room page has a **Schedule** card with its switch, pause and resume. The
+  **Schedule** page shows the week as coloured bars and edits each day's
+  slots, copies a day to other days and sets how long a change on the room
+  lasts. See [Rooms](rooms.md#schedule).
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
