@@ -43,6 +43,14 @@ from .rooms_logic import (
     TEMPERATURE,
     VOC,
 )
+from .schedules import (
+    STATE_FOLLOWING,
+    STATE_OFF,
+    STATE_OVERRIDDEN,
+    STATE_PAUSED,
+    settings_code,
+)
+from .schedules_logic import GROUPS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,6 +64,8 @@ if TYPE_CHECKING:
 PARALLEL_UPDATES = 0
 
 HEATING = "heating"  # the room's heating sensor
+SCHEDULE = "schedule"  # the room's schedule sensor
+SCHEDULE_STATES = (STATE_OFF, STATE_FOLLOWING, STATE_OVERRIDDEN, STATE_PAUSED)
 
 
 async def async_setup_entry(
@@ -71,7 +81,9 @@ async def async_setup_entry(
 
 def _wanted(manager: RoomManager, room_id: str) -> dict[str, Callable[[], Entity]]:
     """A room's sensors as it should have them now."""
-    wanted: dict[str, Callable[[], Entity]] = {}
+    wanted: dict[str, Callable[[], Entity]] = {
+        SCHEDULE: lambda: RoomScheduleSensor(manager, room_id)
+    }
     if has_purifier(manager, room_id):
         wanted["level"] = lambda: RoomLevelSensor(manager, room_id)
         wanted["air_quality"] = lambda: RoomAirQualitySensor(manager, room_id)
@@ -427,3 +439,52 @@ class RoomHeatingSensor(RoomEntity, SensorEntity):
                 for unit in heating["ac_units"]
             ],
         }
+
+
+class RoomScheduleSensor(RoomEntity, SensorEntity):
+    """What a room's schedule does: off, following, overridden or paused.
+
+    Flat attributes, for wall screens: per group (`purifiers`,
+    `humidifiers`) its setting now and next as one word (off, manual_2,
+    quiet, normal, fast, auto_45), when the next one starts, and whether a
+    change on the room overrides the schedule, until when. Times are local
+    ISO text: characters 11-16 are the time of day (HH:MM).
+    """
+
+    _platform_domain = "sensor"
+
+    _attr_translation_key = "room_schedule"
+    _attr_device_class = SensorDeviceClass.ENUM
+
+    def __init__(self, manager: RoomManager, room_id: str) -> None:
+        """Initialize."""
+        super().__init__(manager, room_id, SCHEDULE)
+        self._attr_options = list(SCHEDULE_STATES)
+
+    @property
+    def _status(self) -> dict[str, Any] | None:
+        return self._manager.schedules.status(self._room_id) if self.room is not None else None
+
+    @property
+    def native_value(self) -> str | None:
+        """Off, following, overridden or paused."""
+        return status["state"] if (status := self._status) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """The slot's end, the next change, the pause, and per group its setting and override."""
+        if (status := self._status) is None or status["state"] == STATE_OFF:
+            return None
+        attributes: dict[str, Any] = {
+            "slot_end": status["slot_end"],
+            "next_start": status["next_start"],
+            "paused_until": status["paused_until"],
+        }
+        for group in GROUPS:
+            info = status[group]
+            attributes[group] = settings_code(info["setting"])
+            attributes[f"{group}_next"] = settings_code(info["next"])
+            attributes[f"{group}_next_start"] = info["next_start"]
+            attributes[f"{group}_override"] = info["overridden"]
+            attributes[f"{group}_override_until"] = info["override_until"]
+        return attributes

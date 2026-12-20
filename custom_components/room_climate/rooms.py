@@ -168,6 +168,7 @@ from .rooms_logic import (
     window_state,
     with_detected,
 )
+from .schedules import Schedules
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -603,6 +604,7 @@ class RoomManager:
         self._listeners: list[Callable[[], None]] = []
         self._started = False
         self._device_sensor_ids: set[str] = set()  # the devices' sensors seen so far
+        self.schedules = Schedules(self)
 
     # ---- storage ----
 
@@ -644,6 +646,7 @@ class RoomManager:
                 taken.add(config.area_id)
             self.rooms[config.id] = config
         self.dismissed_areas = [a for a in data.get("dismissed_areas", []) if isinstance(a, str)]
+        self.schedules.load(data.get("schedules"))
         if first_start and not wait_for_levoit:
             if self.rooms:
                 _LOGGER.info("Made %d rooms from the %s", len(self.rooms), source)
@@ -683,10 +686,16 @@ class RoomManager:
         return {
             "rooms": [config.as_dict() for config in self.rooms.values()],
             "dismissed_areas": self.dismissed_areas,
+            "schedules": self.schedules.dump(),
         }
 
     async def _async_save(self) -> None:
         await self._store.async_save(self._data_to_save())
+
+    async def async_save_schedules(self, room_id: str) -> None:
+        """A room's schedule or its state changed: store it, entities and panels follow."""
+        await self._async_save()
+        self.async_notify(room_id)
 
     # ---- running ----
 
@@ -699,6 +708,7 @@ class RoomManager:
             self._start_runner(config)
         # stored rooms keep their sensors as saved; ones a device gains from now on join
         self._device_sensor_ids = self._all_device_sensor_ids()
+        self.schedules.start()
 
     @callback
     def async_follow_areas(self) -> CALLBACK_TYPE:
@@ -736,6 +746,7 @@ class RoomManager:
     def async_stop(self) -> None:
         """Stop all rooms (unload, shutdown); the purifiers stay as they are."""
         self._started = False
+        self.schedules.stop()
         for runner in self._runners.values():
             runner.stop()
         self._runners.clear()
@@ -1020,9 +1031,18 @@ class RoomManager:
         entities: `names`; `modes` ("offline", "off", or its mode in lower
         case: "auto", "manual", "sleep"); `speeds` (purifiers) and `levels`
         (humidifiers' mist), 0 while off; `filters` (purifiers): its filter
-        life left in %, -1 without one.
+        life left in %, -1 without one; `held_until`: until when the room
+        leaves it alone after a change by hand on the device (local ISO
+        time), "" while the room sets it.
         """
         fans, units = self.purifiers(), self.humidifiers()
+        runner = self._runners.get(config.id)
+
+        def held(paused: Mapping[str, float], entity_id: str) -> str:
+            until = paused.get(entity_id)
+            if until is None:
+                return ""
+            return dt_util.as_local(dt_util.utc_from_timestamp(until)).isoformat()
 
         def offline(entity_id: str) -> bool:
             state = self.hass.states.get(entity_id)
@@ -1057,6 +1077,7 @@ class RoomManager:
             "modes": [],
             "speeds": [],
             "filters": [],
+            "held_until": [],
         }
         for member in config.purifiers:
             fan = fans.get(member)
@@ -1070,6 +1091,7 @@ class RoomManager:
                 _number(self.hass.states.get(fan.filter_life)) if fan and fan.filter_life else None
             )
             purifiers["filters"].append(round(life) if life is not None else -1)
+            purifiers["held_until"].append(held(runner.paused_until, member) if runner else "")
             if offline(member):
                 purifiers["offline"].append(member)
             elif fan and is_on(fan.filter_low):
@@ -1082,6 +1104,7 @@ class RoomManager:
             "names": [],
             "modes": [],
             "levels": [],
+            "held_until": [],
         }
         for unit in config.humidifiers:
             info = units.get(unit)
@@ -1089,6 +1112,7 @@ class RoomManager:
             humidifiers["names"].append(name(unit, info.title if info else None))
             humidifiers["modes"].append(mode(power, unit, ATTR_MODE))
             humidifiers["levels"].append(self._mist_now(info) if info and is_on(power) else 0)
+            humidifiers["held_until"].append(held(runner.hum_paused_until, unit) if runner else "")
             if offline(power):
                 humidifiers["offline"].append(unit)
                 continue
@@ -1320,13 +1344,36 @@ class RoomManager:
         if (runner := self._runners.get(room_id)) is not None:
             runner.set_override(level)
 
-    async def _async_apply(self, config: RoomConfig) -> None:
+    async def async_apply_schedule(
+        self, room_id: str, changes: dict[str, Any], groups: list[str]
+    ) -> None:
+        """A schedule's slot: these settings, and the groups' devices changed by hand taken back.
+
+        Not a change by hand: it overrides nothing.
+        """
+        if (config := self.rooms.get(room_id)) is None:
+            raise RoomError(ERR_NOT_FOUND, "Unknown room")
+        self.take_back(room_id, groups)
+        changed = parse_config({**config.as_dict(), **changes}, check=False)
+        if changed != config:
+            await self._async_apply(changed, by_schedule=True)
+
+    @callback
+    def take_back(self, room_id: str, groups: Iterable[str]) -> None:
+        """End the leave-alone time of a room's devices changed by hand: set them again now."""
+        if (runner := self._runners.get(room_id)) is not None:
+            runner.take_back(groups)
+            self.async_notify(room_id)
+
+    async def _async_apply(self, config: RoomConfig, *, by_schedule: bool = False) -> None:
         old = self.rooms.get(config.id)
         self.rooms[config.id] = config
         if (runner := self._runners.get(config.id)) is not None:
             await runner.async_update_config(config)
         elif self._started:
             self._start_runner(config)
+        if old is not None and not by_schedule:
+            self.schedules.room_changed(config.id, old.as_dict(), config.as_dict())
         await self._async_save()
         if old is None:
             async_dispatcher_send(self.hass, SIGNAL_ROOMS)
@@ -1352,6 +1399,7 @@ class RoomManager:
         if (runner := self._runners.pop(room_id, None)) is not None:
             await runner.async_release()
         del self.rooms[room_id]
+        self.schedules.room_removed(room_id)
         await self._async_save()
         dev_reg = dr.async_get(self.hass)
         if device := dev_reg.async_get_device_by_identifier(
@@ -1433,6 +1481,7 @@ class RoomManager:
         state["presence"] = presence_dict(presence)
         # heating, shown only
         state["heating"] = self.heating(config)
+        state["schedule"] = self.schedules.status(room_id)
         return state
 
     @callback
@@ -2000,6 +2049,16 @@ class RoomRunner:
         hold_s = max(self.config.hold_min * 60, 60)
         self.override = (min(max(level, 1), MAX_LEVEL), _now() + hold_s)
         self._take_back(self.paused_until)
+        self._schedule()
+
+    @callback
+    def take_back(self, groups: Iterable[str]) -> None:
+        """End the leave-alone time of a group's devices (purifiers, humidifiers) now."""
+        groups = set(groups)
+        if "purifiers" in groups:
+            self._take_back(self.paused_until)
+        if "humidifiers" in groups:
+            self._take_back(self.hum_paused_until)
         self._schedule()
 
     @callback

@@ -1263,7 +1263,11 @@ async def test_first_start_without_levoit_esphome(
     """Without Levoit ESPHome's groups, the first start stores none of its own."""
     await _setup(hass)
     await _settle(hass)
-    assert hass_storage[STORAGE_KEY]["data"] == {"rooms": [], "dismissed_areas": []}
+    assert hass_storage[STORAGE_KEY]["data"] == {
+        "rooms": [],
+        "dismissed_areas": [],
+        "schedules": {},
+    }
 
 
 async def test_cadr_sensor_found_later(

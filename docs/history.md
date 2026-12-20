@@ -106,6 +106,16 @@ only it does: putting Levoit units on ESPHome and updating them.
   entry per device. They are not kept in the history. The room's sensors
   and its windows, doors and presence tell how many sensors they have
   (`count`).
+- **0.7.0: schedules.** Each room has a weekly schedule that sets its
+  purifiers and humidifiers per time slot, off until you turn on its
+  **Schedule** switch. A slot start takes back the devices changed by hand.
+  A change on the room holds its group until the next slot with other
+  settings, or for some minutes. The **Schedule** sensor shows what the
+  schedule does, for each group, with its overrides; the actions
+  `room_climate.schedule_pause` and `room_climate.schedule_resume` pause it
+  and end overrides. The room's fan and humidifier tell until when each
+  device changed by hand is left alone (`held_until`). The schedule page
+  in the panel comes next. See [Rooms](rooms.md#schedule).
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

@@ -433,7 +433,7 @@ class RoomHumidifier(RoomEntity, HumidifierEntity):
 
     _platform_domain = "humidifier"
     # what each humidifier does changes with every level: kept out of the history
-    _unrecorded_attributes = frozenset({"names", "modes", "levels"})
+    _unrecorded_attributes = frozenset({"names", "modes", "levels", "held_until"})
     _attr_name = None  # the room's name
     # what it is (see RoomFan); its name stays the room's
     _attr_translation_key = "room_humidifier"

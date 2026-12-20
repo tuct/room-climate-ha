@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "sensor": {
+      "room_schedule": {
+        "default": "mdi:calendar-clock"
+      }
+    },
+    "switch": {
+      "room_schedule": {
+        "default": "mdi:calendar-clock"
+      }
+    }
+  },
+  "services": {
+    "schedule_pause": {
+      "service": "mdi:pause-circle-outline"
+    },
+    "schedule_resume": {
+      "service": "mdi:play-circle-outline"
+    }
+  }
+}

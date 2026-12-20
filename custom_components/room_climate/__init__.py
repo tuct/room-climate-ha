@@ -21,7 +21,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
-from . import rooms_websocket, websocket
+from . import rooms_websocket, services, websocket
 from .const import CONF_DISABLED_PROFILES, DOMAIN, SIGNAL_INDEX
 from .device_store import DeviceStore
 from .devices import DeviceIndex
@@ -61,9 +61,10 @@ PLATFORMS: list[Platform] = [
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the panel's commands, once."""
+    """Register the panel's commands and the actions, once."""
     websocket.async_register(hass)
     rooms_websocket.async_register(hass)
+    services.async_register(hass)
     return True
 
 

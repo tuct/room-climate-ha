@@ -185,6 +185,85 @@ A new mode or speed for the room takes the device back immediately:
 
 The room also turns on a device that you turned off yourself.
 
+## Schedule
+
+Each room has a weekly schedule, Monday to Sunday. The schedule sets the
+room's purifiers and humidifiers at fixed times. The schedule is off until
+you turn it on.
+
+Each day has one or more slots. The slots cover 00:00 to 24:00 with no gap.
+Each slot starts and ends on the hour or the half hour, and lasts 30 minutes
+or more. A slot sets each group of the room:
+
+| Group | Off | Manual | Auto |
+|-------|-----|--------|------|
+| Purifiers | All off | Level 1–4 | Quiet, Normal or Fast |
+| Humidifiers | All off | Mist level 1–4 | Target 30–70 % |
+
+A new schedule has three slots on each day:
+
+| Slot | Purifiers | Humidifiers |
+|------|-----------|-------------|
+| 00:00–06:00 | Auto · Quiet | Auto · 45 % |
+| 06:00–19:00 | Auto · Normal | Auto · 45 % |
+| 19:00–24:00 | Auto · Quiet | Auto · 45 % |
+
+To use the schedule:
+
+1. Open the room's device in Home Assistant.
+2. Turn on the **Schedule** switch.
+
+The room applies the current slot immediately.
+
+### What the schedule does
+
+* At the start of a slot, the schedule sets the room as the room page does.
+  The room then sets its devices.
+* The schedule sends nothing when a slot has the same settings as the slot
+  before it. This is also true at midnight.
+* A new slot takes back each device that you changed yourself.
+* Home Assistant uses its own time zone. When the clocks go forward, a slot
+  in the hour that the clocks skip starts at the new time.
+* A restart does not apply a slot again. A change that you made before the
+  restart stays.
+
+### A change on the room
+
+You can change a group of the room yourself while the schedule runs. For
+example, use the room page, a card, the room's fan or an automation. The
+schedule then leaves that group alone:
+
+* **Until the next slot** (default): until a slot with other settings for
+  that group starts.
+* **For some minutes**: for 15 to 240 minutes (default 60). Then the
+  schedule applies the current slot again.
+
+The other group continues to follow the schedule.
+
+### Pause and resume
+
+Use these actions in automations, scripts or wall screens:
+
+* `room_climate.schedule_pause`: pauses the schedule. Give `duration` in
+  minutes, or `until_next_slot: true`. Without them, the pause lasts until
+  you resume. During a pause, the schedule applies nothing and your changes
+  are not overrides.
+* `room_climate.schedule_resume`: ends a pause or a change on the room, and
+  applies the current slot immediately. Give `group: purifiers` or
+  `group: humidifiers` for one group only. Give `devices: true` to also take
+  back the devices that you changed yourself. `devices: true` also works
+  when the schedule is off.
+
+For `room`, give the entity id of one of the room's entities, for example
+`sensor.living_room_schedule`. The room's id and its area's id also work.
+
+```yaml
+action: room_climate.schedule_resume
+data:
+  room: sensor.living_room_schedule
+  group: purifiers
+```
+
 ## The page and the editor
 
 On the *Rooms* tab each room is a card: its Room AQI (the dot and word),
@@ -263,8 +342,10 @@ Each room is a device in its area, for dashboards, voice and automations:
 
 | Entity | What it shows / does |
 |--------|----------------------|
-| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level. `purifiers` lists its purifiers; `offline` and `filter_low` list the purifiers with that problem (empty when all is well). `names`, `modes` (`offline`, `off`, or the purifier's own mode in lower case: `auto`, `manual`, `sleep`), `speeds` (its own speed, 0 while off) and `filters` (its filter life left in %, -1 without a filter sensor) have one entry per purifier, in the order of `purifiers`, for wall screens. They are not kept in the history |
-| **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's. `humidifiers` lists its humidifiers; `offline`, `no_tank` (the tank is out) and `no_water` (the tank is in and empty) list the humidifiers with that problem, each humidifier in one list at most (empty when all is well). `names`, `modes` (as for the purifiers) and `levels` (its own mist level, 0 while off or without one) have one entry per humidifier, in the order of `humidifiers`. They are not kept in the history |
+| **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level. `purifiers` lists its purifiers; `offline` and `filter_low` list the purifiers with that problem (empty when all is well). `names`, `modes` (`offline`, `off`, or the purifier's own mode in lower case: `auto`, `manual`, `sleep`), `speeds` (its own speed, 0 while off) and `filters` (its filter life left in %, -1 without a filter sensor) and `held_until` (until when the room leaves a purifier alone after you changed it yourself, a local ISO time, empty while the room sets it) have one entry per purifier, in the order of `purifiers`, for wall screens. They are not kept in the history |
+| **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's. `humidifiers` lists its humidifiers; `offline`, `no_tank` (the tank is out) and `no_water` (the tank is in and empty) list the humidifiers with that problem, each humidifier in one list at most (empty when all is well). `names`, `modes` (as for the purifiers) and `levels` (its own mist level, 0 while off or without one) and `held_until` (as for the purifiers) have one entry per humidifier, in the order of `humidifiers`. They are not kept in the history |
+| **Schedule** (switch) | On: the room follows its weekly schedule. Turned on, the room applies the current slot immediately. Off: the room keeps its settings |
+| **Schedule** (sensor) | *off*, *following*, *overridden* (a change on the room holds a group) or *paused*. For each group (`purifiers`, `humidifiers`): its setting now and next as one word (`off`, `manual_2`, `quiet`, `normal`, `fast`, `auto_45`), `..._next_start`, `..._override` and `..._override_until`. Also `slot_end`, `next_start` (the next slot with other settings) and `paused_until`. The times are local ISO text: characters 11–16 are the time (HH:MM) |
 | **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–4, the level that the air quality asks for, with the reason; 0 while it lets go. The room's speed is this level after the mode |
