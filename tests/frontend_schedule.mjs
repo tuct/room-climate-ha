@@ -307,8 +307,11 @@ test("rules: a card each, in order, If …, the dimension tracks", async () => {
   // rule 2 names the window only: presence is Any, and Any is offered
   const rule2 = html.slice(html.indexOf("If <b>Window open"), html.indexOf("If <b>Occupied</b>"));
   assert.match(rule2, /aria-pressed="true" data-action="sc" data-op="rule-when" data-k="1" data-c="1" data-dim="presence" data-value="any">Any/);
-  // the window is the only one it names: no Any for it
-  assert.doesNotMatch(rule2, /data-dim="window" data-value="any"/);
+  // the window is the only one it names: its Any is shown, but disabled
+  assert.match(rule2, /aria-pressed="false" disabled title="A rule needs a window or presence value" data-action="sc" data-op="rule-when" data-k="1" data-c="1" data-dim="window" data-value="any">Any/);
+  // rule 1 names both: Any open on each
+  const rule1 = html.slice(html.indexOf("If <b>Occupied + window open"), html.indexOf("If <b>Window open"));
+  assert.doesNotMatch(rule1, /disabled title=/);
   assert.match(rule2, /aria-pressed="true" data-action="sc" data-op="rule-when" data-k="1" data-c="1" data-dim="window" data-value="open">Open/);
   // the week and the slot: ◆3, 3 rules
   assert.match(page, />06:00 ◆3<\/span>/);

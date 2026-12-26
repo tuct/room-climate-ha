@@ -337,9 +337,10 @@ To add a rule:
 5. Do steps 3 and 4 again for the humidifiers.
 
 A new rule names the window (or the presence, when the room has no window
-sensor). Its purifiers start from the settings of the slot. **Any** is not
-available on the only dimension that a rule names: a rule names one
-dimension at minimum.
+sensor). Its purifiers start from the settings of the slot. Each dimension
+has **Any**, but a rule cannot have **Any** for all dimensions. That is the
+same as *Otherwise*. Thus **Any** is not available on the only dimension
+that a rule names.
 
 To change the order, push the up arrow or the down arrow on the rule. To
 delete a rule, push **Delete** on the rule.

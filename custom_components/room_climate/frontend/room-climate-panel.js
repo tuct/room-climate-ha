@@ -4053,7 +4053,7 @@ class RoomClimatePanel extends HTMLElement {
         break;
       }
       case "rule-when": {
-        // Any leaves the dimension out; a rule names one at least
+        // Any leaves the dimension out; never Any for each: a rule names one at least
         const rule = day[k].rules[Number(d.c)];
         if (d.value === "any") {
           if (!(d.dim in rule.when) || Object.keys(rule.when).length < 2) return;
@@ -4107,18 +4107,21 @@ class RoomClimatePanel extends HTMLElement {
     const cards = rules
       .map((rule, ci) => {
         const words = schedRuleWords(rule.when);
-        const named = Object.keys(rule.when);
         const tracks = Object.entries(SCHED_DIMS)
           .filter(([dim]) => dims[dim] || dim in rule.when)
           .map(([dim, { label, values }]) => {
             const current = rule.when[dim] || "any";
-            const options = [...(named.length === 1 && named[0] === dim ? [] : [["any", "Any"]]), ...values];
+            // Any on the only dimension the rule names: shown, but not Any for each
+            const only = dim in rule.when && Object.keys(rule.when).length === 1;
+            const options = [["any", "Any"], ...values];
             return `<div class="sc-dim"><span class="sc-pl">${dimIcon(dim)}${label}</span><div class="segs" role="group" aria-label="${esc(
               `${label} in rule ${ci + 1}`,
             )}">${options
               .map(
                 ([v, text]) =>
-                  `<button class="seg sm${v === current ? " on" : ""}" aria-pressed="${v === current}" ${schedOp("rule-when", {
+                  `<button class="seg sm${v === current ? " on" : ""}" aria-pressed="${v === current}"${
+                    v === "any" && only ? ` disabled title="A rule needs a window or presence value"` : ""
+                  } ${schedOp("rule-when", {
                     k,
                     c: ci,
                     dim,
