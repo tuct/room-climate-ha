@@ -749,34 +749,33 @@ const SCHED_SAVE_MS = 600; // a run of clicks is saved once
 const schedTime = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const schedMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const schedDefaultDay = () => [
-  { id: "s1", start: 0, end: 360, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
-  { id: "s2", start: 360, end: 1140, purifiers: { mode: "auto", profile: "normal" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
-  { id: "s3", start: 1140, end: 1440, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, conditions: [] },
+  { id: "s1", start: 0, end: 360, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, rules: [] },
+  { id: "s2", start: 360, end: 1140, purifiers: { mode: "auto", profile: "normal" }, humidifiers: { mode: "auto", target: 45 }, rules: [] },
+  { id: "s3", start: 1140, end: 1440, purifiers: { mode: "auto", profile: "quiet" }, humidifiers: { mode: "auto", target: 45 }, rules: [] },
 ];
-// a slot's conditions: each one cell of the room's grid (window closed or
-// open, presence empty or occupied); cells never overlap
-const SCHED_MAX_CONDITIONS = 4;
-const SCHED_CELL = { window: ["closed", "open"], presence: ["empty", "occupied"] };
-const schedCopy = (g) => (g ? { ...g } : null);
-// both can match at once: they agree on what both name
-const schedOverlap = (a, b) => Object.keys(a).every((key) => !(key in b) || a[key] === b[key]);
-const schedSameCell = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b || {}).sort());
-// the grid's order: window closed first, then empty first
-const schedCellOrder = (when) => ["window", "presence"].map((key) => (key in when ? SCHED_CELL[key].indexOf(when[key]) : -1));
-const schedSortConditions = (list) =>
-  list.sort((x, y) => {
-    const [a, b] = [schedCellOrder(x.when), schedCellOrder(y.when)];
-    return a[0] - b[0] || a[1] - b[1];
-  });
-// a cell in words: "Occupied · window closed", "Window open", "Empty"
-const schedCellWords = (when) =>
-  when.presence && when.window ? `${cap(when.presence)} · window ${when.window}` : when.window ? `Window ${when.window}` : cap(when.presence || "");
-// the room's cells, by the sensors it has: [[when, …] per window row]
-const schedGrid = (dims) => {
-  const windows = dims.window ? SCHED_CELL.window : [null];
-  const presences = dims.presence ? SCHED_CELL.presence : [null];
-  return windows.map((w) => presences.map((p) => ({ ...(w ? { window: w } : {}), ...(p ? { presence: p } : {}) })));
+// a slot's rules, in order: each names one or more of the room's dimensions
+// (a value each; one left out is Any) and sets a group or not. Each group
+// takes the first matching rule that sets it, else the slot's settings.
+const SCHED_MAX_RULES = 8;
+const SCHED_DIMS = {
+  window: { label: "Window", values: [["open", "Open"], ["closed", "Closed"]] },
+  presence: { label: "Presence", values: [["occupied", "Occupied"], ["empty", "Empty"]] },
 };
+const schedCopy = (g) => (g ? { ...g } : null);
+// a rule's `when` in words: "Occupied + window open", "Window open", "Empty"
+const schedRuleWords = (when) => {
+  const parts = [];
+  if (when.presence) parts.push(cap(when.presence));
+  if (when.window) parts.push(`${parts.length ? "window" : "Window"} ${when.window}`);
+  return parts.join(" + ");
+};
+// the room is as `when` needs: an unknown dimension (null) matches nothing that names it
+const schedMatches = (when, sensors) => Object.entries(when).every(([key, v]) => sensors?.[key] === v);
+// the rule (index) a group takes now, or -1 for the slot's own setting
+const schedRuleFor = (rules, group, sensors) => (rules || []).findIndex((x) => x[group] && schedMatches(x.when, sensors));
+// an earlier rule that sets the group whenever rule i matches: rule i is never used for it (-1: none)
+const schedShadowed = (rules, i, group) =>
+  !rules[i][group] ? -1 : rules.slice(0, i).findIndex((x) => x[group] && Object.entries(x.when).every(([key, v]) => rules[i].when[key] === v));
 // a schedule as the backend sends it (days by name, HH:MM) and as edited (days 0-6, minutes)
 const schedFromApi = (s) => ({
   enabled: Boolean(s.enabled),
@@ -788,7 +787,7 @@ const schedFromApi = (s) => ({
       end: schedMin(x.end),
       purifiers: { ...x.purifiers },
       humidifiers: { ...x.humidifiers },
-      conditions: (x.conditions || []).map((c) => ({ when: { ...c.when }, purifiers: schedCopy(c.purifiers), humidifiers: schedCopy(c.humidifiers) })),
+      rules: (x.rules || []).map((c) => ({ when: { ...c.when }, purifiers: schedCopy(c.purifiers), humidifiers: schedCopy(c.humidifiers) })),
     })),
   ),
 });
@@ -805,7 +804,7 @@ const schedToApi = (s) => ({
         end: schedTime(x.end),
         purifiers: x.purifiers,
         humidifiers: x.humidifiers,
-        conditions: x.conditions || [],
+        rules: x.rules || [],
       })),
     ]),
   ),
@@ -821,9 +820,9 @@ const schedWords = (group, g) =>
         : group === "purifiers"
           ? `Auto · ${cap(g.profile || "normal")}`
           : `Auto · ${g.target} %`;
-// same settings, same colour: conditions included
-const schedKey = (x) => JSON.stringify([x.purifiers, x.humidifiers, x.conditions || []]);
-const schedCount = (n) => (n ? ` · ${n} condition${n > 1 ? "s" : ""}` : "");
+// same settings, same colour: rules included
+const schedKey = (x) => JSON.stringify([x.purifiers, x.humidifiers, x.rules || []]);
+const schedCount = (n) => (n ? ` · ${n} rule${n > 1 ? "s" : ""}` : "");
 // a button of the schedule: data-action="sc", its op and values
 const schedOp = (op, values = {}) =>
   `data-action="sc" data-op="${op}"${Object.entries(values)
@@ -3956,14 +3955,13 @@ class RoomClimatePanel extends HTMLElement {
     const days = sc.draft.days;
     const day = days[sc.sel];
     const k = Number(d.k);
-    // a group's setting: the slot's, or one condition's own (`c`)
-    const holder = d.c != null && d.c !== "" ? day[k]?.conditions?.[Number(d.c)] : day[k];
+    // a group's setting: the slot's, or one rule's own (`c`)
+    const holder = d.c != null && d.c !== "" ? day[k]?.rules?.[Number(d.c)] : day[k];
     switch (op) {
       case "day":
         sc.sel = Number(d.day);
         sc.copyOpen = false;
         sc.copyTo = [];
-        sc.pick = null;
         return this._render();
       case "copy-open":
         sc.copyOpen = !sc.copyOpen;
@@ -4046,36 +4044,42 @@ class RoomClimatePanel extends HTMLElement {
         holder.humidifiers = { mode: "auto", target: t };
         break;
       }
-      // conditions: the cell picker, then the new condition with the slot's settings
-      case "cond-open":
-        sc.pick = { day: sc.sel, k, cell: null };
-        return this._render();
-      case "cond-cell":
-        if (sc.pick) sc.pick.cell = JSON.parse(d.cell);
-        return this._render();
-      case "cond-cancel":
-        sc.pick = null;
-        return this._render();
-      case "cond-add": {
-        const cell = sc.pick?.cell;
-        const slot = day[sc.pick?.k];
-        sc.pick = null;
-        if (!cell || !slot) return this._render();
-        slot.conditions ||= [];
-        if (slot.conditions.length >= SCHED_MAX_CONDITIONS || slot.conditions.some((c) => schedOverlap(c.when, cell))) return this._render();
-        slot.conditions.push({ when: cell, purifiers: null, humidifiers: null });
-        schedSortConditions(slot.conditions);
+      // rules: a new one names the room's first dimension and sets the purifiers as the slot does
+      case "rule-add": {
+        const slot = day[k];
+        slot.rules ||= [];
+        if (slot.rules.length >= SCHED_MAX_RULES || !SCHED_DIMS[d.dim]) return;
+        slot.rules.push({ when: { [d.dim]: SCHED_DIMS[d.dim].values[0][0] }, purifiers: { ...slot.purifiers }, humidifiers: null });
         break;
       }
-      case "cond-remove":
-        day[k].conditions.splice(Number(d.c), 1);
+      case "rule-when": {
+        // Any leaves the dimension out; a rule names one at least
+        const rule = day[k].rules[Number(d.c)];
+        if (d.value === "any") {
+          if (!(d.dim in rule.when) || Object.keys(rule.when).length < 2) return;
+          delete rule.when[d.dim];
+        } else {
+          if (rule.when[d.dim] === d.value) return;
+          rule.when[d.dim] = d.value;
+        }
         break;
-      case "cond-use": {
-        // Default: the slot's setting; Set: its own, from the slot's
-        const cond = day[k].conditions[Number(d.c)];
+      }
+      case "rule-move": {
+        const rules = day[k].rules;
+        const [i, j] = [Number(d.c), Number(d.c) + Number(d.by)];
+        if (j < 0 || j >= rules.length) return;
+        [rules[i], rules[j]] = [rules[j], rules[i]];
+        break;
+      }
+      case "rule-remove":
+        day[k].rules.splice(Number(d.c), 1);
+        break;
+      case "rule-use": {
+        // Not set: the next rule or the slot's; Set: its own, from the slot's
+        const rule = day[k].rules[Number(d.c)];
         const own = d.value === "set";
-        if (Boolean(cond[d.group]) === own) return;
-        cond[d.group] = own ? { ...day[k][d.group] } : null;
+        if (Boolean(rule[d.group]) === own) return;
+        rule[d.group] = own ? { ...day[k][d.group] } : null;
         break;
       }
       case "reset":
@@ -4087,34 +4091,77 @@ class RoomClimatePanel extends HTMLElement {
     this._schedChanged();
   }
 
-  // a slot's settings: with conditions (or a room that can have them), the
-  // Default box, a card per condition and Add condition
-  _schedSlotBody(x, k, { isNow, dims, grid, groupCtl, condGroup, miniGrid, nowTag, picker, inCell }) {
-    const sc = this._sched;
-    const conds = x.conditions || [];
+  // a slot's settings: with rules (or a room that can have them), a card per
+  // rule, Add rule, then Otherwise (the slot's settings)
+  _schedSlotBody(x, k, { isNow, dims, sensors, groupCtl, ruleGroup }) {
+    const rules = x.rules || [];
     const groups = `<div class="sc-groups">${groupCtl(k, "purifiers", x.purifiers)}${groupCtl(k, "humidifiers", x.humidifiers)}</div>`;
-    if (!conds.length && !dims.window && !dims.presence) return groups;
-    const active = isNow ? conds.findIndex((c) => inCell(c.when)) : -1;
-    const defNow = isNow && conds.length > 0 && active < 0;
-    const cards = conds
-      .map(
-        (c, ci) => `<div class="sc-cond${ci === active ? " now" : ""}">
-          <div class="sc-ch"><span class="sc-cn">${ci + 1}</span>${miniGrid(c.when)}<span>When <b>${esc(schedCellWords(c.when))}</b></span>${ci === active ? nowTag : ""}
-            <button class="sc-link sc-end" aria-label="${esc(`Delete the condition ${schedCellWords(c.when)}`)}" ${schedOp("cond-remove", { k, c: ci })}>Delete</button></div>
-          <div class="sc-groups">${condGroup(x, k, ci, "purifiers")}${condGroup(x, k, ci, "humidifiers")}</div>
-        </div>`,
-      )
+    const sensed = dims.window || dims.presence;
+    if (!rules.length && !sensed) return groups;
+    const GROUP_WORDS = { purifiers: "purifiers", humidifiers: "humidifiers" };
+    // each group's rule now (-1: Otherwise), in the slot that is on now
+    const from = isNow ? Object.fromEntries(Object.keys(GROUP_WORDS).map((g) => [g, schedRuleFor(rules, g, sensors)])) : {};
+    const tagOf = (i) => Object.keys(from).filter((g) => from[g] === i);
+    const nowTag = (list) => (list.length ? `<span class="sc-nowtag">active now · ${list.map((g) => GROUP_WORDS[g]).join(" + ")}</span>` : "");
+    const dimIcon = (dim) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STRIP_ICONS[dim]}"></path></svg>`;
+    const cards = rules
+      .map((rule, ci) => {
+        const words = schedRuleWords(rule.when);
+        const named = Object.keys(rule.when);
+        const tracks = Object.entries(SCHED_DIMS)
+          .filter(([dim]) => dims[dim] || dim in rule.when)
+          .map(([dim, { label, values }]) => {
+            const current = rule.when[dim] || "any";
+            const options = [...(named.length === 1 && named[0] === dim ? [] : [["any", "Any"]]), ...values];
+            return `<div class="sc-dim"><span class="sc-pl">${dimIcon(dim)}${label}</span><div class="segs" role="group" aria-label="${esc(
+              `${label} in rule ${ci + 1}`,
+            )}">${options
+              .map(
+                ([v, text]) =>
+                  `<button class="seg sm${v === current ? " on" : ""}" aria-pressed="${v === current}" ${schedOp("rule-when", {
+                    k,
+                    c: ci,
+                    dim,
+                    value: v,
+                  })}>${text}</button>`,
+              )
+              .join("")}</div>${dims[dim] ? "" : `<span class="hint">no sensor in this room</span>`}</div>`;
+          })
+          .join("");
+        const blocked = Object.keys(GROUP_WORDS)
+          .map((g) => [g, schedShadowed(rules, ci, g)])
+          .filter(([, j]) => j >= 0);
+        const warn = blocked.length
+          ? `<span class="sc-warn">Never used for the ${blocked.map(([g]) => GROUP_WORDS[g]).join(" and the ")}: rule ${blocked[0][1] + 1} comes first</span>`
+          : "";
+        const tag = tagOf(ci);
+        return `<div class="sc-rule${tag.length ? " now" : ""}">
+          <div class="sc-ch"><span class="sc-cn" aria-label="Rule ${ci + 1}">${ci + 1}</span><span>If <b>${esc(words)}</b></span>${nowTag(tag)}
+            <span class="sc-end sc-mv"><button class="step" aria-label="Move rule ${ci + 1} up" ${ci === 0 ? "disabled" : ""} ${schedOp("rule-move", {
+              k,
+              c: ci,
+              by: -1,
+            })}>${icon("arrowUp")}</button><button class="step" aria-label="Move rule ${ci + 1} down" ${ci === rules.length - 1 ? "disabled" : ""} ${schedOp(
+              "rule-move",
+              { k, c: ci, by: 1 },
+            )}>${icon("arrowDown")}</button><button class="sc-link" aria-label="${esc(`Delete rule ${ci + 1}, ${words}`)}" ${schedOp("rule-remove", {
+              k,
+              c: ci,
+            })}>Delete</button></span></div>
+          <div class="sc-dims">${tracks}</div>${warn}
+          <div class="sc-groups">${ruleGroup(x, k, ci, "purifiers")}${ruleGroup(x, k, ci, "humidifiers")}</div>
+        </div>`;
+      })
       .join("");
-    const free = grid.flat().some((cell) => !conds.some((c) => schedOverlap(c.when, cell)));
-    const picking = sc.pick && sc.pick.day === sc.sel && sc.pick.k === k;
-    const add = picking
-      ? picker(x, k)
-      : (dims.window || dims.presence) && free && conds.length < SCHED_MAX_CONDITIONS
-        ? `<button class="sc-add sc-addc" ${schedOp("cond-open", { k })}>${icon("plus")}Add condition</button>`
+    const first = Object.keys(SCHED_DIMS).find((dim) => dims[dim]);
+    const add =
+      first && rules.length < SCHED_MAX_RULES
+        ? `<button class="sc-add sc-addc" ${schedOp("rule-add", { k, dim: first })}>${icon("plus")}Add rule</button>`
         : "";
-    return `<div class="sc-def${defNow ? " now" : ""}"><div class="sc-ch"><span class="pill sc-dtag">Default</span><span class="hint">when no condition matches</span>${
-      defNow ? nowTag : ""
-    }</div>${groups}</div>${cards}${add}`;
+    const rest = rules.length ? tagOf(-1) : [];
+    return `${cards}${add}<div class="sc-def${rest.length ? " now" : ""}"><div class="sc-ch"><span class="pill sc-dtag">Otherwise</span><span class="hint">${
+      rules.length ? "the slot's settings, for each group no rule sets" : "the slot's settings · add a rule for the window or presence"
+    }</span>${nowTag(rest)}</div>${groups}</div>`;
   }
 
   // devices left alone after a change on the device: [names]
@@ -4167,17 +4214,19 @@ class RoomClimatePanel extends HTMLElement {
               live[g].override_until ? `at ${esc(this._schedWhen(live[g].override_until))}` : "when you resume"
             } <button class="sc-link" ${schedOp("resume", { room: r.id, group: g })}>End now</button></span>`,
         );
-      // a slot with conditions: the one that matches (or the default), and the room now
-      if (live.conditions) {
+      // a slot with rules: the room now, and each group's rule (or the slot's settings)
+      if (live.rules) {
         const sensed = Object.entries(live.sensors || {})
           .filter(([, v]) => v)
           .map(([key, v]) => `<span class="sc-chip">${esc(key === "window" ? `Window ${v}` : cap(v))}</span>`)
           .join("");
-        rows.push(
-          `<span class="sc-grp">${sensed}${
-            live.condition ? `When <b>${esc(schedCellWords(live.condition))}</b>` : "Default · no condition matches"
-          }</span>`,
-        );
+        const ruleOf = (g) => live[g]?.rule ?? null;
+        const same = shown.every(([g]) => ruleOf(g) === ruleOf(shown[0][0]));
+        const words = (n) => (n == null ? "the slot's settings" : `rule ${n}`);
+        const which = same
+          ? `${shown.map(([, label], i) => (i ? label.toLowerCase() : label)).join(" and ")}: <b>${words(ruleOf(shown[0][0]))}</b>`
+          : shown.map(([g, label]) => `${label}: <b>${words(ruleOf(g))}</b>`).join(" · ");
+        rows.push(`<span class="sc-grp">${sensed}<span>${which}</span></span>`);
       }
       // the next change: each group as it is set then
       rows.push(
@@ -4187,7 +4236,7 @@ class RoomClimatePanel extends HTMLElement {
                 shown.map(([g, label]) => `${label} ${schedWords(g, live[g]?.next || live[g]?.setting)}`).join(" · "),
               )} at ${esc(this._schedWhen(live.next_start))}`
             : "The same all week"
-        }${live.conditions ? " · conditions follow window and presence" : ""}</span>`,
+        }${live.rules ? " · rules follow window and presence" : ""}</span>`,
       );
       buttons = over
         ? `<button class="btn" ${schedOp("resume", { room: r.id })}>Resume schedule</button>`
@@ -4246,21 +4295,19 @@ class RoomClimatePanel extends HTMLElement {
     for (const day of s.days) for (const x of day) if (!keys.includes(schedKey(x))) keys.push(schedKey(x));
     const colorOf = (x) => SCHED_COLORS[keys.indexOf(schedKey(x)) % SCHED_COLORS.length];
     const both = (x) => `Purifiers ${schedWords("purifiers", x.purifiers)} · Humidifiers ${schedWords("humidifiers", x.humidifiers)}`;
-    const sum = (x) => `${both(x)}${schedCount(x.conditions?.length)}`;
+    const sum = (x) => `${both(x)}${schedCount(x.rules?.length)}`;
     const span = (x) => `${schedTime(x.start)}–${schedTime(x.end)}`;
-    // the room's grid (by its window and presence sensors), and the room now
+    // the room's dimensions (by its window and presence sensors), and the room now
     const dims = {
       window: r.sensors.some((x) => x.type === "window") || detects(r.window_detect),
       presence: r.sensors.some((x) => x.type === "presence"),
     };
-    const grid = schedGrid(dims);
     const winOpen = r.state?.window?.open;
     const occupied = r.state?.presence?.occupied;
     const sensors = {
       window: winOpen == null ? null : winOpen ? "open" : "closed",
       presence: occupied == null ? null : occupied ? "occupied" : "empty",
     };
-    const inCell = (when) => Object.entries(when).every(([key, v]) => sensors[key] === v);
 
     // how long a change on the room holds
     const ov = s.override;
@@ -4292,7 +4339,7 @@ class RoomClimatePanel extends HTMLElement {
         const segs = day
           .map((x) => {
             const len = x.end - x.start;
-            const n = x.conditions?.length || 0;
+            const n = x.rules?.length || 0;
             return `<span class="sc-wseg${len < 360 ? " short" : ""}" style="flex: 0 0 ${(len / 14.4).toFixed(3)}%; background: ${colorOf(x)}" title="${esc(
               `${span(x)} · ${sum(x)}`,
             )}">${len >= 120 ? `${schedTime(x.start)}${n ? ` ◆${n}` : ""}` : ""}</span>`;
@@ -4310,7 +4357,7 @@ class RoomClimatePanel extends HTMLElement {
       .map((key, i) => {
         const [p, h, c] = JSON.parse(key);
         return `<span><i style="background: ${SCHED_COLORS[i % SCHED_COLORS.length]}"></i>${esc(
-          sum({ purifiers: p, humidifiers: h, conditions: c }),
+          sum({ purifiers: p, humidifiers: h, rules: c }),
         )}</span>`;
       })
       .join("");
@@ -4376,61 +4423,21 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="sc-ctl">${mode}${more}</div>`;
     };
     const groupCtl = (k, group, g) => `<div class="sc-part"><span class="sc-ph">${NAMES[group]}</span>${ctlOf(k, group, g)}</div>`;
-    // in a condition: Default (the slot's setting) or Set (its own)
-    const condGroup = (x, k, c, group) => {
-      const own = x.conditions[c][group];
-      const choice = `<div class="segs" role="group" aria-label="${esc(`${NAMES[group]} in this condition`)}">${[
-        ["default", "Default"],
+    // in a rule: Not set (the next rule, else the slot's setting) or Set (its own)
+    const ruleGroup = (x, k, c, group) => {
+      const own = x.rules[c][group];
+      const choice = `<div class="segs" role="group" aria-label="${esc(`${NAMES[group]} in rule ${c + 1}`)}">${[
+        ["default", "Not set"],
         ["set", "Set"],
       ]
         .map(([v, text]) => {
           const on = (v === "set") === Boolean(own);
-          return `<button class="seg sm${on ? " on" : ""}" aria-pressed="${on}" ${schedOp("cond-use", { k, c, group, value: v })}>${text}</button>`;
+          return `<button class="seg sm${on ? " on" : ""}" aria-pressed="${on}" ${schedOp("rule-use", { k, c, group, value: v })}>${text}</button>`;
         })
         .join("")}</div>`;
       return `<div class="sc-part"><div class="sc-cg"><span class="sc-ph">${NAMES[group]}</span>${choice}</div>${
-        own ? ctlOf(k, group, own, c) : `<span class="hint">Uses the default: <b>${esc(schedWords(group, x[group]))}</b></span>`
+        own ? ctlOf(k, group, own, c) : `<span class="hint">Next rule, else the slot: <b>${esc(schedWords(group, x[group]))}</b></span>`
       }</div>`;
-    };
-    // a cell of the grid, small: its row and column filled where the condition covers them
-    const miniGrid = (when) =>
-      `<span class="sc-mg" style="--cols: ${grid[0].length}" aria-hidden="true">${grid
-        .flat()
-        .map((cell) => `<i class="${schedOverlap(when, cell) ? "on" : ""}"></i>`)
-        .join("")}</span>`;
-    const nowTag = `<span class="sc-nowtag">active now</span>`;
-    const picker = (x, k) => {
-      const chosen = sc.pick.cell;
-      const used = (cell) => (x.conditions || []).findIndex((c) => schedOverlap(c.when, cell));
-      const head = dims.presence
-        ? `<span></span>${SCHED_CELL.presence.map((p) => `<span class="sc-pl"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STRIP_ICONS.presence}"></path></svg>${cap(p)}</span>`).join("")}`
-        : "";
-      const rows = grid
-        .map((row) => {
-          const w = row[0].window;
-          return `<span class="sc-pl">${w ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STRIP_ICONS.window}"></path></svg>${cap(w)}` : ""}</span>${row
-            .map((cell) => {
-              const n = used(cell);
-              const text = [cell.presence ? cap(cell.presence) : "", cell.window ? (cell.presence ? cell.window : cap(cell.window)) : ""]
-                .filter(Boolean)
-                .join(" · ");
-              if (n >= 0) return `<span class="sc-pc used"><i>${n + 1}</i>${esc(text)} · used</span>`;
-              const on = schedSameCell(cell, chosen);
-              return `<button class="sc-pc${on ? " on" : ""}" aria-pressed="${on}" ${schedOp("cond-cell", { cell: JSON.stringify(cell) })}><i></i>${esc(
-                text,
-              )}</button>`;
-            })
-            .join("")}`;
-        })
-        .join("");
-      const missing = !dims.presence ? "No presence sensor in this room" : !dims.window ? "No window sensor in this room" : "";
-      return `<div class="sc-pick" role="group" aria-label="Add a condition">
-        <div class="sc-row"><b>Add condition · select a free cell</b>${missing ? `<span class="hint">${missing}</span>` : ""}</div>
-        <div class="sc-pgrid" style="--cols: ${grid[0].length}">${head}${rows}</div>
-        <div class="sc-row"><span class="hint sc-grow">Selected: <b>${chosen ? esc(schedCellWords(chosen)) : "—"}</b>. One cell for each condition. A cell that another condition uses is grey.</span>
-          <button class="btn" ${schedOp("cond-cancel")}>Cancel</button>
-          <button class="btn primary" ${chosen ? "" : "disabled"} ${schedOp("cond-add")}>Add</button></div>
-      </div>`;
     };
     const slots = day
       .map((x, k) => {
@@ -4455,7 +4462,7 @@ class RoomClimatePanel extends HTMLElement {
                 : ""
             }</div>
           </div>
-          ${this._schedSlotBody(x, k, { isNow, dims, grid, groupCtl, condGroup, miniGrid, nowTag, picker, inCell })}
+          ${this._schedSlotBody(x, k, { isNow, dims, sensors, groupCtl, ruleGroup })}
         </article>`;
       })
       .join("");
@@ -4463,7 +4470,7 @@ class RoomClimatePanel extends HTMLElement {
     const dayCard = `<section class="card sc-card" aria-labelledby="sc-day-h">
       <div class="sc-row"><h2 id="sc-day-h">${SCHED_DAY_NAMES[sc.sel]}</h2><span class="hint sc-grow">${day.length} slot${
         day.length > 1 ? "s" : ""
-      } · 00:00–24:00${day.some((x) => x.conditions?.length) ? " · ◆ slot has conditions" : ""}${sc.saving ? " · saving…" : ""}</span>
+      } · 00:00–24:00${day.some((x) => x.rules?.length) ? " · ◆N: the slot's rules" : ""}${sc.saving ? " · saving…" : ""}</span>
         <button class="btn" ${schedOp("reset")}>Reset to default</button>
         <button class="btn icon-text" aria-expanded="${Boolean(sc.copyOpen)}" ${schedOp("copy-open")}>${icon("copy")}Copy this day</button>
       </div>
@@ -9239,10 +9246,10 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-del:hover { background: rgba(127, 127, 127, 0.1); }
 .sc-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 11px; font-size: 12px;
   background: var(--lv-track); color: var(--secondary-text-color); }
-.sc-def, .sc-cond { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px;
+.sc-def, .sc-rule { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px;
   border: 1px solid var(--divider-color); }
 .sc-def { background: var(--lv-track); border-color: transparent; }
-.sc-def.now, .sc-cond.now { box-shadow: inset 0 0 0 1.5px var(--primary-color); }
+.sc-def.now, .sc-rule.now { box-shadow: inset 0 0 0 1.5px var(--primary-color); }
 .sc-ch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
 .sc-ch b { font-weight: 500; }
 .sc-ch .hint { margin: 0; }
@@ -9253,25 +9260,19 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-cg .sc-ph { min-width: 88px; }
 .sc-part > .hint { margin: 0; }
 .sc-part > .hint b { font-weight: 500; color: var(--primary-text-color); }
-.sc-mg { display: inline-grid; grid-template-columns: repeat(var(--cols), 8px); gap: 2px; }
-.sc-mg i { width: 8px; height: 8px; border-radius: 2px; background: var(--divider-color); }
-.sc-mg i.on { background: var(--primary-color); }
 .sc-addc { min-height: 40px; }
-.sc-pick { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--primary-color); }
-.sc-pick b { font-size: 13px; font-weight: 500; }
-.sc-pgrid { display: grid; grid-template-columns: auto repeat(var(--cols), minmax(0, 220px)); gap: 6px 8px; align-items: center; justify-content: start; }
 .sc-cn { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px;
   background: var(--lv-track); color: var(--secondary-text-color); }
 .sc-pl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
 .sc-pl svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.sc-pc { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 10px; font: inherit; font-size: 13px;
-  border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); cursor: pointer; text-align: left; }
-.sc-pc i { flex: none; width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--divider-color); font-style: normal;
-  font-size: 10px; line-height: 14px; text-align: center; }
-.sc-pc.on { border-color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
-.sc-pc.on i { border-color: var(--primary-color); background: var(--primary-color); }
-.sc-pc.used { color: var(--secondary-text-color); background: var(--lv-track); border-color: transparent; cursor: default; }
-.sc-pc.used i { border: 0; border-radius: 50%; background: var(--divider-color); color: var(--primary-text-color); }
+.sc-dims { display: flex; flex-direction: column; gap: 6px; }
+.sc-dim { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sc-dim .sc-pl { min-width: 88px; }
+.sc-dim .hint { margin: 0; }
+.sc-mv { display: inline-flex; align-items: center; gap: 4px; }
+.sc-mv .step svg { width: 16px; height: 16px; }
+.sc-warn { align-self: flex-start; font-size: 12px; padding: 3px 9px; border-radius: 10px;
+  color: var(--warning-color, #b26a00); background: color-mix(in srgb, var(--warning-color, #ffa600) 14%, transparent); }
 /* Tessera style (the room's card and page): the disc is the power; the tracks
    pick Auto (its keys) or a level, the level Auto runs at lit softly */
 .tk-ctl { display: flex; align-items: flex-start; gap: 10px; align-self: stretch; flex: 1 1 100%; min-width: 0; }

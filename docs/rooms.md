@@ -110,8 +110,8 @@ on the room's humidity, to the target set with − and +, in their manual mode:
 ## Windows, doors and presence
 
 A room shows whether a window or a door is open and whether someone is in.
-The conditions of the schedule use the windows and the presence. Refer to
-[Conditions](#conditions). Automations can use the room's three binary
+The rules of the schedule use the windows and the presence. Refer to
+[Rules](#rules). Automations can use the room's three binary
 sensors: *Windows*, *Doors* and *Presence*.
 
 * **Windows:** the room's windows are open while any of them is, or while
@@ -248,8 +248,9 @@ Use the buttons on the card:
 The Schedule page has these parts:
 
 * **Status**: the same as the Schedule card on the room page. In a slot with
-  conditions, the status also shows the window, the presence and the
-  condition that matches.
+  rules, the status also shows the window, the presence and the rule that
+  each group uses now. For example: *Purifiers: rule 3 · Humidifiers: the
+  slot's settings*.
 * **A change on the room**: how long a change on the room lasts. Refer to
   [A change on the room](#a-change-on-the-room).
 * **Week**: a bar for each day. Slots with the same settings have the same
@@ -285,53 +286,81 @@ To copy a day to other days:
 The copy replaces the slots of those days. **Reset to default** gives the
 selected day the three default slots again.
 
-### Conditions
+### Rules
 
 A slot can have other settings while a window is open or while the room is
-empty. These are the conditions of the slot. The settings of the slot are
-its default. The room uses the default when no condition matches.
+empty. These are the rules of the slot. A slot has a maximum of eight rules.
 
-The Schedule page shows **Add condition** on each slot when the room has a
+Each rule has two parts:
+
+* **If**: a value for one or more dimensions. The dimensions are *Window*
+  (open or closed) and *Presence* (occupied or empty). A dimension that the
+  rule does not name is *Any*.
+* **Settings**: for each group, *Not set* or *Set*. *Set* gives the group
+  its own settings.
+
+The order of the rules is important. For each group, the schedule uses the
+first rule that matches and sets that group. When no rule sets a group, the
+group uses the settings of the slot (*Otherwise*). Two rules can match at
+the same time.
+
+Example, for the purifiers:
+
+| Rule | If | Purifiers |
+|---|---|---|
+| 1 | Occupied + window open | Manual 1 |
+| 2 | Window open | Off |
+| 3 | Occupied | Auto · Fast |
+| Otherwise | | Auto · Normal |
+
+| Window | Presence | The purifiers use |
+|---|---|---|
+| Open | Occupied | Rule 1: Manual 1 |
+| Open | Empty | Rule 2: Off |
+| Closed | Occupied | Rule 3: Auto · Fast |
+| Closed | Empty | Otherwise: Auto · Normal |
+
+Each group has its own result. For example, rule 1 can set only the
+purifiers and rule 2 only the humidifiers. When the window is open and the
+room is occupied, the purifiers use rule 1 and the humidifiers use rule 2.
+
+The Schedule page shows **Add rule** on each slot when the room has a
 window sensor, detects open windows, or has a presence sensor. The doors do
 not count.
 
-Each condition is one cell of the room's grid:
+To add a rule:
 
-| | Empty | Occupied |
-|---|---|---|
-| **Window closed** | cell | cell |
-| **Window open** | cell | cell |
+1. Push **Add rule** on the slot.
+2. For each dimension, select **Any** or a value.
+3. For the purifiers, select **Not set** or **Set**.
+4. For **Set**, select the settings of the purifiers.
+5. Do steps 3 and 4 again for the humidifiers.
 
-A room with only window sensors has the two rows. A room with only presence
-sensors has the two columns. A condition can also be a full row or column,
-for example *Window open*. Two conditions never cover the same cell, thus no
-condition comes first. A slot has a maximum of four conditions.
+A new rule names the window (or the presence, when the room has no window
+sensor). Its purifiers start from the settings of the slot. **Any** is not
+available on the only dimension that a rule names: a rule names one
+dimension at minimum.
 
-To add a condition:
+To change the order, push the up arrow or the down arrow on the rule. To
+delete a rule, push **Delete** on the rule.
 
-1. Push **Add condition** on the slot.
-2. Select a free cell. A grey cell is used by another condition.
-3. Push **Add**.
-4. For the purifiers, select **Default** or **Set**.
-5. For **Set**, select the settings of the purifiers.
-6. Do steps 4 and 5 again for the humidifiers.
-
-**Default** uses the settings of the slot. **Set** starts from the settings of
-the slot. The slot card shows *active now* on the condition that matches
-now. The week shows ◆ and the number of conditions on each slot that has
-conditions.
-
-To delete a condition, push **Delete** on the condition.
+The slot card shows *active now* and the group on each rule that a group
+uses now. *Otherwise* shows the groups that use the settings of the slot.
+A rule that can never apply to a group shows *Never used*: an earlier rule
+always matches first. The week shows ◆ and the number of rules on each
+slot that has rules.
 
 The schedule watches the windows and the presence during the slot:
 
-* When the room changes, the schedule applies the settings of the condition
-  that matches, or the default. It sends only the groups that change.
-* A change on the room holds while the room stays the same. When the window
-  or the presence gives the group other settings, the schedule takes the
-  group back.
-* A sensor that is unavailable matches no condition. For example, the room
-  uses the default when its presence is not known.
+* When the room changes, the schedule applies the settings of the rules
+  that match, or the settings of the slot. It sends only the groups that
+  change.
+* A change on the room wins over the rules. The group stays as you set it
+  until the next slot with other settings or rules, or for the set time.
+  The window and the presence do not end the change. After the change, the
+  schedule applies the rule that matches then.
+* A sensor that is unavailable matches no rule that names it. For example,
+  a rule for *Occupied* does not match when the presence is not known.
 * *Occupied for … min after* also applies. The room changes to *Empty* only
   after that time.
 
@@ -353,8 +382,8 @@ You can change a group of the room yourself while the schedule runs. For
 example, use the room page, a card, the room's fan or an automation. The
 schedule then leaves that group alone:
 
-* **Until the next slot** (default): until a slot with other settings for
-  that group starts.
+* **Until the next slot** (default): until a slot with other settings or
+  rules for that group starts. The window and the presence do not end it.
 * **For some minutes**: for 15 to 240 minutes (default 60). Then the
   schedule applies the current slot again.
 
@@ -465,7 +494,7 @@ Each room is a device in its area, for dashboards, voice and automations:
 | **The room** (fan) | Air quality: on / off is the control, the presets are Manual, Quiet, Normal and Fast. The speed (4 speeds) is the room's speed: the level after the mode (Fast 1, 2, 3, 4; Normal 1, 2, 3, 3; Quiet 1, 2, 2, 2). The purifiers follow it on their own speeds. Setting a speed runs every purifier at that level for one hold time; in Manual it is Manual's level. `purifiers` lists its purifiers; `offline` and `filter_low` list the purifiers with that problem (empty when all is well). `names`, `modes` (`offline`, `off`, or the purifier's own mode in lower case: `auto`, `manual`, `sleep`), `speeds` (its own speed, 0 while off) and `filters` (its filter life left in %, -1 without a filter sensor) and `held_until` (until when the room leaves a purifier alone after you changed it yourself, a local ISO time, empty while the room sets it) have one entry per purifier, in the order of `purifiers`, for wall screens. They are not kept in the history |
 | **The room** (humidifier) | Humidity: on / off is the control, the modes are Manual and Auto, the target is the room's target, the humidity the room's. `humidifiers` lists its humidifiers; `offline`, `no_tank` (the tank is out) and `no_water` (the tank is in and empty) list the humidifiers with that problem, each humidifier in one list at most (empty when all is well). `names`, `modes` (as for the purifiers) and `levels` (its own mist level, 0 while off or without one) and `held_until` (as for the purifiers) have one entry per humidifier, in the order of `humidifiers`. They are not kept in the history |
 | **Schedule** (switch) | On: the room follows its weekly schedule. Turned on, the room applies the current slot immediately. Off: the room keeps its settings |
-| **Schedule** (sensor) | *off*, *following*, *overridden* (a change on the room holds a group) or *paused*. For each group (`purifiers`, `humidifiers`): its setting now and next as one word (`off`, `manual_2`, `quiet`, `normal`, `fast`, `auto_45`), `..._next_start`, `..._override` and `..._override_until`. Also `slot_end`, `next_start` (the next slot with other settings) and `paused_until`. `condition_window` and `condition_presence`: the cell of the condition that matches now (`open`, `closed`, `occupied`, `empty`), or none for the default. The times are local ISO text: characters 11–16 are the time (HH:MM) |
+| **Schedule** (sensor) | *off*, *following*, *overridden* (a change on the room holds a group) or *paused*. For each group (`purifiers`, `humidifiers`): its setting now and next as one word (`off`, `manual_2`, `quiet`, `normal`, `fast`, `auto_45`), `..._next_start`, `..._override` and `..._override_until`. Also `slot_end`, `next_start` (the next slot with other settings) and `paused_until`. The settings include the rules of the slot. The times are local ISO text: characters 11–16 are the time (HH:MM) |
 | **Mist level** (number) | 0–4: setting 1–4 runs the room's humidifiers in Manual at that level (and turns the humidity control on), 0 leaves Manual hands off. Shows the level they run at, in Auto too, with `manual`. Only with a humidifier |
 | **Control** (switch) | Off: the room leaves its purifiers alone |
 | **Level** (sensor) | 1–4, the level that the air quality asks for, with the reason; 0 while it lets go. The room's speed is this level after the mode |

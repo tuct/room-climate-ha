@@ -138,11 +138,11 @@ closed and after a restart.
 - **Windows, doors and presence:** an open window or door and whether
   someone is in, from the area's sensors, and an open window from a quick
   drop of a temperature or CO₂ sensor (two options). The schedule
-  conditions use the windows and the presence.
+  rules use the windows and the presence.
 - **Weekly schedule:** each room sets its purifiers and humidifiers in time
-  slots, Monday to Sunday. A slot can have conditions: other settings while
-  a window is open or while the room is empty. A change on the room holds
-  until the next slot. The **Schedule** switch turns the schedule on and off.
+  slots, Monday to Sunday. A slot can have rules: other settings while a
+  window is open or while the room is empty. The first rule that matches
+  wins. A change on the room holds until the next slot. The **Schedule** switch turns the schedule on and off.
 - **The room's values:** temperature, humidity and PM2.5 with their min and
   max, and the Room AQI.
 - **One device per room,** with a fan for the air, a humidifier for the

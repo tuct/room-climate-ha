@@ -448,10 +448,8 @@ class RoomScheduleSensor(RoomEntity, SensorEntity):
     `humidifiers`) its setting now and next as one word (off, manual_2,
     quiet, normal, fast, auto_45), when the next one starts, and whether a
     change on the room overrides the schedule, until when. Times are local
-    ISO text: characters 11-16 are the time of day (HH:MM). The condition
-    the room is in now, by its cell: `condition_window` (open, closed) and
-    `condition_presence` (occupied, empty), None where it names neither or
-    the slot's own settings apply.
+    ISO text: characters 11-16 are the time of day (HH:MM). The settings
+    are those that apply now, the slot's rules included.
     """
 
     _platform_domain = "sensor"
@@ -482,8 +480,6 @@ class RoomScheduleSensor(RoomEntity, SensorEntity):
             "slot_end": status["slot_end"],
             "next_start": status["next_start"],
             "paused_until": status["paused_until"],
-            "condition_window": (status.get("condition") or {}).get("window"),
-            "condition_presence": (status.get("condition") or {}).get("presence"),
         }
         for group in GROUPS:
             info = status[group]

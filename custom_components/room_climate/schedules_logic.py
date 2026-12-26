@@ -10,12 +10,13 @@ groups, as the room page sets them:
 * humidifiers: `{"mode": "off"}`, `{"mode": "manual", "level": 1-4}` or
   `{"mode": "auto", "target": 30-70}`
 
-A slot can have conditions on the room's windows and presence, at most
-four: each is one cell of the room's grid (window closed or open, presence
-empty or occupied; only what the room has sensors for), and cells never
-overlap. In a condition each group uses the slot's setting (None) or one of
-its own. While a condition's cell is what the room is, its settings apply;
-otherwise the slot's.
+A slot can have rules on the room's dimensions (its windows and its
+presence), at most eight, in order. A rule names one or more dimensions with
+a value each (window open or closed, presence occupied or empty); one it
+leaves out matches any value. A rule sets a group (its own setting) or not
+(None). Each group takes the first matching rule that sets it, else the
+slot's setting. A dimension the room does not know (no sensor, unavailable)
+matches no rule that names it.
 
 Slots have no names; a slot's id is unique within its day only. The engine
 (schedules.py) puts a slot's settings on the room (room_changes); the room
@@ -66,13 +67,14 @@ OVERRIDE_MIN = (15, 240)
 DEFAULT_OVERRIDE_MIN = 60
 DEFAULT_TARGET = 45
 
-# a condition's cell: the room's windows and presence
+# the room's dimensions a rule can name, with their values; a new one is
+# one more entry here, plus its source in rooms.schedule_sensors
 WINDOW = "window"
 PRESENCE = "presence"
 CLOSED, OPEN = "closed", "open"
 EMPTY, OCCUPIED = "empty", "occupied"
-CELL_VALUES = {WINDOW: (CLOSED, OPEN), PRESENCE: (EMPTY, OCCUPIED)}
-MAX_CONDITIONS = 4
+DIMENSIONS = {WINDOW: (OPEN, CLOSED), PRESENCE: (OCCUPIED, EMPTY)}
+MAX_RULES = 8
 
 # the room's settings of each group: a change of one of them by anyone but
 # the schedule overrides that group
@@ -137,35 +139,22 @@ def parse_settings(group: str, data: Any) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class Condition:
-    """A slot's condition: its cell (`when`), and each group's own setting (None: the slot's)."""
+class Rule:
+    """A slot's rule: what it needs (`when`), and the groups it sets (None: not set)."""
 
     when: Mapping[str, str]
     purifiers: Settings | None = None
     humidifiers: Settings | None = None
 
     def settings(self, group: str) -> Settings | None:
-        """A group's own setting in this condition, or None."""
+        """A group's setting in this rule, or None."""
         return self.purifiers if group == PURIFIERS else self.humidifiers
 
     def matches(self, sensors: Sensors | None) -> bool:
-        """Whether the room is in this cell now."""
+        """Whether the room is as the rule needs now."""
         if sensors is None:
             return False
         return all(sensors.get(key) == value for key, value in self.when.items())
-
-    def overlaps(self, other: Condition) -> bool:
-        """Whether both can match at once: they agree on what both name."""
-        shared = [key for key in self.when if key in other.when]
-        return all(other.when[key] == self.when[key] for key in shared)
-
-    def order(self) -> tuple[int, int]:
-        """The grid's order: window closed first, then empty first."""
-        window, presence = (
-            CELL_VALUES[key].index(self.when[key]) if key in self.when else -1
-            for key in (WINDOW, PRESENCE)
-        )
-        return window, presence
 
     def as_dict(self) -> dict[str, Any]:
         """As stored and sent to the panel."""
@@ -176,23 +165,24 @@ class Condition:
         }
 
 
-def parse_condition(data: Any, what: str) -> Condition:
-    """One condition of a slot; raises RoomError."""
+def parse_rule(data: Any, what: str) -> Rule:
+    """One rule of a slot; raises RoomError."""
     if not isinstance(data, Mapping):
         raise RoomError(ERR_INVALID, f"{what} must be an object")
     when = data.get("when")
+    names = " or ".join(DIMENSIONS)
     if not isinstance(when, Mapping) or not when:
-        raise RoomError(ERR_INVALID, f"{what}: when must name the window or presence")
+        raise RoomError(ERR_INVALID, f"{what}: when must name the {names}")
     for key, value in when.items():
-        if key not in CELL_VALUES:
-            raise RoomError(ERR_INVALID, f"{what}: when names window or presence only")
-        if value not in CELL_VALUES[key]:
-            raise RoomError(ERR_INVALID, f"{what}: {key} must be {' or '.join(CELL_VALUES[key])}")
+        if key not in DIMENSIONS:
+            raise RoomError(ERR_INVALID, f"{what}: when names the {names} only")
+        if value not in DIMENSIONS[key]:
+            raise RoomError(ERR_INVALID, f"{what}: {key} must be {' or '.join(DIMENSIONS[key])}")
     groups = {
         group: None if data.get(group) is None else parse_settings(group, data.get(group))
         for group in GROUPS
     }
-    return Condition(dict(when), groups[PURIFIERS], groups[HUMIDIFIERS])
+    return Rule(dict(when), groups[PURIFIERS], groups[HUMIDIFIERS])
 
 
 @dataclass(frozen=True)
@@ -204,28 +194,49 @@ class Slot:
     end: int
     purifiers: Settings = field(default_factory=lambda: {"mode": AUTO, "profile": AQ_NORMAL})
     humidifiers: Settings = field(default_factory=lambda: {"mode": AUTO, "target": DEFAULT_TARGET})
-    conditions: tuple[Condition, ...] = ()
+    rules: tuple[Rule, ...] = ()
 
     def settings(self, group: str) -> Settings:
-        """A group's setting in this slot (when no condition matches)."""
+        """A group's setting in this slot (when no rule sets it)."""
         return self.purifiers if group == PURIFIERS else self.humidifiers
 
-    def condition(self, sensors: Sensors | None) -> Condition | None:
-        """The condition the room is in now, if any."""
-        return next((c for c in self.conditions if c.matches(sensors)), None)
+    def rule_for(self, group: str, sensors: Sensors | None) -> int | None:
+        """The index of the first matching rule that sets the group, or None."""
+        return next(
+            (
+                index
+                for index, rule in enumerate(self.rules)
+                if rule.settings(group) is not None and rule.matches(sensors)
+            ),
+            None,
+        )
 
     def effective(self, group: str, sensors: Sensors | None) -> Settings:
-        """A group's setting now: its condition's own, else the slot's."""
-        condition = self.condition(sensors)
-        own = condition.settings(group) if condition is not None else None
+        """A group's setting now: the first matching rule's that sets it, else the slot's."""
+        index = self.rule_for(group, sensors)
+        own = self.rules[index].settings(group) if index is not None else None
         return own if own is not None else self.settings(group)
 
+    def plan(self, group: str) -> dict[str, Any]:
+        """What the slot does with a group, whatever the room is: its setting and its rules for it.
+
+        A change on the room holds (until the next slot) while this stays the same.
+        """
+        return {
+            "settings": dict(self.settings(group)),
+            "rules": [
+                {"when": dict(rule.when), "settings": dict(own)}
+                for rule in self.rules
+                if (own := rule.settings(group)) is not None
+            ],
+        }
+
     def same_settings(self, other: Slot) -> bool:
-        """Whether both slots set the same, conditions included."""
+        """Whether both slots set the same, rules included."""
         return (
             self.purifiers == other.purifiers
             and self.humidifiers == other.humidifiers
-            and self.conditions == other.conditions
+            and self.rules == other.rules
         )
 
     def as_dict(self) -> dict[str, Any]:
@@ -236,7 +247,7 @@ class Slot:
             "end": _hhmm(self.end),
             PURIFIERS: dict(self.purifiers),
             HUMIDIFIERS: dict(self.humidifiers),
-            "conditions": [condition.as_dict() for condition in self.conditions],
+            "rules": [rule.as_dict() for rule in self.rules],
         }
 
 
@@ -312,7 +323,7 @@ def parse_day(data: Any, day: str) -> tuple[Slot, ...]:
                 end,
                 parse_settings(PURIFIERS, raw.get(PURIFIERS)),
                 parse_settings(HUMIDIFIERS, raw.get(HUMIDIFIERS)),
-                _parse_conditions(raw.get("conditions"), what),
+                _parse_rules(raw.get("rules"), what),
             )
         )
         at = end
@@ -322,19 +333,15 @@ def parse_day(data: Any, day: str) -> tuple[Slot, ...]:
     return tuple(slot if slot.id else replace(slot, id=next(free)) for slot in slots)
 
 
-def _parse_conditions(data: Any, what: str) -> tuple[Condition, ...]:
-    """A slot's conditions, in the grid's order; at most four, no two that overlap."""
+def _parse_rules(data: Any, what: str) -> tuple[Rule, ...]:
+    """A slot's rules, in their order (the first that matches comes first); at most eight."""
     if data is None:
         return ()
     if not isinstance(data, list):
-        raise RoomError(ERR_INVALID, f"{what}: conditions must be a list")
-    if len(data) > MAX_CONDITIONS:
-        raise RoomError(ERR_INVALID, f"{what} has more than {MAX_CONDITIONS} conditions")
-    conditions = [parse_condition(raw, f"{what} condition {n}") for n, raw in enumerate(data, 1)]
-    for n, condition in enumerate(conditions):
-        if any(condition.overlaps(other) for other in conditions[n + 1 :]):
-            raise RoomError(ERR_INVALID, f"{what}: two conditions cover the same cell")
-    return tuple(sorted(conditions, key=Condition.order))
+        raise RoomError(ERR_INVALID, f"{what}: rules must be a list")
+    if len(data) > MAX_RULES:
+        raise RoomError(ERR_INVALID, f"{what} has more than {MAX_RULES} rules")
+    return tuple(parse_rule(raw, f"{what} rule {n}") for n, raw in enumerate(data, 1))
 
 
 def parse_schedule(data: Any) -> Schedule:
@@ -408,8 +415,8 @@ def next_change(
 ) -> tuple[date, Slot] | None:
     """The next slot whose settings (of one group, or of either) differ from the one before.
 
-    The settings as the room is now (`sensors`): a condition's where it
-    matches. None when the whole week sets the same.
+    The settings as the room is now (`sensors`): the first matching rule's
+    that sets the group, else the slot's. None when the whole week sets the same.
     """
     groups = (group,) if group else GROUPS
     before = slot_at(schedule, when)
@@ -417,6 +424,20 @@ def next_change(
         if any(slot.effective(g, sensors) != before.effective(g, sensors) for g in groups):
             return day, slot
         before = slot
+    return None
+
+
+def next_plan_change(schedule: Schedule, when: datetime, group: str) -> tuple[date, Slot] | None:
+    """The next slot that does something else with a group, whatever the room is.
+
+    A change on the room until the next slot ends there. None when the whole
+    week does the same.
+    """
+    before = slot_at(schedule, when).plan(group)
+    for day, slot in edges_after(schedule, when):
+        if (plan := slot.plan(group)) != before:
+            return day, slot
+        before = plan
     return None
 
 

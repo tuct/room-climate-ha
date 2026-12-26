@@ -118,9 +118,11 @@ only it does: putting Levoit units on ESPHome and updating them.
   room page has a **Schedule** card with its switch, pause and resume. The
   **Schedule** page shows the week as coloured bars and edits each day's
   slots, copies a day to other days and sets how long a change on the room
-  lasts. A slot can have conditions: other settings while a window is open
-  or the room is empty, one cell of the room's window and presence grid
-  each. The schedule follows the windows and the presence during the slot.
+  lasts. A slot can have up to eight rules, in order: other settings while a
+  window is open or the room is empty. For each group, the first rule that
+  matches and sets it wins, else the slot's settings. The schedule follows
+  the windows and the presence during the slot; a change on the room wins
+  over the rules until it ends.
   See [Rooms](rooms.md#schedule). The panel's controls take the
   Tessera style, on the room cards and pages, the device cards and pages and
   the thermostats: a round button for power, a mode track and a level track,

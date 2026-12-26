@@ -1459,7 +1459,7 @@ class RoomManager:
             if runner is not None
             else idle_humidity(config, humidity)
         )
-        # windows, doors and presence, shown (and a schedule's conditions);
+        # windows, doors and presence, shown (and a schedule's rules);
         # an open window detected (from the temperature, from the CO2) among the windows
         detect = config.window_detect
         by_temp = runner.window.state if runner is not None and detect.temperature else None
@@ -1499,7 +1499,7 @@ class RoomManager:
 
     @callback
     def schedule_sensors(self, room_id: str) -> dict[str, str | None]:
-        """The room's windows and presence in words, for its schedule's conditions.
+        """The room's windows and presence in words, for its schedule's rules.
 
         None where it has no such sensor or none reports.
         """

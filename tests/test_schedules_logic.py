@@ -11,13 +11,14 @@ from custom_components.room_climate.rooms_logic import RoomError
 from custom_components.room_climate.schedules_logic import (
     DAYS,
     HUMIDIFIERS,
-    MAX_CONDITIONS,
+    MAX_RULES,
     PURIFIERS,
     Schedule,
     changed_groups,
     copy_day,
     default_day,
     next_change,
+    next_plan_change,
     parse_day,
     parse_schedule,
     room_changes,
@@ -166,87 +167,130 @@ def test_changed_groups() -> None:
 
 
 OFF = {"mode": "off"}
+FAST = {"mode": "auto", "profile": "fast"}
+MANUAL_1 = {"mode": "manual", "level": 1}
 OPEN = {"window": "open"}
-EMPTY_CLOSED = {"presence": "empty", "window": "closed"}
+OCCUPIED = {"presence": "occupied"}
+
+# the room's four states
+CLOSED_EMPTY = {"window": "closed", "presence": "empty"}
+CLOSED_OCCUPIED = {"window": "closed", "presence": "occupied"}
+OPEN_EMPTY = {"window": "open", "presence": "empty"}
+OPEN_OCCUPIED = {"window": "open", "presence": "occupied"}
 
 
-def test_conditions() -> None:
-    """A slot's conditions: one cell each, in the grid's order; own settings or the slot's."""
-    (slot,) = parse_day(
-        [
-            _slot(
-                "00:00",
-                "24:00",
-                conditions=[
-                    {"when": OPEN, HUMIDIFIERS: OFF},
-                    {"when": EMPTY_CLOSED, PURIFIERS: QUIET, HUMIDIFIERS: None},
-                ],
-            )
+def _one_slot(**more: Any):
+    (slot,) = parse_day([_slot("00:00", "24:00", **more)], "mon")
+    return slot
+
+
+def test_rules_first_match() -> None:
+    """If both: D; if window open: C; if occupied: A; otherwise: B. In the order given."""
+    slot = _one_slot(
+        purifiers=NORMAL,  # B
+        rules=[
+            {"when": {**OCCUPIED, **OPEN}, PURIFIERS: MANUAL_1},  # D
+            {"when": OPEN, PURIFIERS: OFF},  # C
+            {"when": OCCUPIED, PURIFIERS: QUIET},  # A
         ],
-        "mon",
     )
-    # window closed first
-    assert [c.as_dict() for c in slot.conditions] == [
-        {"when": EMPTY_CLOSED, PURIFIERS: QUIET, HUMIDIFIERS: None},
-        {"when": OPEN, PURIFIERS: None, HUMIDIFIERS: OFF},
-    ]
+    assert slot.effective(PURIFIERS, OPEN_OCCUPIED) == MANUAL_1
+    assert slot.effective(PURIFIERS, OPEN_EMPTY) == OFF
+    assert slot.effective(PURIFIERS, CLOSED_OCCUPIED) == QUIET
+    assert slot.effective(PURIFIERS, CLOSED_EMPTY) == NORMAL
+    assert [slot.rule_for(PURIFIERS, s) for s in (OPEN_OCCUPIED, OPEN_EMPTY)] == [0, 1]
+    assert slot.rule_for(PURIFIERS, CLOSED_EMPTY) is None
+    # the order is kept, overlaps and all; it round-trips
+    assert [r.as_dict()["when"] for r in slot.rules] == [{**OCCUPIED, **OPEN}, OPEN, OCCUPIED]
     assert parse_day([slot.as_dict()], "mon") == (slot,)
-    # the room now: the condition it is in, else the slot's settings
-    occupied = {"window": "closed", "presence": "occupied"}
-    empty = {"window": "closed", "presence": "empty"}
-    opened = {"window": "open", "presence": "empty"}
-    assert slot.condition(occupied) is None
-    assert slot.effective(PURIFIERS, occupied) == NORMAL
-    assert slot.condition(empty).when == EMPTY_CLOSED
-    assert slot.effective(PURIFIERS, empty) == QUIET
-    assert slot.effective(HUMIDIFIERS, empty) == HUM  # the slot's
-    assert slot.effective(HUMIDIFIERS, opened) == OFF
-    assert slot.effective(PURIFIERS, opened) == NORMAL
-    # no sensor, or no state: no condition
-    assert slot.condition(None) is None
-    assert slot.condition({"window": None, "presence": None}) is None
-    # conditions count as settings: the same times and settings without them differ
-    (bare,) = parse_day([_slot("00:00", "24:00")], "mon")
-    assert not bare.same_settings(slot)
-    assert bare.as_dict()["conditions"] == []
+    # another order, another result: "window open" first hides "both"
+    swapped = _one_slot(
+        purifiers=NORMAL,
+        rules=[{"when": OPEN, PURIFIERS: OFF}, {"when": {**OCCUPIED, **OPEN}, PURIFIERS: FAST}],
+    )
+    assert swapped.effective(PURIFIERS, OPEN_OCCUPIED) == OFF
+
+
+def test_rules_fall_through_per_group() -> None:
+    """A rule that does not set a group leaves it to the next matching rule, then the slot."""
+    slot = _one_slot(
+        rules=[
+            {"when": OPEN, HUMIDIFIERS: OFF},
+            {"when": OCCUPIED, PURIFIERS: QUIET, HUMIDIFIERS: None},
+        ]
+    )
+    assert slot.effective(HUMIDIFIERS, OPEN_OCCUPIED) == OFF
+    assert slot.effective(PURIFIERS, OPEN_OCCUPIED) == QUIET  # rule 1 does not set it
+    assert slot.rule_for(PURIFIERS, OPEN_OCCUPIED) == 1
+    assert slot.effective(PURIFIERS, OPEN_EMPTY) == NORMAL
+    assert slot.effective(HUMIDIFIERS, CLOSED_OCCUPIED) == HUM
+
+
+def test_rules_unknown_sensor() -> None:
+    """A dimension the room does not know matches no rule that names it."""
+    slot = _one_slot(
+        rules=[{"when": {**OPEN, **OCCUPIED}, PURIFIERS: OFF}, {"when": OCCUPIED, PURIFIERS: QUIET}]
+    )
+    assert slot.effective(PURIFIERS, None) == NORMAL
+    assert slot.effective(PURIFIERS, {"window": None, "presence": None}) == NORMAL
+    # no window sensor: the presence rule still works
+    assert slot.effective(PURIFIERS, {"window": None, "presence": "occupied"}) == QUIET
+
+
+def test_rules_count_as_settings() -> None:
+    """Rules are part of a slot's settings; old conditions are dropped."""
+    ruled = _one_slot(rules=[{"when": OPEN, HUMIDIFIERS: OFF}])
+    bare = _one_slot()
+    assert not bare.same_settings(ruled)
+    assert bare.as_dict()["rules"] == []
+    old = _one_slot(conditions=[{"when": OPEN, HUMIDIFIERS: OFF}])
+    assert old == bare
+    # a slot's plan for a group: its setting and the rules that set it
+    assert ruled.plan(PURIFIERS) == bare.plan(PURIFIERS)
+    assert ruled.plan(HUMIDIFIERS) == {
+        "settings": HUM,
+        "rules": [{"when": OPEN, "settings": OFF}],
+    }
 
 
 @pytest.mark.parametrize(
-    ("conditions", "message"),
+    ("rules", "message"),
     [
-        ([{"when": OPEN}, {"when": {"window": "open", "presence": "occupied"}}], "same cell"),
-        ([{"when": OPEN}, {"when": OPEN}], "same cell"),
         ([{"when": {}}], "when must name"),
+        ([{}], "when must name"),
+        (["open"], "rule 1 must be an object"),
         ([{"when": {"door": "open"}}], "window or presence only"),
-        ([{"when": {"window": "ajar"}}], "window must be closed or open"),
-        ([{"when": {"presence": "here"}}], "presence must be empty or occupied"),
+        ([{"when": {"window": "ajar"}}], "window must be open or closed"),
+        ([{"when": {"presence": "here"}}], "presence must be occupied or empty"),
         ([{"when": OPEN, PURIFIERS: {"mode": "turbo"}}], "mode must be"),
-        ("open", "conditions must be a list"),
-        (
-            [
-                {"when": {"window": w, "presence": p}}
-                for w in ("closed", "open")
-                for p in ("empty", "occupied")
-            ]
-            + [{"when": OPEN}],
-            f"more than {MAX_CONDITIONS} conditions",
-        ),
+        ("open", "rules must be a list"),
+        ([{"when": OPEN}] * (MAX_RULES + 1), f"more than {MAX_RULES} rules"),
     ],
 )
-def test_bad_conditions(conditions: Any, message: str) -> None:
-    """Each condition is one cell of the grid; cells never overlap."""
+def test_bad_rules(rules: Any, message: str) -> None:
+    """Each rule names known dimensions and values; at most eight."""
     with pytest.raises(RoomError, match=message):
-        parse_day([_slot("00:00", "24:00", conditions=conditions)], "mon")
+        parse_day([_slot("00:00", "24:00", rules=rules)], "mon")
 
 
-def test_next_change_with_conditions() -> None:
-    """The next change, as the room is now: a condition's settings where it matches."""
+def test_overlapping_rules_are_fine() -> None:
+    """The same `when` twice, or one inside another: allowed, the first wins."""
+    slot = _one_slot(
+        rules=[{"when": OPEN}, {"when": OPEN, PURIFIERS: QUIET}, {"when": {**OPEN, **OCCUPIED}}]
+    )
+    assert len(slot.rules) == 3
+    assert slot.effective(PURIFIERS, OPEN_OCCUPIED) == QUIET  # rule 1 sets nothing
+
+
+def test_next_change_with_rules() -> None:
+    """The next change, as the room is now; the next other plan, whatever the room is."""
     schedule = parse_schedule(
         {
             "days": {
                 day: [
-                    _slot("00:00", "12:00", NORMAL, conditions=[{"when": OPEN, PURIFIERS: QUIET}]),
-                    _slot("12:00", "24:00", QUIET),
+                    _slot("00:00", "12:00", NORMAL, rules=[{"when": OPEN, PURIFIERS: QUIET}]),
+                    _slot("12:00", "18:00", QUIET),
+                    _slot("18:00", "24:00", QUIET),
                 ]
                 for day in DAYS
             }
@@ -258,3 +302,9 @@ def test_next_change_with_conditions() -> None:
     assert (day, slot.start) == (date(2026, 12, 21), 12 * 60)
     # window open: quiet all along, so nothing changes
     assert next_change(schedule, monday, PURIFIERS, {"window": "open"}) is None
+    # the plan changes at 12:00 (the rule ends there) whatever the window does,
+    # and again at 00:00, not at 18:00
+    day, slot = next_plan_change(schedule, monday, PURIFIERS)
+    assert (day, slot.start) == (date(2026, 12, 21), 12 * 60)
+    day, slot = next_plan_change(schedule, datetime(2026, 12, 21, 13, 0), PURIFIERS)
+    assert (day, slot.start) == (date(2026, 12, 22), 0)

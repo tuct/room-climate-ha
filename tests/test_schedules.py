@@ -415,12 +415,21 @@ WINDOW_SENSOR = "binary_sensor.living_window"
 MOTION_SENSOR = "binary_sensor.living_motion"
 
 
-async def test_conditions_follow_window_and_presence(
+FAST = {"mode": "auto", "profile": "fast"}
+HUM_45 = {"mode": "auto", "target": 45}
+# overlapping, in order: both, then the window alone, then nobody there
+RULES = [
+    {"when": {"window": "open", "presence": "occupied"}, "purifiers": FAST},
+    {"when": {"window": "open"}, "humidifiers": {"mode": "off"}},
+    {"when": {"presence": "empty"}, "purifiers": QUIET},
+]
+
+
+async def _sensed_room(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
-) -> None:
-    """In a slot with conditions, the room's windows and presence pick the settings."""
+) -> tuple[MockConfigEntry, Any, str]:
+    """The room with a window (closed) and a motion sensor (someone there)."""
     entry, client, room_id = await _room(hass, hass_ws_client, freezer)
-    rooms = entry.runtime_data.rooms
     hass.states.async_set(WINDOW_SENSOR, "off", {"device_class": "window"})
     hass.states.async_set(MOTION_SENSOR, "on", {"device_class": "motion"})
     msg = await _call(
@@ -442,61 +451,116 @@ async def test_conditions_follow_window_and_presence(
     )
     assert msg["success"], msg
     await _settle(hass)
-    slot = {
-        "start": "00:00",
-        "end": "24:00",
-        "purifiers": NORMAL,
-        "humidifiers": {"mode": "auto", "target": 45},
-        "conditions": [
-            {"when": {"window": "open"}, "humidifiers": {"mode": "off"}},
-            {"when": {"window": "closed", "presence": "empty"}, "purifiers": QUIET},
-        ],
-    }
+    return entry, client, room_id
+
+
+def _window(hass: HomeAssistant, is_open: bool) -> None:
+    hass.states.async_set(WINDOW_SENSOR, "on" if is_open else "off", {"device_class": "window"})
+
+
+def _motion(hass: HomeAssistant, on: bool) -> None:
+    hass.states.async_set(MOTION_SENSOR, "on" if on else "off", {"device_class": "motion"})
+
+
+async def test_rules_follow_window_and_presence(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """In a slot with rules, each group takes its first matching rule, else the slot's."""
+    entry, client, room_id = await _sensed_room(hass, hass_ws_client, freezer)
+    rooms = entry.runtime_data.rooms
+    plain = {"start": "00:00", "end": "12:00", "purifiers": NORMAL, "humidifiers": HUM_45}
+    ruled = {**plain, "start": "12:00", "end": "24:00", "rules": RULES}
     started: list[Event] = []
     hass.bus.async_listen(f"{DOMAIN}_slot_started", started.append)
-    result = await _set(client, room_id, enabled=True, days={day: [slot] for day in DAYS})
+    result = await _set(client, room_id, enabled=True, days={day: [plain, ruled] for day in DAYS})
     await _settle(hass)
-    # occupied, window closed: the slot's own settings
-    assert result["status"]["condition"] is None
-    assert result["status"]["sensors"] == {"window": "closed", "presence": "occupied"}
-    assert result["status"]["conditions"] == 2
+    # Monday 23:15, occupied, window closed: no rule matches, the slot's own settings
+    status = result["status"]
+    assert status["rules"] == 3
+    assert status["sensors"] == {"window": "closed", "presence": "occupied"}
+    assert status["purifiers"]["rule"] is None
     assert rooms.rooms[room_id].aq_mode == "normal"
     assert rooms.rooms[room_id].hum_enabled is True
-    state = hass.states.get(SCHEDULE)
-    assert state.attributes["condition_window"] is None
+    assert "condition_window" not in hass.states.get(SCHEDULE).attributes
 
-    # the window opens: the humidifiers go off at once; the purifiers keep the slot's
-    hass.states.async_set(WINDOW_SENSOR, "on", {"device_class": "window"})
+    # the window opens: rule 1 for the purifiers, rule 2 for the humidifiers, at once
+    _window(hass, True)
     await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "fast"
     assert rooms.rooms[room_id].hum_enabled is False
-    assert rooms.rooms[room_id].aq_mode == "normal"
-    assert started[-1].data["condition"] == {"window": "open"}
-    assert started[-1].data["actions"] == {"humidifiers": {"mode": "off"}}
+    assert started[-1].data["rules"] == {"purifiers": 1, "humidifiers": 2}
     state = hass.states.get(SCHEDULE)
     assert state.state == "following"
-    assert state.attributes["condition_window"] == "open"
-    assert state.attributes["condition_presence"] is None
+    assert state.attributes["purifiers"] == "fast"
     assert state.attributes["humidifiers"] == "off"
+    status = rooms.schedules.status(room_id)
+    assert [status[group]["rule"] for group in ("purifiers", "humidifiers")] == [1, 2]
 
-    # closed, and nobody there after the hold: quiet, the humidifiers back on
-    hass.states.async_set(WINDOW_SENSOR, "off", {"device_class": "window"})
-    hass.states.async_set(MOTION_SENSOR, "off", {"device_class": "motion"})
+    # closed, and nobody there after the hold: rule 3, the humidifiers back on
+    _window(hass, False)
+    _motion(hass, False)
     await _settle(hass)
     assert rooms.rooms[room_id].hum_enabled is True
     assert rooms.rooms[room_id].aq_mode == "normal"  # still occupied, for the hold
     await _at(hass, freezer, "2026-12-21T23:17:30")
     assert rooms.rooms[room_id].aq_mode == "quiet"
-    state = hass.states.get(SCHEDULE)
-    assert state.attributes["condition_window"] == "closed"
-    assert state.attributes["condition_presence"] == "empty"
-    assert state.attributes["purifiers"] == "quiet"
+    assert hass.states.get(SCHEDULE).attributes["purifiers"] == "quiet"
 
-    # a change by hand holds while the room stays as it is
+    # a change on the room wins over the rules, until the next slot with another plan
+    await rooms.async_change(room_id, aq_mode="manual", manual_level=3)
+    await _settle(hass)
+    state = hass.states.get(SCHEDULE)
+    assert state.state == "overridden"
+    assert state.attributes["purifiers_override_until"].startswith("2026-12-22T00:00:00")
+    # someone comes in, the window opens: the purifiers stay as set,
+    # the humidifiers (not overridden) follow rule 2
+    _motion(hass, True)
+    _window(hass, True)
+    await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "manual"
+    assert rooms.rooms[room_id].hum_enabled is False
+    assert hass.states.get(SCHEDULE).state == "overridden"
+
+    # midnight: the plain slot, a new plan; the change ends, the slot applies
+    await _at(hass, freezer, "2026-12-22T00:00:01")
+    assert rooms.rooms[room_id].aq_mode == "normal"
+    assert rooms.rooms[room_id].hum_enabled is True
+    assert hass.states.get(SCHEDULE).state == "following"
+
+
+async def test_rules_after_an_override_ends(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
+) -> None:
+    """After the minutes, or on resume, the rule that matches then applies."""
+    entry, client, room_id = await _sensed_room(hass, hass_ws_client, freezer)
+    rooms = entry.runtime_data.rooms
+    slot = {"start": "00:00", "end": "24:00", "purifiers": NORMAL, "humidifiers": HUM_45}
+    slot["rules"] = [{"when": {"window": "open"}, "purifiers": QUIET}]
+    await _set(
+        client,
+        room_id,
+        enabled=True,
+        override={"kind": "minutes", "minutes": 30},
+        days={day: [slot] for day in DAYS},
+    )
+    await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "normal"
+    await rooms.async_change(room_id, aq_mode="manual", manual_level=3)
+    await _settle(hass)
+    _window(hass, True)
+    await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "manual"
+    await _at(hass, freezer, "2026-12-21T23:45:01")
+    assert rooms.rooms[room_id].aq_mode == "quiet"
+    assert hass.states.get(SCHEDULE).state == "following"
+
+    # by hand again, the window closes, then resume: the slot's own setting now
     await rooms.async_change(room_id, aq_mode="fast")
     await _settle(hass)
-    assert hass.states.get(SCHEDULE).state == "overridden"
-    # someone comes in: other settings for the purifiers, so the schedule takes them back
-    hass.states.async_set(MOTION_SENSOR, "on", {"device_class": "motion"})
+    _window(hass, False)
+    await _settle(hass)
+    assert rooms.rooms[room_id].aq_mode == "fast"
+    await hass.services.async_call(DOMAIN, "schedule_resume", {"room": SCHEDULE}, blocking=True)
     await _settle(hass)
     assert rooms.rooms[room_id].aq_mode == "normal"
     assert hass.states.get(SCHEDULE).state == "following"
