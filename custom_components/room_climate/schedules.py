@@ -49,7 +49,6 @@ from .schedules_logic import (
     Settings,
     Slot,
     changed_groups,
-    copy_day,
     day_of,
     edges_after,
     next_change,
@@ -379,11 +378,6 @@ class Schedules:
     async def async_set_enabled(self, room_id: str, enabled: bool) -> None:
         """Turn a room's schedule on or off (its switch)."""
         await self.async_set(room_id, {**self.get(room_id).as_dict(), "enabled": enabled})
-
-    async def async_copy_day(self, room_id: str, source: str, targets: list[str]) -> Schedule:
-        """Copy one day's slots to other days."""
-        self._room(room_id)
-        return await self.async_set(room_id, copy_day(self.get(room_id), source, targets).as_dict())
 
     async def async_pause(
         self, room_id: str, *, minutes: int | None = None, until_next_slot: bool = False

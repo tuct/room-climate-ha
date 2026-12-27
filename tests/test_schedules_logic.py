@@ -15,7 +15,6 @@ from custom_components.room_climate.schedules_logic import (
     PURIFIERS,
     Schedule,
     changed_groups,
-    copy_day,
     default_day,
     next_change,
     next_plan_change,
@@ -35,11 +34,13 @@ def _slot(start: str, end: str, purifiers: Any = NORMAL, humidifiers: Any = HUM,
 
 
 def test_default_schedule() -> None:
-    """Off, three slots every day: quiet at night, normal by day, 45 % all day."""
+    """Off, every day follows the default day: quiet at night, normal by day, 45 % all day."""
     schedule = parse_schedule({})
     assert schedule == Schedule()
     assert not schedule.enabled
-    day = schedule.as_dict()["days"]["mon"]
+    assert schedule.as_dict()["days"] == dict.fromkeys(DAYS)
+    assert all(slots == schedule.default for slots in schedule.days.values())
+    day = schedule.as_dict()["default"]
     assert [(s["id"], s["start"], s["end"]) for s in day] == [
         ("s1", "00:00", "06:00"),
         ("s2", "06:00", "19:00"),
@@ -107,15 +108,45 @@ def test_bad_schedules() -> None:
         parse_schedule({"override": {"kind": "minutes", "minutes": 5}})
 
 
-def test_copy_day() -> None:
-    """A copy is a full copy: the target days get the source's slots."""
-    monday = [_slot("00:00", "08:30"), _slot("08:30", "24:00", QUIET)]
-    schedule = copy_day(parse_schedule({"days": {"mon": monday}}), "mon", ["tue", "fri"])
-    days = schedule.as_dict()["days"]
-    assert days["tue"] == days["mon"] == days["fri"]
-    assert days["wed"] == [s.as_dict() for s in default_day()]
-    with pytest.raises(RoomError, match="Not a day"):
-        copy_day(schedule, "mon", ["someday"])
+WEEKDAY = [_slot("00:00", "08:30"), _slot("08:30", "24:00", QUIET)]
+WEEKEND = [_slot("00:00", "24:00", QUIET)]
+
+
+def test_default_day_and_own_days() -> None:
+    """Each day follows the default day (None) or has its own slots."""
+    schedule = parse_schedule({"default": WEEKDAY, "days": {"sat": WEEKEND, "sun": None}})
+    assert set(schedule.own) == {"sat"}
+    days = schedule.days
+    assert days["mon"] == days["sun"] == schedule.default
+    assert [s.start for s in days["mon"]] == [0, 510]
+    assert [s.purifiers for s in days["sat"]] == [QUIET]
+    stored = schedule.as_dict()
+    assert stored["days"]["sat"] == [s.as_dict() for s in days["sat"]]
+    assert stored["days"]["mon"] is None
+    assert parse_schedule(stored) == schedule
+    with pytest.raises(RoomError, match="default must have at least one slot"):
+        parse_schedule({"default": []})
+    # the slot the room is in: the default's on a day that follows it
+    assert slot_at(schedule, datetime(2026, 12, 21, 9, 0)).purifiers == QUIET
+    assert slot_at(schedule, datetime(2026, 12, 26, 3, 0)).purifiers == QUIET
+    assert slot_at(schedule, datetime(2026, 12, 21, 3, 0)).purifiers == NORMAL
+
+
+def test_days_saved_before_the_default_day() -> None:
+    """Without a default day, the most common day becomes it; the days like it follow it."""
+    week = {day: WEEKDAY for day in DAYS[:5]} | {"sat": WEEKEND, "sun": WEEKEND}
+    schedule = parse_schedule({"days": week})
+    assert set(schedule.own) == {"sat", "sun"}
+    assert [s.start for s in schedule.default] == [0, 510]
+    assert parse_schedule({"days": week}).days == schedule.days
+    # a day not given was the default slots; a tie: the first
+    one = parse_schedule({"days": {"mon": WEEKEND}})
+    assert one.default == default_day()
+    assert set(one.own) == {"mon"}
+    tie = parse_schedule(
+        {"days": {day: WEEKDAY if i % 2 else WEEKEND for i, day in enumerate(DAYS)}}
+    )
+    assert [s.purifiers for s in tie.default] == [QUIET]
 
 
 def test_slot_at_and_next_change() -> None:

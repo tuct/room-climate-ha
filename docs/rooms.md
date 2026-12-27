@@ -253,16 +253,21 @@ The Schedule page has these parts:
   slot's settings*.
 * **A change on the room**: how long a change on the room lasts. Refer to
   [A change on the room](#a-change-on-the-room).
-* **Week**: a bar for each day. Slots with the same settings have the same
-  colour. A red line shows the time now.
+* **Week**: the days that use the default day (**Default on**), a bar for
+  the default day and a bar for each day with its own schedule. Slots with
+  the same settings have the same colour. A red line shows the time now.
 * **The day**: the slots of the selected day, one card for each slot.
+
+Each day uses the default day, or has its own schedule. A change to the
+default day applies to all days that use it. A new schedule has no day with
+its own schedule.
 
 The switch at the top of the page turns the schedule on or off. The page
 saves each change immediately.
 
-To change a day:
+To change the default day or a day with its own schedule:
 
-1. Select the day in the **Week** card.
+1. Select the bar of the day in the **Week** card.
 2. Push **−** or **+** adjacent to **Start** or **End** to move a slot
    boundary by 30 minutes.
 3. Select **Off**, **Manual** or **Auto** for each group of a slot.
@@ -276,15 +281,20 @@ in half. The new slot has the same settings.
 To delete a slot, push the delete button on the slot. The slot before it gets
 its time. The first slot gives its time to the next slot.
 
-To copy a day to other days:
+To give a day its own schedule:
 
-1. Select the day in the **Week** card.
-2. Push **Copy this day**.
-3. Select the days, or push **Weekdays**, **Weekend** or **All days**.
-4. Push **Copy to N days**.
+1. Select the day in **Default on**.
+2. Push **Own schedule for** and the day.
 
-The copy replaces the slots of those days. **Reset to default** gives the
-selected day the three default slots again.
+The day starts with the slots of the default day. Then you can change them.
+
+To make a day use the default day again:
+
+1. Select the bar of the day in the **Week** card.
+2. Push **Back to default**.
+
+The day loses its own slots. **Reset slots** gives the default day the three
+default slots again.
 
 ### Rules
 

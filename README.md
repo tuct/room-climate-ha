@@ -140,7 +140,8 @@ closed and after a restart.
   drop of a temperature or CO₂ sensor (two options). The schedule
   rules use the windows and the presence.
 - **Weekly schedule:** each room sets its purifiers and humidifiers in time
-  slots, Monday to Sunday. A slot can have rules: other settings while a
+  slots: a default day, and an own schedule for each day that needs one.
+  A slot can have rules: other settings while a
   window is open or while the room is empty. The first rule that matches
   wins. A change on the room holds until the next slot. The **Schedule** switch turns the schedule on and off.
 - **The room's values:** temperature, humidity and PM2.5 with their min and

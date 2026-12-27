@@ -87,8 +87,11 @@ test("the Schedule page: the status, the week, the day and its slots", async () 
   assert.match(html, /<span class="pill sc-badge fol"><i><\/i>Following<\/span>/);
   assert.match(html, /Purifiers Auto · Normal · Humidifiers Auto · 45 %/);
   assert.match(html, /Next: Purifiers Auto · Quiet · Humidifiers Auto · 45 % at 19:00/);
-  assert.equal((html.match(/class="sc-wrow/g) || []).length, 7);
-  assert.match(html, /class="sc-wrow on" aria-pressed="true" aria-label="Monday, 3 slots"/);
+  // every day has its own schedule here: the default day's row, then each day's
+  assert.equal((html.match(/class="sc-wrow/g) || []).length, 8);
+  assert.match(html, /class="sc-wrow def" aria-pressed="false" aria-label="Default day, 3 slots"/);
+  assert.match(html, /class="sc-wrow on" aria-pressed="true" aria-label="Monday, own schedule, 3 slots"/);
+  assert.match(html, /no day · every day has its own schedule/);
   // the now marker: Monday 10:00
   assert.match(html, /<span class="sc-now" style="left: 41\.67%"><\/span>/);
   assert.equal((html.match(/class="sc-now"/g) || []).length, 1);
@@ -180,27 +183,78 @@ test("a slot's settings: mode, level, profile, the target from 30 to 70 %", asyn
   assert.match(html, /Purifiers Auto · Fast · Humidifiers Auto · 30 %/);
 });
 
-test("a day copied to other days, the copy panel and its day chips", async () => {
-  const p = await loaded();
+// every day follows the default day
+const DEFAULTED = { enabled: true, override: { kind: "next_slot", minutes: 60 }, default: DAY, days: Object.fromEntries(DAYS.map((d) => [d, null])) };
+
+test("the default day: every day follows it, today's row is the default's", async () => {
+  const p = await loaded(DEFAULTED);
+  assert.equal(p._sched.sel, 7);
+  assert.deepEqual(p._sched.draft.own, [false, false, false, false, false, false, false]);
+  const html = p._schedulePage();
+  assert.equal((html.match(/class="sc-wrow/g) || []).length, 1);
+  assert.match(html, /class="sc-wrow on def" aria-pressed="true" aria-label="Default day, 3 slots"/);
+  assert.equal((html.match(/class="sc-now"/g) || []).length, 1);
+  // Default on: a chip for each day
+  assert.equal((html.match(/class="sc-dtg/g) || []).length, 7);
+  assert.match(html, /<h2 id="sc-day-h">Default day<\/h2><span class="hint sc-grow">Used by every day · 3 slots<\/span>/);
+  assert.match(html, /No day has its own schedule<\/span>\s*<button class="btn" data-action="sc" data-op="reset">Reset slots<\/button>/);
+  assert.equal((html.match(/<article class="card sc-slot/g) || []).length, 3);
+  // the default's slot that runs now
+  assert.match(html, /<b>06:00–19:00<\/b><span class="pill act"><i><\/i>Now<\/span>/);
+});
+
+test("the default day: a day that follows it has no slots; Edit default", async () => {
+  const p = await loaded(DEFAULTED);
+  await p._schedOp({ op: "day", day: "0" });
+  const html = p._schedulePage();
+  assert.match(html, /<button class="sc-dtg on" aria-pressed="true" aria-label="Monday, uses the default"/);
+  assert.match(html, /<h2 id="sc-day-h">Monday<\/h2><span class="hint sc-grow">Uses the default day<\/span>/);
+  assert.match(html, /<b>Monday follows the default day<\/b>/);
+  assert.match(html, /data-op="day" data-day="7">Edit default<\/button>/);
+  assert.match(html, /<button class="btn primary" data-action="sc" data-op="own">Own schedule for Mon<\/button>/);
+  assert.doesNotMatch(html, /sc-slot|Add a slot/);
+  // no edits on it
+  await p._schedOp({ op: "edge", k: "0", by: "30" });
+  await p._schedOp({ op: "remove", k: "0" });
+  assert.equal(p._saved, 0);
+  await p._schedOp({ op: "day", day: "7" });
+  assert.equal(p._sched.sel, 7);
+});
+
+test("the default day: own schedule from it, back to default, saved", async () => {
+  const p = await loaded(DEFAULTED);
+  await p._schedOp({ op: "day", day: "5" });
+  await p._schedOp({ op: "own" });
+  assert.equal(p._saved, 1);
+  assert.equal(p._sched.draft.own[5], true);
+  // a copy: the default stays as it is
   await p._schedOp({ op: "remove", k: "1" });
-  await p._schedOp({ op: "copy-open" });
+  assert.deepEqual(day(p, 5), [[0, 1140], [1140, 1440]]);
+  assert.deepEqual(day(p, 7), [[0, 360], [360, 1140], [1140, 1440]]);
   let html = p._schedulePage();
-  assert.match(html, /Copy Mon to/);
-  assert.match(html, /<button class="sc-dchip" aria-pressed="false" disabled/);
-  assert.match(html, /Select one or more days/);
-  await p._schedOp({ op: "copy-set", days: "[0,1,2,3,4]" });
-  assert.deepEqual(p._sched.copyTo, [1, 2, 3, 4]);
-  await p._schedOp({ op: "copy-pick", day: "2" });
-  assert.deepEqual(p._sched.copyTo, [1, 3, 4]);
+  assert.match(html, /aria-label="Saturday, own schedule, 2 slots"/);
+  assert.match(html, /<span class="sc-wday">Sat<\/span>.*?<span class="sc-wcnt">own<\/span>/);
+  assert.equal((html.match(/class="sc-dtg/g) || []).length, 6);
+  assert.match(html, /<h2 id="sc-day-h">Saturday<\/h2><span class="hint sc-grow">Own schedule · 2 slots<\/span>/);
+  assert.match(html, /data-op="follow">Back to default<\/button>/);
+  // the default day names the day with its own schedule
+  await p._schedOp({ op: "day", day: "7" });
   html = p._schedulePage();
-  assert.match(html, /Copy to 3 days/);
-  await p._schedOp({ op: "copy" });
-  for (const i of [1, 3, 4]) assert.deepEqual(day(p, i), [[0, 1140], [1140, 1440]]);
-  assert.deepEqual(day(p, 2), [[0, 360], [360, 1140], [1140, 1440]]);
-  assert.equal(p._sched.copyOpen, false);
-  // a copy: not the same objects
-  p._sched.draft.days[1][0].end = 600;
-  assert.equal(p._sched.draft.days[0][0].end, 1140);
+  assert.match(html, /Used by Mon, Tue, Wed, Thu, Fri, Sun · 3 slots/);
+  assert.match(html, /Sat has its own schedule/);
+  // saved: the default day, Saturday's own slots, the others null
+  await p._saveSchedule();
+  const set = p.calls.at(-1).schedule;
+  assert.deepEqual(set.default, DAY.map((x) => ({ ...x, rules: [] })));
+  assert.equal(set.days.mon, null);
+  assert.deepEqual(set.days.sat.map((x) => [x.start, x.end]), [["00:00", "19:00"], ["19:00", "24:00"]]);
+  // back to the default
+  await p._schedOp({ op: "day", day: "5" });
+  await p._schedOp({ op: "follow" });
+  assert.equal(p._sched.draft.own[5], false);
+  assert.match(p._schedulePage(), /<b>Saturday follows the default day<\/b>/);
+  await p._saveSchedule();
+  assert.equal(p.calls.at(-1).schedule.days.sat, null);
 });
 
 test("a day reset to the default slots", async () => {
@@ -316,7 +370,7 @@ test("rules: a card each, in order, If …, the dimension tracks", async () => {
   // the week and the slot: ◆3, 3 rules
   assert.match(page, />06:00 ◆3<\/span>/);
   assert.match(html, /Humidifiers Auto · 45 % · 3 rules/);
-  assert.match(page, /◆N: the slot's rules/);
+  assert.match(page, /◆N: the slot&#39;s rules/);
 });
 
 test("rules: active now, per group; the rest on Otherwise", async () => {

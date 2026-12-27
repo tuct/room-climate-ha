@@ -1,6 +1,7 @@
 """A room's weekly schedule: the rules, without Home Assistant.
 
-A schedule has seven days, Monday to Sunday. Each day is cut into slots
+A schedule has a default day and seven days, Monday to Sunday: each day
+follows the default day, or has its own schedule. Each day is cut into slots
 that cover 00:00 to 24:00 with no gap and no overlap, on a 30 minute grid,
 each at least 30 minutes long. A slot holds the setting of the room's two
 groups, as the room page sets them:
@@ -265,21 +266,29 @@ def default_day() -> tuple[Slot, ...]:
 
 @dataclass(frozen=True)
 class Schedule:
-    """A room's week; off until turned on."""
+    """A room's week: the default day, and the days with their own schedule; off until turned on."""
 
     enabled: bool = False
-    days: Mapping[str, tuple[Slot, ...]] = field(
-        default_factory=lambda: {day: default_day() for day in DAYS}
-    )
+    default: tuple[Slot, ...] = field(default_factory=default_day)
+    own: Mapping[str, tuple[Slot, ...]] = field(default_factory=dict)
     override: str = OVERRIDE_NEXT_SLOT
     override_min: int = DEFAULT_OVERRIDE_MIN
 
+    @property
+    def days(self) -> dict[str, tuple[Slot, ...]]:
+        """Each day's slots: its own, else the default day's."""
+        return {day: self.own.get(day, self.default) for day in DAYS}
+
     def as_dict(self) -> dict[str, Any]:
-        """As stored and sent to the panel."""
+        """As stored and sent to the panel: a day that follows the default is None."""
         return {
             "enabled": self.enabled,
             "override": {"kind": self.override, "minutes": self.override_min},
-            "days": {day: [slot.as_dict() for slot in self.days[day]] for day in DAYS},
+            "default": [slot.as_dict() for slot in self.default],
+            "days": {
+                day: [slot.as_dict() for slot in self.own[day]] if day in self.own else None
+                for day in DAYS
+            },
         }
 
 
@@ -347,7 +356,9 @@ def _parse_rules(data: Any, what: str) -> tuple[Rule, ...]:
 def parse_schedule(data: Any) -> Schedule:
     """A schedule from what the panel sends or the store holds; raises RoomError.
 
-    A day that is not given gets the default slots.
+    A day that is None or not given follows the default day. Without
+    `default` (as stored by earlier 0.7.0 builds: every day its own slots),
+    the most common day becomes the default and the days like it follow it.
     """
     if not isinstance(data, Mapping):
         raise RoomError(ERR_INVALID, "schedule must be an object")
@@ -369,23 +380,23 @@ def parse_schedule(data: Any) -> Schedule:
         raise RoomError(ERR_INVALID, "days must be an object")
     if unknown := [d for d in days if d not in DAYS]:
         raise RoomError(ERR_INVALID, f"Not a day: {', '.join(map(str, unknown))}")
-    return Schedule(
-        enabled=enabled,
-        days={day: parse_day(days[day], day) if day in days else default_day() for day in DAYS},
-        override=kind,
-        override_min=minutes,
-    )
+    if "default" in data:
+        default = parse_day(data["default"], "default")
+        own = {day: parse_day(days[day], day) for day in DAYS if days.get(day) is not None}
+    else:
+        default, own = _common_day(
+            {day: parse_day(days[day], day) if day in days else default_day() for day in DAYS}
+        )
+    return Schedule(enabled=enabled, default=default, own=own, override=kind, override_min=minutes)
 
 
-def copy_day(schedule: Schedule, source: str, targets: Iterable[str]) -> Schedule:
-    """The schedule with `source`'s slots copied to each target day (a full copy each)."""
-    targets = list(targets)
-    if unknown := [d for d in (source, *targets) if d not in DAYS]:
-        raise RoomError(ERR_INVALID, f"Not a day: {', '.join(map(str, unknown))}")
-    days = dict(schedule.days)
-    for day in targets:
-        days[day] = days[source]
-    return replace(schedule, days=days)
+def _common_day(
+    days: Mapping[str, tuple[Slot, ...]],
+) -> tuple[tuple[Slot, ...], dict[str, tuple[Slot, ...]]]:
+    """Seven days' slots as the default day (the most common, the first on a tie) and the rest."""
+    week = list(days.values())
+    default = max(week, key=week.count)  # the first on a tie
+    return default, {day: slots for day, slots in days.items() if slots != default}
 
 
 def day_of(when: date) -> str:

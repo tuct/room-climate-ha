@@ -72,10 +72,11 @@ async def test_turned_on_applies_and_follows_the_slots(
     assert hass.states.get(SCHEDULE).state == "off"
     assert hass.states.get(SWITCH).state == "off"
 
-    # off by default, with the three default slots
+    # off by default; every day follows the default day, with its three slots
     msg = await _call(client, {"type": "room_climate/schedule/get", "room_id": room_id})
     assert msg["result"]["schedule"]["enabled"] is False
-    assert len(msg["result"]["schedule"]["days"]["sun"]) == 3
+    assert msg["result"]["schedule"]["days"]["sun"] is None
+    assert len(msg["result"]["schedule"]["default"]) == 3
     assert msg["result"]["status"] == {"state": "off"}
 
     started: list[Event] = []
@@ -307,7 +308,7 @@ async def test_pause_and_resume(
 async def test_edit_copy_and_delete(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, freezer: FrozenDateTimeFactory
 ) -> None:
-    """An edit of the current slot applies at once; copy day; a bad day; a deleted room."""
+    """An edit of the current slot applies at once; the default day; a bad day; a deleted room."""
     entry, client, room_id = await _room(hass, hass_ws_client, freezer)
     rooms = entry.runtime_data.rooms
     await _set(client, room_id, enabled=True)
@@ -330,19 +331,16 @@ async def test_edit_copy_and_delete(
     assert rooms.rooms[room_id].hum_enabled is False
     assert [s["id"] for s in result["schedule"]["days"]["mon"]] == ["s1", "s2"]
 
-    msg = await _call(
-        client,
-        {
-            "type": "room_climate/schedule/copy_day",
-            "room_id": room_id,
-            "from": "mon",
-            "to": ["tue", "wed"],
-        },
-    )
-    assert msg["success"], msg
-    days_now = msg["result"]["schedule"]["days"]
-    assert days_now["tue"] == days_now["mon"] == days_now["wed"]
-    assert len(days_now["thu"]) == 3
+    # the default day: Monday follows it, Tuesday has its own
+    tuesday = [
+        {"start": "00:00", "end": "24:00", "purifiers": QUIET, "humidifiers": {"mode": "off"}}
+    ]
+    result = await _set(client, room_id, default=days["mon"], days={"mon": None, "tue": tuesday})
+    assert result["schedule"]["days"]["mon"] is None
+    assert result["schedule"]["days"]["thu"] is None
+    assert len(result["schedule"]["days"]["tue"]) == 1
+    assert len(result["schedule"]["default"]) == 2
+    assert rooms.rooms[room_id].manual_level == 1  # Monday 23:15: the default's 19:00 slot
 
     msg = await _call(
         client,

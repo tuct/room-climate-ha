@@ -741,6 +741,7 @@ const topTurbo = (device, fan) =>
 const SCHED_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const SCHED_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const SCHED_DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const SCHED_DEF = 7; // the default day, after the seven days in the draft
 // a colour per setting (same settings, same colour), across the week
 const SCHED_COLORS = ["#5c6bc0", "#009ac7", "#8d6e63", "#8e5bb5", "#2e8b57", "#d84315", "#2a7fb8", "#26a69a"];
 const SCHED_OVERRIDE_MIN = [15, 30, 45, 60, 90, 120, 180, 240];
@@ -776,38 +777,43 @@ const schedRuleFor = (rules, group, sensors) => (rules || []).findIndex((x) => x
 // an earlier rule that sets the group whenever rule i matches: rule i is never used for it (-1: none)
 const schedShadowed = (rules, i, group) =>
   !rules[i][group] ? -1 : rules.slice(0, i).findIndex((x) => x[group] && Object.entries(x.when).every(([key, v]) => rules[i].when[key] === v));
-// a schedule as the backend sends it (days by name, HH:MM) and as edited (days 0-6, minutes)
-const schedFromApi = (s) => ({
-  enabled: Boolean(s.enabled),
-  override: { kind: s.override?.kind || "next_slot", minutes: s.override?.minutes || 60 },
-  days: SCHED_DAYS.map((d) =>
-    (s.days?.[d] || []).map((x) => ({
-      id: x.id,
-      start: schedMin(x.start),
-      end: schedMin(x.end),
-      purifiers: { ...x.purifiers },
-      humidifiers: { ...x.humidifiers },
-      rules: (x.rules || []).map((c) => ({ when: { ...c.when }, purifiers: schedCopy(c.purifiers), humidifiers: schedCopy(c.humidifiers) })),
-    })),
-  ),
-});
+// a schedule as the backend sends it (days by name, HH:MM; a day that follows
+// the default day is null) and as edited: days 0-6 and the default day (7),
+// in minutes, and `own` (day 0-6 has its own schedule)
+const schedSlotsFromApi = (list) =>
+  (list || []).map((x) => ({
+    id: x.id,
+    start: schedMin(x.start),
+    end: schedMin(x.end),
+    purifiers: { ...x.purifiers },
+    humidifiers: { ...x.humidifiers },
+    rules: (x.rules || []).map((c) => ({ when: { ...c.when }, purifiers: schedCopy(c.purifiers), humidifiers: schedCopy(c.humidifiers) })),
+  }));
+const schedFromApi = (s) => {
+  const def = s.default ? schedSlotsFromApi(s.default) : schedDefaultDay();
+  const own = SCHED_DAYS.map((d) => Array.isArray(s.days?.[d]));
+  return {
+    enabled: Boolean(s.enabled),
+    override: { kind: s.override?.kind || "next_slot", minutes: s.override?.minutes || 60 },
+    days: [...SCHED_DAYS.map((d, i) => (own[i] ? schedSlotsFromApi(s.days[d]) : JSON.parse(JSON.stringify(def)))), def],
+    own,
+  };
+};
 // the slots and how long a change on the room lasts: on or off is the switch's
 // (schedule/enable), so an edit never undoes the switch
+const schedSlotsToApi = (day) =>
+  day.map((x) => ({
+    id: x.id,
+    start: schedTime(x.start),
+    end: schedTime(x.end),
+    purifiers: x.purifiers,
+    humidifiers: x.humidifiers,
+    rules: x.rules || [],
+  }));
 const schedToApi = (s) => ({
   override: { ...s.override },
-  days: Object.fromEntries(
-    SCHED_DAYS.map((d, i) => [
-      d,
-      s.days[i].map((x) => ({
-        id: x.id,
-        start: schedTime(x.start),
-        end: schedTime(x.end),
-        purifiers: x.purifiers,
-        humidifiers: x.humidifiers,
-        rules: x.rules || [],
-      })),
-    ]),
-  ),
+  default: schedSlotsToApi(s.days[SCHED_DEF]),
+  days: Object.fromEntries(SCHED_DAYS.map((d, i) => [d, s.own[i] ? schedSlotsToApi(s.days[i]) : null])),
 });
 // a group's setting in words
 const schedWords = (group, g) =>
@@ -861,7 +867,7 @@ class RoomClimatePanel extends HTMLElement {
     this._roomKey = null; // the editor's room id, "new" or "new/<area_id>"
     this._detailId = null; // the room page's room id
     this._schedId = null; // the Schedule page's room id
-    // the Schedule page: {roomId, draft, status, sel (day 0-6), copyOpen, copyTo, saving} or {error}
+    // the Schedule page: {roomId, draft, status, sel (day 0-6, or 7: the default day), saving} or {error}
     this._sched = null;
     this._schedTimer = null;
     // a room's schedule action that runs (turning on applies the slot, which takes
@@ -3838,8 +3844,11 @@ class RoomClimatePanel extends HTMLElement {
     try {
       const res = await this._hass.callWS({ type: "room_climate/schedule/get", room_id: id });
       if (this._schedId !== id) return;
-      const sel = this._sched?.sel ?? Math.max(this._haNow().day, 0);
-      this._sched = { roomId: id, draft: schedFromApi(res.schedule), status: res.status, sel, copyOpen: false, copyTo: [] };
+      const draft = schedFromApi(res.schedule);
+      // today, where it has its own schedule; else the default day it follows
+      const today = Math.max(this._haNow().day, 0);
+      const sel = this._sched?.sel ?? (draft.own[today] ? today : SCHED_DEF);
+      this._sched = { roomId: id, draft, status: res.status, sel };
     } catch (err) {
       this._sched = { roomId: id, error: err.message || String(err) };
     }
@@ -3957,29 +3966,22 @@ class RoomClimatePanel extends HTMLElement {
     const k = Number(d.k);
     // a group's setting: the slot's, or one rule's own (`c`)
     const holder = d.c != null && d.c !== "" ? day[k]?.rules?.[Number(d.c)] : day[k];
+    // a day that follows the default day has no slots of its own to edit
+    const follows = sc.sel !== SCHED_DEF && !sc.draft.own[sc.sel];
+    if (follows && !["day", "own", "override", "override-min"].includes(op)) return;
     switch (op) {
       case "day":
         sc.sel = Number(d.day);
-        sc.copyOpen = false;
-        sc.copyTo = [];
         return this._render();
-      case "copy-open":
-        sc.copyOpen = !sc.copyOpen;
-        sc.copyTo = [];
-        return this._render();
-      case "copy-pick": {
-        const i = Number(d.day);
-        sc.copyTo = sc.copyTo.includes(i) ? sc.copyTo.filter((j) => j !== i) : [...sc.copyTo, i];
-        return this._render();
-      }
-      case "copy-set":
-        sc.copyTo = JSON.parse(d.days).filter((i) => i !== sc.sel);
-        return this._render();
-      case "copy":
-        if (!sc.copyTo.length) return;
-        for (const i of sc.copyTo) days[i] = JSON.parse(JSON.stringify(day));
-        sc.copyOpen = false;
-        sc.copyTo = [];
+      // a day's own schedule: from the default day's slots; back to the default: they go
+      case "own":
+        days[sc.sel] = JSON.parse(JSON.stringify(days[SCHED_DEF]));
+        sc.draft.own[sc.sel] = true;
+        break;
+      case "follow":
+        if (sc.sel === SCHED_DEF) return;
+        sc.draft.own[sc.sel] = false;
+        days[sc.sel] = JSON.parse(JSON.stringify(days[SCHED_DEF]));
         break;
       case "override":
         sc.draft.override.kind = d.value;
@@ -4294,8 +4296,12 @@ class RoomClimatePanel extends HTMLElement {
     const s = sc.draft;
     const enabled = this._schedOn(r);
     const now = this._haNow();
+    // the rows of the week: the default day, then the days with their own schedule
+    const rowsOf = [SCHED_DEF, ...[0, 1, 2, 3, 4, 5, 6].filter((i) => s.own[i])];
+    const follows = (i) => i !== SCHED_DEF && !s.own[i];
+    const dayName = (i) => (i === SCHED_DEF ? "Default day" : SCHED_DAY_NAMES[i]);
     const keys = [];
-    for (const day of s.days) for (const x of day) if (!keys.includes(schedKey(x))) keys.push(schedKey(x));
+    for (const i of rowsOf) for (const x of s.days[i]) if (!keys.includes(schedKey(x))) keys.push(schedKey(x));
     const colorOf = (x) => SCHED_COLORS[keys.indexOf(schedKey(x)) % SCHED_COLORS.length];
     const both = (x) => `Purifiers ${schedWords("purifiers", x.purifiers)} · Humidifiers ${schedWords("humidifiers", x.humidifiers)}`;
     const sum = (x) => `${both(x)}${schedCount(x.rules?.length)}`;
@@ -4336,9 +4342,14 @@ class RoomClimatePanel extends HTMLElement {
       }
     </div></section>`;
 
-    // the week: a bar per day, coloured by settings
-    const week = s.days
-      .map((day, i) => {
+    const defDays = [0, 1, 2, 3, 4, 5, 6].filter((i) => !s.own[i]);
+    const ownDays = [0, 1, 2, 3, 4, 5, 6].filter((i) => s.own[i]);
+    const dayList = (list) =>
+      list.length === 5 && list.join() === "0,1,2,3,4" ? "Mon–Fri" : list.length === 7 ? "every day" : list.map((i) => SCHED_DAY_SHORT[i]).join(", ");
+    // the week: a bar for the default day and each day with its own schedule, coloured by settings
+    const week = rowsOf
+      .map((i) => {
+        const day = s.days[i];
         const segs = day
           .map((x) => {
             const len = x.end - x.start;
@@ -4348,12 +4359,15 @@ class RoomClimatePanel extends HTMLElement {
             )}">${len >= 120 ? `${schedTime(x.start)}${n ? ` ◆${n}` : ""}` : ""}</span>`;
           })
           .join("");
-        const marker = i === now.day ? `<span class="sc-now" style="left: ${(now.minute / 14.4).toFixed(2)}%"></span>` : "";
+        const today = i === now.day || (i === SCHED_DEF && !s.own[now.day]);
+        const marker = today ? `<span class="sc-now" style="left: ${(now.minute / 14.4).toFixed(2)}%"></span>` : "";
         const sel = i === sc.sel;
-        return `<button class="sc-wrow${sel ? " on" : ""}" aria-pressed="${sel}" aria-label="${SCHED_DAY_NAMES[i]}, ${day.length} slots" ${schedOp(
-          "day",
-          { day: i },
-        )}><span class="sc-wday">${SCHED_DAY_SHORT[i]}</span><span class="sc-wbar${enabled ? "" : " off"}">${segs}${marker}</span><span class="sc-wcnt">${day.length}</span></button>`;
+        const isDef = i === SCHED_DEF;
+        return `<button class="sc-wrow${sel ? " on" : ""}${isDef ? " def" : ""}" aria-pressed="${sel}" aria-label="${esc(
+          `${isDef ? "Default day" : `${SCHED_DAY_NAMES[i]}, own schedule`}, ${day.length} slot${day.length > 1 ? "s" : ""}`,
+        )}" ${schedOp("day", { day: i })}><span class="sc-wday">${isDef ? "Default" : SCHED_DAY_SHORT[i]}</span><span class="sc-wbar${
+          enabled ? "" : " off"
+        }">${segs}${marker}</span><span class="sc-wcnt">${isDef ? "" : "own"}</span></button>`;
       })
       .join("");
     const legend = keys
@@ -4365,7 +4379,20 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const weekCard = `<section class="card sc-card" aria-labelledby="sc-wk-h">
-      <div class="sc-row"><h2 id="sc-wk-h">Week</h2><span class="hint">Same colour, same settings · select a day to edit it</span></div>
+      <div class="sc-row"><h2 id="sc-wk-h">Week</h2><span class="hint">Days use the default unless they have their own · same colour, same settings</span></div>
+      <div class="sc-dtags" role="group" aria-label="Days that use the default"><span class="sc-dlab">Default on</span><div class="sc-dtlist">${
+        defDays.length
+          ? defDays
+              .map(
+                (i) =>
+                  `<button class="sc-dtg${sc.sel === i ? " on" : ""}" aria-pressed="${sc.sel === i}" aria-label="${SCHED_DAY_NAMES[i]}, uses the default" ${schedOp(
+                    "day",
+                    { day: i },
+                  )}>${SCHED_DAY_SHORT[i]}</button>`,
+              )
+              .join("")
+          : `<span class="hint">no day · every day has its own schedule</span>`
+      }</div></div>
       <div class="sc-ticks" aria-hidden="true"><span></span><div><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><span></span></div>
       ${week}
       <div class="sc-legend">${legend}</div>
@@ -4373,28 +4400,6 @@ class RoomClimatePanel extends HTMLElement {
 
     // the selected day: its slots as cards
     const day = s.days[sc.sel];
-    const copy = sc.copyOpen
-      ? `<div class="sc-copy">
-          <div class="sc-row"><b>Copy ${SCHED_DAY_SHORT[sc.sel]} to</b>${SCHED_DAY_SHORT.map((label, i) => {
-            const src = i === sc.sel;
-            const on = sc.copyTo.includes(i);
-            return `<button class="sc-dchip${on ? " on" : ""}" aria-pressed="${on}" ${src ? "disabled" : ""} ${schedOp("copy-pick", {
-              day: i,
-            })}>${label}</button>`;
-          }).join("")}</div>
-          <div class="sc-row">
-            <button class="sc-link" ${schedOp("copy-set", { days: "[0,1,2,3,4]" })}>Weekdays</button>
-            <button class="sc-link" ${schedOp("copy-set", { days: "[5,6]" })}>Weekend</button>
-            <button class="sc-link" ${schedOp("copy-set", { days: "[0,1,2,3,4,5,6]" })}>All days</button>
-            <button class="sc-link" ${schedOp("copy-set", { days: "[]" })}>None</button>
-            <span class="hint sc-grow">${sc.copyTo.length ? "Replaces the slots of those days" : "Select one or more days"}</span>
-            <button class="btn" ${schedOp("copy-open")}>Cancel</button>
-            <button class="btn primary" ${sc.copyTo.length ? "" : "disabled"} ${schedOp("copy")}>${
-              sc.copyTo.length ? `Copy to ${sc.copyTo.length} day${sc.copyTo.length > 1 ? "s" : ""}` : "Copy"
-            }</button>
-          </div>
-        </div>`
-      : "";
     const at = (k, c) => (c == null ? { k } : { k, c });
     const segs = (k, group, op, options, current, label, c) =>
       `<div class="segs" role="group" aria-label="${esc(label)}">${options
@@ -4445,7 +4450,7 @@ class RoomClimatePanel extends HTMLElement {
     const slots = day
       .map((x, k) => {
         const last = k === day.length - 1;
-        const isNow = sc.sel === now.day && x.start <= now.minute && now.minute < x.end;
+        const isNow = (sc.sel === now.day || (sc.sel === SCHED_DEF && !s.own[now.day])) && x.start <= now.minute && now.minute < x.end;
         const time = (edge, value, label) =>
           edge < 0 || edge >= day.length - 1
             ? `<b>${schedTime(value)}</b>`
@@ -4470,16 +4475,32 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const canAdd = day.some((x) => x.end - x.start >= 60);
+    const sel = sc.sel;
+    const rulesHint = day.some((x) => x.rules?.length) ? " · ◆N: the slot's rules" : "";
+    const sub = follows(sel)
+      ? "Uses the default day"
+      : sel === SCHED_DEF
+        ? `Used by ${defDays.length ? dayList(defDays) : "no day"} · ${day.length} slot${day.length > 1 ? "s" : ""}${rulesHint}`
+        : `Own schedule · ${day.length} slot${day.length > 1 ? "s" : ""}${rulesHint}`;
+    const tools =
+      sel === SCHED_DEF
+        ? `<span class="hint">${ownDays.length ? `${esc(dayList(ownDays))} ${ownDays.length > 1 ? "have their" : "has its"} own schedule` : "No day has its own schedule"}</span>
+          <button class="btn" ${schedOp("reset")}>Reset slots</button>`
+        : follows(sel)
+          ? ""
+          : `<button class="btn" ${schedOp("follow")}>Back to default</button>`;
+    const body = follows(sel)
+      ? `<div class="sc-follow"><div class="sc-grow"><b>${SCHED_DAY_NAMES[sel]} follows the default day</b>
+          <div class="hint">Changes to the default apply here too. Give this day its own schedule to change only ${SCHED_DAY_NAMES[sel]}.</div></div>
+          <button class="btn" ${schedOp("day", { day: SCHED_DEF })}>Edit default</button>
+          <button class="btn primary" ${schedOp("own")}>Own schedule for ${SCHED_DAY_SHORT[sel]}</button></div>`
+      : `<div class="sc-slots">${slots}</div>
+      <button class="sc-add" ${canAdd ? "" : "disabled"} ${schedOp("add")}>${icon("plus")}Add a slot <span class="hint">cuts the longest slot in half</span></button>`;
     const dayCard = `<section class="card sc-card" aria-labelledby="sc-day-h">
-      <div class="sc-row"><h2 id="sc-day-h">${SCHED_DAY_NAMES[sc.sel]}</h2><span class="hint sc-grow">${day.length} slot${
-        day.length > 1 ? "s" : ""
-      } · 00:00–24:00${day.some((x) => x.rules?.length) ? " · ◆N: the slot's rules" : ""}${sc.saving ? " · saving…" : ""}</span>
-        <button class="btn" ${schedOp("reset")}>Reset to default</button>
-        <button class="btn icon-text" aria-expanded="${Boolean(sc.copyOpen)}" ${schedOp("copy-open")}>${icon("copy")}Copy this day</button>
+      <div class="sc-row"><h2 id="sc-day-h">${dayName(sel)}</h2><span class="hint sc-grow">${esc(sub)}${sc.saving ? " · saving…" : ""}</span>
+        ${tools}
       </div>
-      ${copy}
-      <div class="sc-slots">${slots}</div>
-      <button class="sc-add" ${canAdd ? "" : "disabled"} ${schedOp("add")}>${icon("plus")}Add a slot <span class="hint">cuts the longest slot in half</span></button>
+      ${body}
     </section>`;
     return `<div class="gd sc">${this._schedStatusCard(r)}${overrideCard}${weekCard}${dayCard}</div>`;
   }
@@ -9190,7 +9211,7 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-row .hint { margin: 0; }
 .sc-row svg { width: 18px; height: 18px; fill: currentColor; }
 .sc-grow { flex: 1 1 240px; min-width: 0; }
-.sc-ticks, .sc-wrow { display: grid; grid-template-columns: 44px minmax(0, 1fr) 24px; gap: 10px; align-items: center; }
+.sc-ticks, .sc-wrow { display: grid; grid-template-columns: 60px minmax(0, 1fr) 28px; gap: 10px; align-items: center; }
 .sc-ticks { padding: 0 6px; }
 .sc-ticks > div { display: flex; justify-content: space-between; font-size: 10px; color: var(--secondary-text-color);
   font-variant-numeric: tabular-nums; }
@@ -9207,12 +9228,19 @@ details.section[open] > summary { padding-bottom: 8px; }
 .sc-wcnt { font-size: 11px; color: var(--secondary-text-color); text-align: right; }
 .sc-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--secondary-text-color); padding: 4px 6px 0; }
 .sc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.sc-copy { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--lv-track); }
-.sc-copy b { font-size: 13px; font-weight: 500; }
-.sc-dchip { height: 32px; min-width: 52px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--divider-color);
-  background: var(--card-background-color, #fff); color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
-.sc-dchip.on { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
-.sc-dchip:disabled { opacity: 0.5; cursor: default; }
+.sc-wrow.def { margin-bottom: 6px; }
+.sc-wrow.def .sc-wday { font-weight: 600; }
+.sc-dtags { display: grid; grid-template-columns: 60px minmax(0, 1fr) 28px; gap: 10px; align-items: center; padding: 0 6px; }
+.sc-dlab { font-size: 11px; font-weight: 500; color: var(--secondary-text-color); line-height: 1.2; }
+.sc-dtlist { display: flex; flex-wrap: wrap; gap: 4px; }
+.sc-dtlist .hint { margin: 0; }
+.sc-dtg { height: 28px; flex: 1 1 0; min-width: 44px; max-width: 80px; padding: 0 10px; border-radius: 14px; border: 0; cursor: pointer;
+  background: var(--lv-track); color: var(--primary-text-color); font: inherit; font-size: 12px; font-weight: 500; }
+.sc-dtg.on { background: var(--primary-color); color: #fff; }
+.sc-follow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--lv-track); }
+.sc-follow > .sc-grow { flex: 1 1 280px; min-width: 0; }
+.sc-follow b { font-size: 14px; font-weight: 500; }
+.sc-follow .hint { margin: 3px 0 0; }
 .sc-slots { display: flex; flex-direction: column; gap: 10px; }
 .sc-slot { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; border-left: 4px solid var(--c); }
 .sc-sh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -9268,7 +9296,8 @@ details.section[open] > summary { padding-bottom: 8px; }
   background: var(--lv-track); color: var(--secondary-text-color); }
 .sc-pl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
 .sc-pl svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.sc-dims { display: flex; flex-direction: column; gap: 6px; }
+/* the window and presence in one row, in the columns of the groups below */
+.sc-dims { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 8px 28px; }
 .sc-dim { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .sc-dim .sc-pl { min-width: 88px; }
 .sc-dim .hint { margin: 0; }
