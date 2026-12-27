@@ -118,8 +118,8 @@ only it does: putting Levoit units on ESPHome and updating them.
   room page has a **Schedule** card with its switch, pause and resume. The
   **Schedule** page shows the week as coloured bars and edits each day's
   slots and sets how long a change on the room lasts. Each day uses the
-  default day or has its own schedule. A slot can have up to eight rules, in order: other settings while a
-  window is open or the room is empty. For each group, the first rule that
+  default day or has its own schedule. A slot can have up to eight rules,
+  in order: other settings while a window is open or the room is empty. For each group, the first rule that
   matches and sets it wins, else the slot's settings. The schedule follows
   the windows and the presence during the slot; a change on the room wins
   over the rules until it ends.

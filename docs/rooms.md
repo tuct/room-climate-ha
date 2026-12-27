@@ -258,6 +258,8 @@ The Schedule page has these parts:
   the same settings have the same colour. A red line shows the time now.
 * **The day**: the slots of the selected day, one card for each slot.
 
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/schedule.png?v=0.7.0" width="720" alt="The Schedule page of a bedroom: the status with the window, the presence and the rule in use, how long a change on the room lasts, the week with the default day, and the slot of the default day with a rule for when the room is occupied, then the slot's own settings">
+
 Each day uses the default day, or has its own schedule. A change to the
 default day applies to all days that use it. A new schedule has no day with
 its own schedule.
@@ -432,7 +434,7 @@ max), a block each for air quality, humidity and heating with their control
 row, and *Edit*. PM2.5's dot there uses fixed cut-offs, 12,
 35 and 55 µg/m³.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.6.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, and a row each for the air quality, humidity and heating">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/rooms.png?v=0.7.0" width="720" alt="The Rooms tab: a card per room with its Room AQI as a word, three tiles for temperature, humidity and PM2.5, and a row each for the air quality, humidity and heating">
 
 A room's page starts with three cards, each with its value large:
 
@@ -452,6 +454,10 @@ temperature (0.5 °C within 15 minutes) and the humidity (5 % within 15
 minutes), and before the AQI's word for PM2.5 (a quarter of its value and at
 least 5 µg/m³ within 10 minutes; red rising, green falling). It goes once the
 change is more than those minutes ago.
+
+Below the three cards is the **Schedule** card. It shows what the schedule
+does now, and has the **Schedule** switch and **Edit schedule**. Refer to
+[The Schedule card on the room page](#the-schedule-card-on-the-room-page).
 
 Then the history over 12 hours to 30 days in two charts: the air quality (PM,
 VOC, CO₂, the purifiers' CADR and the air quality as a strip) and the
@@ -477,7 +483,7 @@ Last, folded at first:
   shown. A tile opens the list of its sensors, with which of them count
   right now.
 
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.6.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and each card's row of power, mode and options, the history in two charts, the room's devices and its sensors as tiles">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-page.png?v=0.7.0" width="720" alt="A room's page: temperature, humidity and the Room AQI with the purifiers' level and each card's row of power, mode and options, the Schedule card, the history in two charts, the room's devices and its sensors as tiles">
 
 *Edit room* opens the editor, with what the room would do right now beside
 it on both tabs:
@@ -489,7 +495,7 @@ it on both tabs:
   room's value. Windows, doors and presence have their own card; with
   open windows detected, *Temperature drop* or *CO₂ drop* is among the
   windows.
-<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.3.2" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
+<img src="https://raw.githubusercontent.com/tuct/room-climate-ha/main/images/room-editor.png?v=0.7.0" width="720" alt="The room editor's Setup: the area, the devices, the sensors in three cards, with what the room would do right now beside it">
 
 * **Configuration:** the room's AQI source and *Detect open windows*
   (temperature, CO₂), the purifiers' profile settings
