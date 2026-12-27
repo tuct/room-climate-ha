@@ -17,6 +17,15 @@
     },
     "levoit_too_old": {
       "message": "Levoit ESPHome {version} still runs the purifier groups and humidifiers. Update it to 0.14 or later, then restart Home Assistant."
+    },
+    "not_loaded": {
+      "message": "Room Climate is not set up."
+    },
+    "unknown_room": {
+      "message": "{room} is not a room: give a room's id, its area or one of its entities."
+    },
+    "schedule_error": {
+      "message": "{error}"
     }
   },
   "entity": {
@@ -105,11 +114,23 @@
             }
           }
         }
+      },
+      "room_schedule": {
+        "name": "Schedule",
+        "state": {
+          "off": "Off",
+          "following": "Following",
+          "overridden": "Overridden",
+          "paused": "Paused"
+        }
       }
     },
     "switch": {
       "group_control": {
         "name": "Control"
+      },
+      "room_schedule": {
+        "name": "Schedule"
       }
     }
   },
@@ -140,6 +161,50 @@
         "xiaomi": "Xiaomi (Xiaomi Home integration, miio)",
         "bosch_shc": "Bosch Smart Home rooms (Bosch SHC integration)",
         "climate": "Thermostats and A/C units (any climate entity)"
+      }
+    },
+    "group": {
+      "options": {
+        "purifiers": "Purifiers",
+        "humidifiers": "Humidifiers"
+      }
+    }
+  },
+  "services": {
+    "schedule_pause": {
+      "name": "Pause schedule",
+      "description": "Pauses a room's schedule: for some minutes, until the next slot, or until it is resumed. The room keeps its settings.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "The room's id, its area, or one of its entities, for example sensor.living_room_schedule."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long, in minutes."
+        },
+        "until_next_slot": {
+          "name": "Until the next slot",
+          "description": "Until the next slot with other settings starts."
+        }
+      }
+    },
+    "schedule_resume": {
+      "name": "Resume schedule",
+      "description": "Ends a pause or a change on the room, and applies the current slot now.",
+      "fields": {
+        "room": {
+          "name": "Room",
+          "description": "The room's id, its area, or one of its entities, for example sensor.living_room_schedule."
+        },
+        "group": {
+          "name": "Group",
+          "description": "Purifiers or humidifiers only. Empty: both."
+        },
+        "devices": {
+          "name": "Devices too",
+          "description": "Also sets the devices changed by hand again. Works without a schedule too."
+        }
       }
     }
   }

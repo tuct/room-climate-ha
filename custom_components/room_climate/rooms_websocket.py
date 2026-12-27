@@ -11,6 +11,10 @@
   apply button): the sensors' level at once, purifiers changed by hand too
 * room_climate/rooms/dismiss: hide the room suggestion for an area
 * room_climate/rooms/suggest: what a new room in an area starts with
+* room_climate/schedule/get: a room's weekly schedule and what it does now
+* room_climate/schedule/set: save it (turned on, the current slot applies;
+  without `enabled` it stays on or off)
+* room_climate/schedule/enable: turn it on (the current slot applies) or off
 
 The purifier groups' commands (room_climate/groups/*, with `group` and
 `group_id`) stay for one release: the same, with each room as a group (its
@@ -92,6 +96,7 @@ ROOM_ENTITIES = {
     CADR: "sensor",
     ROOM_AQI: "sensor",
     "heating": "sensor",
+    "schedule": "sensor",  # its switch has the same key
 }
 
 
@@ -433,6 +438,8 @@ def async_register(hass: HomeAssistant) -> None:
     for prefix, legacy in (("rooms", False), ("groups", True)):
         for handler in _commands(prefix, legacy):
             websocket_api.async_register_command(hass, handler)
+    for handler in (ws_schedule_get, ws_schedule_set, ws_schedule_enable):
+        websocket_api.async_register_command(hass, handler)
     websocket_api.async_register_command(hass, ws_cards)
     websocket_api.async_register_command(hass, ws_cards_set_room)
 
@@ -591,3 +598,86 @@ async def ws_cards_set_room(
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"])
+
+
+@callback
+def schedule_snapshot(manager: RoomManager, room_id: str) -> dict[str, Any]:
+    """A room's schedule as saved, and what it does now."""
+    return {
+        "room_id": room_id,
+        "schedule": manager.schedules.get(room_id).as_dict(),
+        "status": manager.schedules.status(room_id),
+    }
+
+
+def _room_or_error(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> RoomManager | None:
+    if (manager := _manager_or_error(hass, connection, msg)) is None:
+        return None
+    if msg["room_id"] not in manager.rooms:
+        connection.send_error(msg["id"], "not_found", "Unknown room")
+        return None
+    return manager
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/schedule/get",
+        probatio.Required("room_id"): str,
+    }
+)
+@callback
+def ws_schedule_get(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """A room's schedule (the default three slots, off, until one is saved)."""
+    if (manager := _room_or_error(hass, connection, msg)) is not None:
+        connection.send_result(msg["id"], schedule_snapshot(manager, msg["room_id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/schedule/set",
+        probatio.Required("room_id"): str,
+        probatio.Required("schedule"): dict,
+    }
+)
+@websocket_api.async_response
+async def ws_schedule_set(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Save a room's schedule; answers with it as saved."""
+    if (manager := _room_or_error(hass, connection, msg)) is None:
+        return
+    try:
+        await manager.schedules.async_set(msg["room_id"], msg["schedule"])
+    except RoomError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], schedule_snapshot(manager, msg["room_id"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        probatio.Required("type"): f"{DOMAIN}/schedule/enable",
+        probatio.Required("room_id"): str,
+        probatio.Required("enabled"): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_schedule_enable(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Turn a room's schedule on (its current slot applies at once) or off."""
+    if (manager := _room_or_error(hass, connection, msg)) is None:
+        return
+    try:
+        await manager.schedules.async_set_enabled(msg["room_id"], msg["enabled"])
+    except RoomError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], schedule_snapshot(manager, msg["room_id"]))

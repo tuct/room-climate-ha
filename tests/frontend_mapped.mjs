@@ -33,14 +33,12 @@ const ON = { humidity: 55, current_humidity: 44, min_humidity: 30, max_humidity:
 
 test("the hero: power, modes and what it does, from the humidifier entity", () => {
   const p = page("on", ON);
-  p._ddOpen = "dev:humidifier.office";
   const html = p._hero();
-  // power, its own modes (Auto picked) and Auto's target
-  assert.match(html, /class="gpwr on"[^>]*data-domain="humidifier" data-service="turn_off" data-entity="humidifier.office"/);
-  assert.match(html, /class="ddbtn open"[^>]*><span>Auto</);
-  assert.match(html, /class="cur"[^>]*data-service="set_mode"[^>]*mode&quot;:&quot;auto&quot;[^>]*><span>Auto<\/span><span class="hint">to the target/);
+  // the disc is power; Auto picked with its target, − and +; Manual a key (no speeds)
+  assert.match(html, /class="tk-disc h" aria-pressed="true"[^>]*data-domain="humidifier" data-service="turn_off" data-entity="humidifier.office"/);
+  assert.match(html, /class="tk-sg on" aria-pressed="true"[^>]*data-service="set_mode"[^>]*mode&quot;:&quot;auto&quot;[^>]*>Auto · 55 %</);
   assert.match(html, /data-service="set_humidity"[^>]*humidity&quot;:56[^>]*>\+/);
-  assert.match(html, /class="val">55 %</);
+  assert.match(html, /class="tk-sg" aria-pressed="false"[^>]*mode&quot;:&quot;manual&quot;[^>]*>Manual</);
   assert.match(html, /Running<\/span>\s*<\/div>/);
   assert.match(html, /<b>44<\/b><sup>%<\/sup><\/span><\/span>\s*<span class="stile-nl"><span class="stile-lbl">Humidity</);
   const off = page("off", { ...ON })._hero();

@@ -106,6 +106,32 @@ only it does: putting Levoit units on ESPHome and updating them.
   entry per device. They are not kept in the history. The room's sensors
   and its windows, doors and presence tell how many sensors they have
   (`count`).
+- **0.7.0: schedules.** Each room has a weekly schedule that sets its
+  purifiers and humidifiers per time slot, off until you turn on its
+  **Schedule** switch. A slot start takes back the devices changed by hand.
+  A change on the room holds its group until the next slot with other
+  settings, or for some minutes. The **Schedule** sensor shows what the
+  schedule does, for each group, with its overrides; the actions
+  `room_climate.schedule_pause` and `room_climate.schedule_resume` pause it
+  and end overrides. The room's fan and humidifier tell until when each
+  device changed by hand is left alone (`held_until`). In the panel, the
+  room page has a **Schedule** card with its switch, pause and resume. The
+  **Schedule** page shows the week as coloured bars and edits each day's
+  slots and sets how long a change on the room lasts. Each day uses the
+  default day or has its own schedule. A slot can have up to eight rules,
+  in order: other settings while a window is open or the room is empty. For each group, the first rule that
+  matches and sets it wins, else the slot's settings. The schedule follows
+  the windows and the presence during the slot; a change on the room wins
+  over the rules until it ends.
+  See [Rooms](rooms.md#schedule). The panel's controls take the
+  Tessera style, on the room cards and pages, the device cards and pages and
+  the thermostats: a round button for power, a mode track and a level track,
+  with the level that runs in another mode lit softly. The room cards show
+  air quality first, and so does the room page after the temperature. The
+  dashboard cards take the same tracks: the room card has a block each for
+  *Heating / AC*, *Humidity* and *Air quality*, and the list card has the
+  device icon as its round button. The humidifier card has − and + for its
+  target, not a slider. See [Controls](pages.md#controls).
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

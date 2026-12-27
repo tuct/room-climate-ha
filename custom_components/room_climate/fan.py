@@ -60,7 +60,7 @@ class RoomFan(RoomEntity, FanEntity):
 
     _platform_domain = "fan"
     # what each purifier does changes with every speed: kept out of the history
-    _unrecorded_attributes = frozenset({"names", "modes", "speeds", "filters"})
+    _unrecorded_attributes = frozenset({"names", "modes", "speeds", "filters", "held_until"})
 
     _attr_name = None  # the room's name
     # what it is, for whoever looks for a room's air: a wall screen's "fill from

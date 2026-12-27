@@ -16,6 +16,8 @@ repository's manifest (update it first). The pictures go to images/:
     room-page.png      a room's page, its devices and sensors open (--room, else the first)
     room-editor.png    that room's editor, Setup
     room-editor-config.png  that room's editor, Configuration
+    schedule.png       a room's Schedule page: the status, the week and the day
+                       (the first room with its schedule on, else that room)
     overview.png       Devices
     device-page.png    a device's page (--device, else the first running purifier)
     humidifier-page.png  a humidifier's page (--humidifier, else the first running one)
@@ -442,8 +444,18 @@ async def main() -> int:  # noqa: PLR0912, PLR0915 - one run, top to bottom
             if wanted("room-editor-config"):
                 await click('[data-action="ed-tab"][data-tab="config"]')
                 await shoot("room-editor-config")
+        if room and wanted("schedule"):
+            # the first room whose schedule is on shows the most
+            sched = room
+            for r in rooms:
+                got = await ws({"type": "room_climate/schedule/get", "room_id": r["id"]})
+                if got["schedule"].get("enabled"):
+                    sched = r["id"]
+                    break
+            await open_(f"/rooms/{sched}/schedule", ".sc-wrow")
+            await shoot("schedule", max_height=3200)
         if not room:
-            print("room-page and the room editor skipped: no room yet")
+            print("room-page, the room editor and the schedule skipped: no room yet")
 
         await open_("/devices", ".dcard")
         if wanted("overview"):

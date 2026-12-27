@@ -1,0 +1,35 @@
+schedule_pause:
+  fields:
+    room:
+      required: true
+      example: sensor.living_room_schedule
+      selector:
+        text:
+    duration:
+      example: 60
+      selector:
+        number:
+          min: 1
+          max: 10080
+          unit_of_measurement: min
+    until_next_slot:
+      selector:
+        boolean:
+schedule_resume:
+  fields:
+    room:
+      required: true
+      example: sensor.living_room_schedule
+      selector:
+        text:
+    group:
+      selector:
+        select:
+          options:
+            - purifiers
+            - humidifiers
+          translation_key: group
+    devices:
+      default: false
+      selector:
+        boolean:
