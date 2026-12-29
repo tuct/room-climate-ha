@@ -142,7 +142,7 @@ test("svc-seq: the calls in a row, stopped by one that fails", async () => {
 
 test("no devices: says how they are found, offers no Add device", () => {
   const html = panel([])._overview();
-  assert.match(html, /No purifier or humidifier found yet/);
+  assert.match(html, /<h2 class="es-h">No purifier or humidifier found yet<\/h2>/);
   assert.doesNotMatch(html, /Add device/);
 });
 
@@ -1124,4 +1124,92 @@ test("a room's chart: a strip each for its windows, doors and presence, under th
   assert.match(climate, /<rect class="b-window-on" x="[\d.]+" y="0" width="[\d.]+" height="10"><\/rect>/);
   assert.equal((climate.match(/class="b-window-on"/g) || []).length, 1); // one run
   assert.equal(p._bandWord(strips[2], "off"), "Empty");
+});
+
+test("no rooms: an empty state with a heading, the next step and New room", () => {
+  const html = panel([])._roomsView();
+  assert.match(html, /<div class="card empty-state"><div class="es-icon">/);
+  assert.match(html, /<h2 class="es-h">No rooms yet<\/h2>/);
+  assert.match(html, /<p class="es-text">Create a room for an area with a purifier or humidifier\./);
+  assert.match(html, /<div class="es-actions"><button class="btn primary" data-action="navigate" data-path="\/room-climate\/rooms\/new">/);
+});
+
+test("loading: shown after a moment, so that a quick load does not flash", () => {
+  const p = panel([]);
+  p._data = null;
+  assert.match(p._devicesStatus(), /<div class="card empty loading"><span class="spinner"><\/span> Loading…<\/div>/);
+  p._rooms = null;
+  assert.match(p._roomsStatus(), /class="card empty loading"/);
+});
+
+// a page of its own for the confirmation: the dialog, its two buttons and their listeners
+function fakePage(p) {
+  const made = [];
+  const opener = { isConnected: true, focused: 0, focus() { this.focused++; } };
+  p.shadowRoot = { activeElement: opener, appendChild() {} };
+  globalThis.document = {
+    createElement() {
+      const on = {};
+      const button = (value) => ({ value, on: {}, focused: 0, addEventListener(t, f) { this.on[t] = f; }, focus() { this.focused++; } });
+      const buttons = [button("cancel"), button("ok")];
+      const dlg = {
+        attrs: {}, open: false, removed: false, on, buttons,
+        setAttribute(k, v) { this.attrs[k] = v; },
+        addEventListener(t, f) { on[t] = f; },
+        querySelectorAll: () => buttons,
+        querySelector: (s) => (s.includes("cancel") ? buttons[0] : buttons[1]),
+        showModal() { this.open = true; },
+        close() { this.open = false; },
+        remove() { this.removed = true; },
+      };
+      made.push(dlg);
+      return dlg;
+    },
+  };
+  return { made, opener };
+}
+
+test("a confirmation: the question, what happens, a plain Cancel with the focus and the verb", async () => {
+  const p = panel([]);
+  const { made, opener } = fakePage(p);
+  let renders = 0;
+  p._render = () => renders++;
+  const asked = p._confirm({ title: "Delete room?", text: "Bed <1> is deleted.", action: "Delete" });
+  const [dlg] = made;
+  assert.equal(dlg.attrs.role, "alertdialog");
+  assert.equal(dlg.open, true);
+  assert.equal(dlg.buttons[0].focused, 1);
+  assert.match(dlg.innerHTML, /<h2 class="dlg-h" id="dlg-h">Delete room\?<\/h2>/);
+  assert.match(dlg.innerHTML, /Bed &lt;1&gt; is deleted\./);
+  assert.match(dlg.innerHTML, /<button class="dlg-btn" value="cancel">Cancel<\/button><button class="dlg-btn danger" value="ok">Delete<\/button>/);
+  // renders wait while it is open: they would replace it
+  assert.equal(p._dialogOpen, true);
+  p._deferred = true;
+  dlg.buttons[1].on.click();
+  assert.equal(await asked, true);
+  assert.equal(dlg.removed, true);
+  assert.equal(p._dialogOpen, false);
+  assert.equal(opener.focused, 1);
+  assert.equal(renders, 1);
+  delete globalThis.document;
+});
+
+test("a confirmation: Escape cancels; one that deletes nothing has no red button", async () => {
+  const p = panel([]);
+  const { made } = fakePage(p);
+  p._render = () => {};
+  const asked = p._confirm({ title: "Install firmware?", text: "Den gets 1.10.0.", action: "Install", danger: false });
+  const [dlg] = made;
+  assert.match(dlg.innerHTML, /<button class="dlg-btn main" value="ok">Install<\/button>/);
+  let prevented = false;
+  dlg.on.cancel({ preventDefault: () => (prevented = true) });
+  assert.equal(await asked, false);
+  assert.equal(prevented, true);
+  delete globalThis.document;
+});
+
+test("a service button that asks first carries its confirmation", () => {
+  const attrs = panel([])._svc("button", "press", "button.reset", {}, { title: "Reset filter life?", text: "It starts at 100 %.", action: "Reset" });
+  const ask = attrs.match(/data-confirm="([^"]*)"/)[1].replaceAll("&quot;", '"');
+  assert.deepEqual(JSON.parse(ask), { title: "Reset filter life?", text: "It starts at 100 %.", action: "Reset" });
 });

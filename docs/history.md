@@ -132,6 +132,17 @@ only it does: putting Levoit units on ESPHome and updating them.
   *Heating / AC*, *Humidity* and *Air quality*, and the list card has the
   device icon as its round button. The humidifier card has − and + for its
   target, not a slider. See [Controls](pages.md#controls).
+- **0.7.1: the Home Assistant design guidelines.** The panel follows the
+  [design guidelines](https://contributors.home-assistant.io/design/) of
+  Home Assistant:
+  - A dialog asks before you delete a room or a section, stop mapping or
+    showing a device, reset a filter or install firmware. The dialog asks
+    the question, says what happens and puts the focus on **Cancel**.
+  - All controls show a focus ring when you use the keyboard.
+  - With reduced motion set on your device, nothing moves.
+  - *Loading…* shows only when loading takes more than half a second.
+  - An empty page says what is missing and what to do next.
+  - The text uses American English, and the page is at most 1280 px wide.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

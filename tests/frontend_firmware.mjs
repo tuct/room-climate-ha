@@ -56,7 +56,7 @@ test("up to date: the installed version only", () => {
 test("ours: Install through update.install, release notes, Levoit ESPHome's page", () => {
   const html = panel(OURS, { "update.den_firmware": oursUpdate("on") })._firmwareSection();
   assert.match(html, /data-action="svc" data-domain="update" data-service="install" data-entity="update\.den_firmware"/);
-  assert.match(html, /data-confirm="Install firmware 1\.10\.0 on Den\?"/);
+  assert.match(html, /data-confirm="[^"]*Install firmware\?[^"]*Den gets firmware 1\.10\.0/);
   assert.match(html, /href="https:\/\/github\.com\/tuct\/levoit\/releases\/tag\/1\.10\.0" target="_blank"/);
   assert.match(html, /data-path="\/levoit-esphome\/config">Updates &amp; config/);
   assert.match(html, /builds it and installs it over the air/);

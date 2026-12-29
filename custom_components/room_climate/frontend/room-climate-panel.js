@@ -728,6 +728,13 @@ const stile = (type, value, unit, label, { dot = null, range = null, title = "",
 // PM2.5's dot on the room cards: fixed cut-offs (12, 35, 55 µg/m³), not the room's own
 const pm25Dot = (v) => (v == null ? null : v < 12 ? 0 : v < 35 ? 1 : v < 55 ? 2 : 3);
 
+// an empty state as Home Assistant's ha-empty-state draws it: a 64 px icon, a heading,
+// what to do next and its actions. `heading` and `text` come escaped.
+const emptyState = ({ iconName = "", heading, text = "", actions = "", card = true }) =>
+  `<div class="${card ? "card " : ""}empty-state">${iconName ? `<div class="es-icon">${icon(iconName)}</div>` : ""}<h2 class="es-h">${heading}</h2>${
+    text ? `<p class="es-text">${text}</p>` : ""
+  }${actions ? `<div class="es-actions">${actions}</div>` : ""}</div>`;
+
 const icon = (name) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"></path></svg>`;
 
@@ -1206,6 +1213,47 @@ class RoomClimatePanel extends HTMLElement {
     window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
   }
 
+  // A confirmation as the design guidelines draw it: the question as the title, what
+  // happens, a plain Cancel with the focus, and the verb as the main button (red when
+  // `danger`, the default). Escape cancels; a click beside it does nothing. The page
+  // holds its renders while it is open (they would replace it), and the focus goes
+  // back to the button that opened it.
+  _confirm({ title, text, action, danger = true }) {
+    const opener = this.shadowRoot.activeElement;
+    const dlg = document.createElement("dialog");
+    dlg.className = "dlg";
+    dlg.setAttribute("role", "alertdialog");
+    dlg.setAttribute("aria-labelledby", "dlg-h");
+    dlg.setAttribute("aria-describedby", "dlg-text");
+    dlg.innerHTML = `<h2 class="dlg-h" id="dlg-h">${esc(title)}</h2>
+      <p class="dlg-text" id="dlg-text">${esc(text)}</p>
+      <div class="dlg-foot"><button class="dlg-btn" value="cancel">Cancel</button><button class="dlg-btn ${
+        danger ? "danger" : "main"
+      }" value="ok">${esc(action)}</button></div>`;
+    this._dialogOpen = true;
+    this.shadowRoot.appendChild(dlg);
+    return new Promise((resolve) => {
+      const done = (ok) => {
+        dlg.close();
+        dlg.remove();
+        this._dialogOpen = false;
+        if (opener?.isConnected) opener.focus();
+        resolve(ok);
+        if (this._deferred) {
+          this._deferred = false;
+          this._render();
+        }
+      };
+      dlg.addEventListener("cancel", (ev) => {
+        ev.preventDefault();
+        done(false);
+      });
+      for (const b of dlg.querySelectorAll("button")) b.addEventListener("click", () => done(b.value === "ok"));
+      dlg.showModal();
+      dlg.querySelector('[value="cancel"]').focus();
+    });
+  }
+
   _toast(message) {
     this.dispatchEvent(
       new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }),
@@ -1287,7 +1335,7 @@ class RoomClimatePanel extends HTMLElement {
         break;
       case "svc":
         // a device page control: a Home Assistant service on one entity
-        if (target.dataset.confirm && !confirm(target.dataset.confirm)) break;
+        if (target.dataset.confirm && !(await this._confirm(JSON.parse(target.dataset.confirm)))) break;
         await this._callService(
           target.dataset.domain,
           target.dataset.service,
@@ -1884,14 +1932,14 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="card empty"><p class="bad">${esc(this._error)}</p>
         <p class="muted">Is Room Climate set up and loaded?</p>
         <button class="btn" data-action="retry">Try again</button></div>`;
-    if (!this._data) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    if (!this._data) return `<div class="card empty loading"><span class="spinner"></span> Loading…</div>`;
     if (!this._data.devices.length)
-      return `<div class="card empty">
-        <div class="big-icon">${icon("purifier")}</div>
-        <p>No purifier or humidifier found yet.</p>
-        <p class="muted">Room Climate finds Levoit units running the tuct/levoit ESPHome component by their model or version sensor, and Levoit units on VeSync. Any other purifier or humidifier can be mapped by hand.</p>
-        <button class="btn primary" data-action="navigate" data-path="${esc(this._mappingsPath)}">Map a device</button>
-      </div>`;
+      return emptyState({
+        iconName: "purifier",
+        heading: "No purifier or humidifier found yet",
+        text: "Room Climate finds Levoit units running the tuct/levoit ESPHome component by their model or version sensor, and Levoit units on VeSync. Any other purifier or humidifier can be mapped by hand.",
+        actions: `<button class="btn primary" data-action="navigate" data-path="${esc(this._mappingsPath)}">Map a device</button>`,
+      });
     return "";
   }
 
@@ -1902,6 +1950,7 @@ class RoomClimatePanel extends HTMLElement {
     // and never between pressing and releasing a button (see _pressing)
     const active = this.shadowRoot.activeElement?.tagName;
     if (
+      this._dialogOpen ||
       this._pressing ||
       this._scrolling ||
       active === "SELECT" ||
@@ -2628,7 +2677,7 @@ class RoomClimatePanel extends HTMLElement {
     if (this._roomsError)
       return `<div class="card empty"><p class="bad">${esc(this._roomsError)}</p>
         <button class="btn" data-action="rooms-retry">Try again</button></div>`;
-    if (!this._rooms) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    if (!this._rooms) return `<div class="card empty loading"><span class="spinner"></span> Loading…</div>`;
     return "";
   }
 
@@ -2643,11 +2692,12 @@ class RoomClimatePanel extends HTMLElement {
       </div>`;
     const body = rooms.length
       ? `<div class="groups rooms">${rooms.map((r) => this._roomCard(r)).join("")}</div>`
-      : `<div class="card empty">
-          <div class="big-icon">${icon("home")}</div>
-          <p>No rooms yet.</p>
-          <p class="muted">Make a room for an area with a purifier or humidifier: it runs them on the area's sensors.</p>
-        </div>`;
+      : emptyState({
+          iconName: "home",
+          heading: "No rooms yet",
+          text: "Create a room for an area with a purifier or humidifier. The room runs them on the sensors of the area.",
+          actions: `<button class="btn primary" data-action="navigate" data-path="${esc(this._roomsPath("new"))}">${icon("plus")}New room</button>`,
+        });
     return `${head}${body}${this._suggestions()}`;
   }
 
@@ -4379,7 +4429,7 @@ class RoomClimatePanel extends HTMLElement {
       })
       .join("");
     const weekCard = `<section class="card sc-card" aria-labelledby="sc-wk-h">
-      <div class="sc-row"><h2 id="sc-wk-h">Week</h2><span class="hint">Days use the default unless they have their own · same colour, same settings</span></div>
+      <div class="sc-row"><h2 id="sc-wk-h">Week</h2><span class="hint">Days use the default unless they have their own · same color, same settings</span></div>
       <div class="sc-dtags" role="group" aria-label="Days that use the default"><span class="sc-dlab">Default on</span><div class="sc-dtlist">${
         defDays.length
           ? defDays
@@ -4768,7 +4818,12 @@ class RoomClimatePanel extends HTMLElement {
   async _deleteEdit() {
     const d = this._edit?.draft;
     if (!d?.id) return;
-    if (!confirm(`Delete the room ${this._draftName()}?\n\nIts devices keep running as they are.`)) return;
+    const ok = await this._confirm({
+      title: "Delete room?",
+      text: `${this._draftName()} is deleted. Its devices keep running as they are.`,
+      action: "Delete",
+    });
+    if (!ok) return;
     try {
       await this._hass.callWS({ type: "room_climate/rooms/delete", room_id: d.id });
       this._edit = null;
@@ -5907,12 +5962,11 @@ class RoomClimatePanel extends HTMLElement {
   }
 
   // attributes for a button that calls a service on one entity
-  _svc(domain, service, entityId, args, confirmText) {
+  // `ask`: a confirmation first, as _confirm takes it
+  _svc(domain, service, entityId, args, ask) {
     return `data-action="svc" data-domain="${domain}" data-service="${service}" data-entity="${esc(
       entityId,
-    )}" data-args="${esc(JSON.stringify(args || {}))}"${
-      confirmText ? ` data-confirm="${esc(confirmText)}"` : ""
-    }`;
+    )}" data-args="${esc(JSON.stringify(args || {}))}"${ask ? ` data-confirm="${esc(JSON.stringify(ask))}"` : ""}`;
   }
 
   _setting(label, hint, control, dim) {
@@ -6060,7 +6114,7 @@ class RoomClimatePanel extends HTMLElement {
       return `<div class="card empty"><p class="bad">${esc(this._pageError)}</p>
         <button class="btn" data-action="navigate" data-path="${esc(this._devicesPath)}">All devices</button></div>`;
     const page = this._page;
-    if (!page) return `<div class="card empty"><span class="spinner"></span> Loading…</div>`;
+    if (!page) return `<div class="card empty loading"><span class="spinner"></span> Loading…</div>`;
     const haDevice = `/config/devices/device/${page.id}`;
     const haLink = `<button class="btn" data-action="navigate" data-path="${esc(haDevice)}">${icon(
       "open",
@@ -6075,13 +6129,13 @@ class RoomClimatePanel extends HTMLElement {
     if (page.kind === "thermostat") return this._thermostatPage();
     const settings = Object.keys(page.controls).filter((key) => !key.startsWith("text_sensor."));
     if (!settings.length)
-      return `<div class="card empty">
-        <p>No settings of this device found.</p>
-        <p class="muted">They are found by entity name, as the tuct/levoit configs name them${
+      return emptyState({
+        heading: "No settings of this device found",
+        text: `They are found by entity name, as the tuct/levoit configs name them${
           page.names_from_config ? " or as its config does" : ""
-        }. Renamed entities are on the Home Assistant device page.</p>
-        ${haLink}
-      </div>`;
+        }. Renamed entities are on the Home Assistant device page.`,
+        actions: haLink,
+      });
     return `${this._alerts()}
       ${this._profileNotice()}
       ${this._hero()}
@@ -6413,7 +6467,9 @@ class RoomClimatePanel extends HTMLElement {
             </div>`;
           })
           .join("")
-      : `<div class="pad muted center">${devices.length ? "Nothing here with this filter." : "No device mapped yet."}</div>`;
+      : devices.length
+        ? emptyState({ card: false, heading: "No results found", text: "No device matches this filter. Select <b>All</b> to see every device." })
+        : emptyState({ card: false, heading: "No device mapped yet" });
     const mappedCard = `<div class="card section">
       <div class="sec-head"><div><h2>Mapped devices</h2><div class="hint">What Room Climate uses of each device, and where it came from.</div></div>
         <div class="segs" role="group" aria-label="Filter">${chips}</div></div>
@@ -6648,7 +6704,7 @@ class RoomClimatePanel extends HTMLElement {
         }
       </div>
       <div class="sections">${sections}
-        <div class="card section"><div class="sec-head"><div><h2>Behaviour</h2><div class="hint">How the model behaves, where it matters to the page</div></div></div>${options}</div>
+        <div class="card section"><div class="sec-head"><div><h2>Behavior</h2><div class="hint">How the model behaves, where it matters to the page</div></div></div>${options}</div>
       </div>
       <div class="hint pad">${
         unused
@@ -6689,7 +6745,13 @@ class RoomClimatePanel extends HTMLElement {
 
   async _mapRemove() {
     const m = this._map;
-    if (!m?.record?.kind || !confirm(`Stop mapping ${m.title}? Its entities stay as they are in Home Assistant.`)) return;
+    if (!m?.record?.kind) return;
+    const ok = await this._confirm({
+      title: "Stop mapping this device?",
+      text: `${m.title} is no longer mapped. Its entities stay as they are in Home Assistant.`,
+      action: "Stop mapping",
+    });
+    if (!ok) return;
     try {
       const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: m.id });
       await this._hass.callWS({
@@ -6906,7 +6968,12 @@ class RoomClimatePanel extends HTMLElement {
 
   async _deleteSection() {
     const edit = this._secEdit;
-    if (!confirm(`Delete the section ${edit.title || ""}? Its entities stay as they are.`)) return;
+    const ok = await this._confirm({
+      title: "Delete section?",
+      text: `${edit.title || "The section"} is deleted. Its entities stay as they are.`,
+      action: "Delete",
+    });
+    if (!ok) return;
     try {
       await this._saveSections((this._page?.sections || []).filter((s) => s.id !== edit.id));
       this._secEdit = null;
@@ -6950,7 +7017,12 @@ class RoomClimatePanel extends HTMLElement {
   // leave a device to Home Assistant: the profile no longer maps it
   async _ignoreDevice() {
     const page = this._page;
-    if (!confirm(`Stop showing ${page.title} here? Its entities stay as they are in Home Assistant.`)) return;
+    const ok = await this._confirm({
+      title: "Stop showing this device?",
+      text: `${page.title} no longer shows in Room Climate. Its entities stay as they are in Home Assistant.`,
+      action: "Stop showing",
+    });
+    if (!ok) return;
     try {
       const current = await this._hass.callWS({ type: "room_climate/device_store/get", device_id: page.id });
       await this._hass.callWS({
@@ -7382,18 +7454,18 @@ class RoomClimatePanel extends HTMLElement {
       ]
         .map(
           (c) =>
-            `<button class="swatch" style="background:rgb(${c.join(",")})" aria-label="Colour ${c.join(" ")}" ${
+            `<button class="swatch" style="background:rgb(${c.join(",")})" aria-label="Color ${c.join(" ")}" ${
               off ? "disabled" : ""
             } ${this._svc("light", "turn_on", st.entity_id, { rgb_color: c })}></button>`,
         )
         .join("");
       rows.push(
         this._setting(
-          "Colour",
+          "Color",
           "",
           `<div class="colours">${swatches}<input type="color" value="${esc(hex)}" data-light="${esc(
             st.entity_id,
-          )}" data-light-attr="rgb_color" aria-label="Pick a colour" ${off ? "disabled" : ""}></div>`,
+          )}" data-light-attr="rgb_color" aria-label="Pick a color" ${off ? "disabled" : ""}></div>`,
         ),
       );
     }
@@ -7462,7 +7534,11 @@ class RoomClimatePanel extends HTMLElement {
                 "press",
                 reset.entity_id,
                 {},
-                "Reset the filter life to 100 %? Do this after fitting a new filter.",
+                {
+                  title: "Reset filter life?",
+                  text: "The filter life starts at 100 % again. Do this after you fit a new filter.",
+                  action: "Reset",
+                },
               )}>Reset</button>`,
             )
           : "",
@@ -7576,7 +7652,12 @@ class RoomClimatePanel extends HTMLElement {
                   "install",
                   update.entity_id,
                   {},
-                  `Install firmware ${a.latest_version ?? ""} on ${page.title}?`,
+                  {
+                    title: "Install firmware?",
+                    text: `${page.title} gets firmware ${a.latest_version ?? ""}. It restarts during the update.`,
+                    action: "Install",
+                    danger: false,
+                  },
                 )}>Install</button>`,
               )
             : this._setting("Install the update", `Install it in ${app}`, "")
@@ -8248,7 +8329,7 @@ svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 .icon-btn:hover, .tb-btn:hover { background: rgba(127, 127, 127, 0.15); }
 .icon-btn:disabled { opacity: 0.6; cursor: default; }
 
-.content { max-width: 1400px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
+.content { max-width: 1280px; margin: 0 auto; padding: 16px; box-sizing: border-box; }
 .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; margin: 0 4px 12px; font-size: 14px; }
 .summary .dot { margin: 0 10px; color: var(--secondary-text-color); }
 
@@ -8264,6 +8345,19 @@ svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
 .empty { padding: 32px 24px; text-align: center; }
 .empty p { margin: 8px auto; max-width: 560px; }
 .big-icon svg { width: 48px; height: 48px; color: var(--secondary-text-color); }
+/* ha-empty-state: an icon, a heading, what to do next, the actions */
+.empty-state { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 32px 24px; }
+.es-icon svg { width: 64px; height: 64px; color: var(--secondary-text-color); }
+.es-h { margin: 16px 0 0; font-size: 20px; font-weight: 500; line-height: 1.2; }
+.es-icon + .es-h { margin-top: 16px; }
+.empty-state > .es-h:first-child { margin-top: 0; }
+.es-text { margin: 8px 0 0; max-width: 500px; color: var(--secondary-text-color); font-size: 14px; line-height: 1.6; }
+.es-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.es-actions .btn { margin-left: 0; display: inline-flex; align-items: center; gap: 6px; }
+.es-actions .btn svg { width: 18px; height: 18px; }
+/* loading: shown only after 500 ms, so that a quick load does not flash */
+.loading { animation: rc-fade-in var(--ha-animation-duration-fast, 150ms) ease-out 500ms both; }
+@keyframes rc-fade-in { from { opacity: 0; } }
 
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th { text-align: left; font-weight: 500; color: var(--secondary-text-color); font-size: 12px;
@@ -8314,7 +8408,7 @@ select:disabled { opacity: 0.6; }
 .filter.low .bar span { background: var(--warning-color, #ffa600); }
 .filter.bad .bar span { background: var(--error-color, #db4437); }
 
-.spinner { width: 12px; height: 12px; border-radius: 50%; display: inline-block;
+.spinner { width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; display: inline-block;
   border: 2px solid currentColor; border-right-color: transparent;
   animation: spin 0.8s linear infinite; vertical-align: middle; }
 .spinner.light { width: 18px; height: 18px; }
@@ -8357,13 +8451,12 @@ select:disabled { opacity: 0.6; }
 .overview-note { margin: 16px 4px 0; font-size: 14px; }
 .ov-kind { margin: 24px 4px 10px; font-size: 14px; font-weight: 500; color: var(--secondary-text-color); }
 .ov-kind:first-of-type { margin-top: 0; }
-.dcard { padding: 16px; cursor: pointer; outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+.dcard { padding: 16px; cursor: pointer; transition: border-color 0.15s, box-shadow 0.15s;
   display: flex; flex-direction: column; gap: 14px;
   background: var(--ha-card-background, var(--card-background-color, #fff));
   border-radius: var(--ha-card-border-radius, 12px);
   border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0)); }
 .dcard:hover { border-color: var(--primary-color); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08); }
-.dcard:focus-visible { box-shadow: 0 0 0 2px var(--primary-color); }
 .dc-top { display: flex; align-items: center; gap: 12px; }
 .dev-tile { width: 44px; height: 44px; border-radius: 12px; flex: none; display: inline-flex; align-items: center;
   justify-content: center; background: var(--lv-track); }
@@ -8588,8 +8681,8 @@ details.section[open] > summary { padding-bottom: 8px; }
 .strip-sign.s-heat { color: var(--lv-temp); } .strip-sign.s-window { color: var(--lv-window); }
 .strip-sign.s-door { color: var(--lv-door); } .strip-sign.s-presence { color: var(--lv-presence); }
 .hist-band .xhair { stroke: var(--primary-text-color); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.hist { position: relative; margin: 0 20px 14px; outline: none; transition: opacity 0.2s; }
-.hist:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 4px; border-radius: 4px; }
+.hist { position: relative; margin: 0 20px 14px; transition: opacity 0.2s; }
+.hist:focus-visible { outline-offset: 4px; border-radius: 4px; }
 .hist.stale { opacity: 0.5; }
 .hist-row { display: grid; grid-template-columns: 40px 1fr 40px; column-gap: 8px; }
 .band-row { margin-top: 6px; }
@@ -8910,7 +9003,6 @@ details.section[open] > summary { padding-bottom: 8px; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); cursor: grab; }
 .ms input::-moz-range-thumb { pointer-events: auto; width: 16px; height: 16px; border-radius: 50%;
   background: var(--card-background-color); border: 2px solid var(--primary-text-color); cursor: grab; }
-.ms input:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
 .ms .mv { position: absolute; top: 2px; transform: translateX(-50%); font-size: 12px; font-weight: 600;
   white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ms .mt { position: absolute; top: 46px; transform: translateX(-50%); font-size: 10.5px;
@@ -9335,6 +9427,32 @@ details.section[open] > summary { padding-bottom: 8px; }
 .tk-trk.modes { flex: 0 1 auto; }
 .tk-trk.modes .tk-sg { flex: 1 0 auto; padding: 0 12px; }
 .tk-trk.tight .tk-sg { padding: 0 4px; }
+
+/* keyboard focus: the design guidelines' ring, on every control */
+:where(button, a, input, select, textarea, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid var(--ha-color-focus, var(--primary-color)); outline-offset: 2px; }
+
+/* a confirmation: ha-dialog's look, 320 px wide */
+.dlg { width: min(320px, calc(100vw - 32px)); box-sizing: border-box; padding: 0; border: 0;
+  border-radius: var(--ha-border-radius-3xl, 24px); background: var(--card-background-color, #fff);
+  color: var(--primary-text-color); font-family: inherit;
+  box-shadow: var(--wa-shadow-l, 0 8px 24px rgba(0, 0, 0, 0.24)); }
+.dlg::backdrop { background: rgba(0, 0, 0, 0.32); }
+.dlg-h { margin: 0; padding: 24px 24px 0; font-size: 20px; font-weight: 500; line-height: 1.2; }
+.dlg-text { margin: 0; padding: 16px 24px 24px; font-size: 14px; line-height: 1.6; color: var(--secondary-text-color); }
+.dlg-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 12px; padding: 12px 16px 16px; }
+.dlg-btn { height: 40px; padding: 0 16px; border-radius: 9999px; border: 0; font: inherit; font-size: 14px;
+  font-weight: 500; cursor: pointer; background: none; color: var(--primary-color); }
+.dlg-btn:hover { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+.dlg-btn.danger { background: var(--ha-color-fill-danger-loud-resting, #b3261e); color: var(--ha-color-on-danger-loud, #fff); }
+.dlg-btn.main { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.dlg-btn.danger:hover, .dlg-btn.main:hover { filter: brightness(0.92); }
+
+/* reduced motion: no animation and no transition runs */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; scroll-behavior: auto !important; }
+}
 `;
 
 customElements.get("room-climate-panel") || customElements.define("room-climate-panel", RoomClimatePanel);

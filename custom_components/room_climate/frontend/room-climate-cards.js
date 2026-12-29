@@ -543,6 +543,9 @@ ha-card { height: 100%; box-sizing: border-box; overflow: hidden; display: flex;
 .i { width: 20px; height: 20px; fill: currentColor; flex: none; }
 .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .muted { color: var(--secondary-text-color); }
+/* keyboard focus: the design guidelines' ring, on every control */
+:where(button, a, input, select, [tabindex], [role="button"]):focus-visible {
+  outline: 2px solid var(--ha-color-focus, var(--primary-color)); outline-offset: 2px; }
 .icn { width: 40px; height: 40px; border-radius: 50%; border: 0; padding: 0; flex: none; display: inline-flex;
   align-items: center; justify-content: center; background: var(--lv-track); color: var(--secondary-text-color);
   cursor: pointer; }
