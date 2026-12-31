@@ -25,6 +25,7 @@
     ["More projects", [
       ["Levoit ESPHome: local firmware", "https://tuct.github.io/levoit/"],
       ["Levoit ESPHome for Home Assistant", "https://tuct.github.io/levoit-esphome-ha/"],
+      ["Group Manager for Home Assistant", "https://tuct.github.io/group-manager-ha/"],
       ["ALPSTUGA ESPHome", "https://tuct.github.io/alpstuga-esphome/"]
     ]]
   ]
