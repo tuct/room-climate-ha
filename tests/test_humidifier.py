@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -25,7 +26,7 @@ from homeassistant.components.humidifier import (
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, State
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -291,14 +292,15 @@ async def test_lv600s(hass: HomeAssistant) -> None:
     assert values[0].data["entity_id"] == ids["number.target_humidity_preset"]
 
 
+@pytest.mark.parametrize("model", ["CLASSIC300S", "NEOCLASSIC650S"])
 @pytest.mark.parametrize(
     ("preset", "switched"), [("Manual", ["Auto"]), ("Auto", []), ("Sleep", [])]
 )
-async def test_classic300s_target(hass: HomeAssistant, preset: str, switched: list[str]) -> None:
-    """Classic 300S: the target works in Auto and Sleep; only Manual is switched to Auto."""
-    add_esphome_device(
-        hass, "bedroom-humidifier", MAC, "Bedroom", "1.9.0 esphome", model="CLASSIC300S"
-    )
+async def test_target_in_auto_and_sleep(
+    hass: HomeAssistant, model: str, preset: str, switched: list[str]
+) -> None:
+    """Classic 300S, NeoClassic 650S: a target in Auto and Sleep; Manual goes to Auto."""
+    add_esphome_device(hass, "bedroom-humidifier", MAC, "Bedroom", "1.9.0 esphome", model=model)
     ids = add_entities(
         hass,
         MAC,
@@ -319,6 +321,51 @@ async def test_classic300s_target(hass: HomeAssistant, preset: str, switched: li
         )
     assert [c.data["preset_mode"] for c in presets] == switched
     assert [c.data["value"] for c in values] == [60]
+
+
+@pytest.mark.parametrize(
+    ("model", "turned_on", "sent"),
+    [
+        ("CLASSIC300S", False, [60]),
+        ("NEOCLASSIC650S", False, []),
+        # the cards turn it on and set the target in a row
+        ("NEOCLASSIC650S", True, [60]),
+    ],
+)
+async def test_target_while_off(
+    hass: HomeAssistant, model: str, turned_on: bool, sent: list[int]
+) -> None:
+    """The NeoClassic 650S refuses a target while off: an error, unless it comes on."""
+    add_esphome_device(hass, "bedroom-humidifier", MAC, "Bedroom", "1.9.0 esphome", model=model)
+    ids = add_entities(
+        hass,
+        MAC,
+        {"fan.humidifier": "Humidifier", "number.target_humidity": "Target Humidity"},
+    )
+    modes = ["Manual", "Sleep", "Auto"]
+    _fan(hass, ids["fan.humidifier"], "off", "Auto", modes)
+    hass.states.async_set(ids["number.target_humidity"], "45", {"min": 20, "max": 90})
+    await setup_room_climate(hass)
+    values = async_mock_service(hass, "number", "set_value")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(humidifier, "POWER_TIMEOUT", 0.5 if turned_on else 0.01)
+        call = hass.async_create_task(
+            hass.services.async_call(
+                "humidifier",
+                "set_humidity",
+                {"entity_id": _humidifier_id(hass), "humidity": 60},
+                blocking=True,
+            )
+        )
+        if turned_on:
+            await asyncio.sleep(0.01)
+            _fan(hass, ids["fan.humidifier"], "on", "Auto", modes)
+        if sent:
+            await call
+        else:
+            with pytest.raises(ServiceValidationError):
+                await call
+    assert [c.data["value"] for c in values] == sent
 
 
 async def test_purifier_has_none(hass: HomeAssistant) -> None:

@@ -106,6 +106,7 @@ _MODEL_OPTIONS: dict[str, frozenset[str]] = {
     "EVERESTAIR": frozenset({"top_speed_turbo"}),
     "OASISMIST450S": frozenset({"timer_needs_power"}),
     "CLASSIC300S": frozenset({"timer_needs_power"}),
+    "NEOCLASSIC650S": frozenset({"timer_needs_power"}),
     "VITALPETPRO": frozenset({"timer_needs_power"}),
 }
 

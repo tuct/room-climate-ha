@@ -139,10 +139,10 @@ read it.
 
 ### Humidifiers
 
-The Classic 300S, OasisMist 450S, LV600S and Superior 6000S have a page too: the target,
+The Classic 300S, NeoClassic 650S, OasisMist 450S, LV600S and Superior 6000S have a page too: the target,
 and what their [humidifier entity](entities.md#humidifier) does not cover. On top: what it does ("Running", "target reached") and its
 [controls](#devices): power, the mode, and the mist level (the fan's
-speeds, 1–9) in Manual or the target in Auto; humidity, temperature and the running mist level, and
+speeds, 1–9, or 1–5 on the NeoClassic 650S) in Manual or the target in Auto; humidity, temperature and the running mist level, and
 the humidity history. Alerts for a removed or empty tank and a due cleaning.
 An empty or removed tank also shows next to the status, on the device's card and
 in the line on top of the Devices tab; on the OasisMist 450S it stays there after
@@ -151,13 +151,13 @@ Then:
 
 | Section | What | Models |
 |---|---|---|
-| *Auto* (OasisMist 450S) / *Auto* or *Sleep* (Classic 300S) / *Humidity* (LV600S, Superior 6000S) | target humidity (a running unit goes to that mode first), auto off (in Auto only), humidity mode, auto profile | as the model has them |
+| *Auto* (OasisMist 450S) / *Auto* or *Sleep* (Classic 300S, NeoClassic 650S) / *Humidity* (LV600S, Superior 6000S) | target humidity (a running unit goes to that mode first), auto off (in Auto only), humidity mode, auto profile, the Auto preference (NeoClassic 650S; both only while it is on) | as the model has them |
 | *Mist* | warm mist (off, 1–3) | OasisMist 450S, LV600S |
 | *Drying* | drying now, dry level, auto dry after power off and when the water runs out | Superior 6000S |
-| *Timer* | quick picks and the time left; in hours on the Superior 6000S; with the unit on only on the OasisMist 450S and Classic 300S | all |
-| *Night light* | on / off, brightness, colour: the panel's three colours or any other | OasisMist 450S |
+| *Timer* | quick picks and the time left; in hours on the Superior 6000S; with the unit on only on the OasisMist 450S, Classic 300S and NeoClassic 650S | all |
+| *Night light* | on / off, brightness; colour: the panel's three colours or any other (OasisMist 450S); color temperature, the brightness of the unit's two button steps, and the scenes Wake Up, Sleep Aid and Rhythm with their length (NeoClassic 650S) | OasisMist 450S, NeoClassic 650S |
 | *Display & panel* | display, child lock | as the model has them |
-| *Water & cleaning* | tank in place, water, the cleaning reminder with its interval, *Cleaning done* | tank and water as the model reports them; the reminder on the OasisMist 450S |
+| *Water & cleaning* | tank in place, water, the cleaning reminder with its interval, *Cleaning done* | tank and water as the model reports them; the reminder on the OasisMist 450S; the cleaning progress and its reset on the NeoClassic 650S |
 | *Filter* | life %, lifetime, reset | Superior 6000S |
 
 The night light stays a Home Assistant light entity; the page only calls it.

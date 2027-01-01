@@ -109,7 +109,14 @@ ROLES: dict[str, Role] = _roles(
         "A humidifier entity: power, target, current humidity, mode.",
     ),
     # Auto (Levoit firmware)
-    ("select.auto_mode", (PURIFIER,), "auto", "Auto mode: Default, Quiet, Efficient.", LEVOIT),
+    (
+        "select.auto_mode",
+        BOTH,
+        "auto",
+        "Auto mode: Default, Quiet, Efficient. A NeoClassic 650S's Auto preference,"
+        " beside its target.",
+        LEVOIT,
+    ),
     (
         "number.auto_profile_room_size_input",
         (PURIFIER,),
@@ -290,6 +297,28 @@ ROLES: dict[str, Role] = _roles(
         "night_light",
         "Night light: on, brightness and colour as it supports them.",
     ),
+    (
+        "number.nightlight_low",
+        (HUMIDIFIER,),
+        "night_light",
+        "Brightness of the panel button's first step, in %.",
+        LEVOIT,
+    ),
+    (
+        "number.nightlight_high",
+        (HUMIDIFIER,),
+        "night_light",
+        "Brightness of the panel button's second step, in %.",
+        LEVOIT,
+    ),
+    ("select.scene", (HUMIDIFIER,), "night_light", "The light scene that runs, or Off.", LEVOIT),
+    (
+        "number.scene_minutes",
+        (HUMIDIFIER,),
+        "night_light",
+        "How long the next scene runs, in minutes.",
+        LEVOIT,
+    ),
     ("select.auto_profile", (HUMIDIFIER,), "target", "Auto profile.", LEVOIT),
     ("select.humidity_subtype", (HUMIDIFIER,), "target", "Humidity mode subtype.", LEVOIT),
     (
@@ -306,6 +335,13 @@ ROLES: dict[str, Role] = _roles(
     ("number.cleaning_interval", (HUMIDIFIER,), "water", "Cleaning reminder interval, in days."),
     ("binary_sensor.cleaning_due", (HUMIDIFIER,), "alerts", "On when cleaning is due."),
     ("button.cleaning_done", (HUMIDIFIER,), "water", "Marks the cleaning as done."),
+    (
+        "sensor.clean_progress",
+        (HUMIDIFIER,),
+        "water",
+        "The cleaning progress the unit reports, in %.",
+        LEVOIT,
+    ),
     # Firmware update (Levoit ESPHome's update entity for Levoit devices)
     (
         "update.firmware",
@@ -442,7 +478,7 @@ OPTIONS: dict[str, Option] = {
             "timer_needs_power",
             BOTH,
             "A timer can be set only while the unit is on (OasisMist 450S, Classic 300S,"
-            " Vital Pet Pro).",
+            " NeoClassic 650S, Vital Pet Pro).",
         ),
         Option(
             "type",

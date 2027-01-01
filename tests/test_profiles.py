@@ -57,5 +57,6 @@ def test_options_by_model() -> None:
     assert options_of("EVERESTAIR")["top_speed_turbo"]
     assert options_of("OASISMIST450S") == {"top_speed_turbo": False, "timer_needs_power": True}
     assert options_of("VITALPETPRO")["timer_needs_power"]
+    assert options_of("NEOCLASSIC650S") == {"top_speed_turbo": False, "timer_needs_power": True}
     assert options_of("CORE300S") == {"top_speed_turbo": False, "timer_needs_power": False}
     assert options_of(None) == {"top_speed_turbo": False, "timer_needs_power": False}
