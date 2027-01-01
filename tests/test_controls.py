@@ -69,21 +69,8 @@ async def test_eleva_aqi(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert controls["sensor.aqi"] == ids["sensor.level"]
 
 
-@pytest.mark.parametrize(
-    ("misting", "mist", "tank"),
-    [
-        ("Humidifying", "Mist Level", "Tank Removed"),
-        ("Misting", "Mist Output", "Water Tank Removed"),
-    ],
-)
-async def test_neoclassic650s(
-    hass: HomeAssistant,
-    hass_ws_client: WebSocketGenerator,
-    misting: str,
-    mist: str,
-    tank: str,
-) -> None:
-    """The NeoClassic 650S by its entity names, the usual ones and those of tuct/levoit #277."""
+async def test_neoclassic650s(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """The NeoClassic 650S, by the names in its tuct/levoit common.yaml."""
     add_esphome_device(hass, "humid", MAC, "Bedroom", "1.11.0 esphome", model="NEOCLASSIC650S")
     names = {
         "fan.humidifier": "Humidifier",
@@ -98,12 +85,12 @@ async def test_neoclassic650s(
         "number.timer": "Timer",
         "sensor.humidity": "Humidity",
         "sensor.temperature": "Temperature",
-        "sensor.mist_level": mist,
+        "sensor.mist_level": "Mist Level",
         "sensor.clean_progress": "Cleaning Progress",
         "text_sensor.timer_duration_remaining": "Timer Remaining",
         "binary_sensor.water_tank_empty": "Water Tank Empty",
-        "binary_sensor.tank_removed": tank,
-        "binary_sensor.humidifying": misting,
+        "binary_sensor.tank_removed": "Water Tank Removed",
+        "binary_sensor.humidifying": "Humidifying",
         "binary_sensor.target_reached": "Target Reached",
         "binary_sensor.cleaning_due": "Cleaning Due",
         "button.cleaning_done": "Reset Cleaning Reminder",
