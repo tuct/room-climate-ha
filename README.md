@@ -33,7 +33,7 @@ sensors. Thermostats and A/C units (any `climate` entity, Bosch Smart Home
 rooms) get a page and a place in a room, where the heating and the A/C
 can be set. [Where it comes from, version by version](docs/history.md)
 
-[![HACS custom repository](https://img.shields.io/badge/HACS-custom-41BDF5)](#installation)
+[![HACS default](https://img.shields.io/badge/HACS-default-41BDF5)](#installation)
 [![Home Assistant 2026.11 or newer](https://img.shields.io/badge/Home%20Assistant-%E2%89%A5%202026.11-18BCF2?logo=homeassistant&logoColor=white)](#requirements)
 [![Release](https://img.shields.io/github/v/release/tuct/room-climate-ha?label=release&color=0E8F8A)](https://github.com/tuct/room-climate-ha/releases/latest)
 [![Docs](https://img.shields.io/badge/docs-tuct.github.io%2Froom--climate--ha-0E8F8A)](https://tuct.github.io/room-climate-ha/)
@@ -281,10 +281,9 @@ takes over again if Room Climate is deleted or disabled:
 [![Open your Home Assistant instance and open this repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tuct&repository=room-climate-ha&category=integration)
 
 1. **Using Levoit ESPHome?** Update it to 0.14 or later first.
-2. **Add the repository.** It is not in the default Marketplace catalog yet.
-   Use the button above, or go to **Settings → Marketplace → ⋮ → Custom
-   repositories**, enter `https://github.com/tuct/room-climate-ha` and pick
-   type *Integration* (needs a one-time GitHub sign-in).
+2. **Find the integration.** It is in the default Marketplace catalog. Use
+   the button above, or go to **Settings → Marketplace** and search for
+   *Room Climate*.
 3. **Install** *Room Climate* and restart Home Assistant.
 4. **Add the integration** under **Settings → Devices & services**, or here:
 
