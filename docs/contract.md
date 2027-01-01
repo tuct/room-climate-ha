@@ -27,12 +27,18 @@ Required: `fan.fan`.
 | `select.sleep_preference` | select |  | sleep | Sleep profile. | no |
 | `number.sleep_minutes` | number |  | sleep | Sleep profile minutes. | no |
 | `number.sleep_fan_level` | number |  | sleep | Sleep profile fan level (5 is auto). | no |
+| `select.sleep_fan_speed` | select |  | sleep | Sleep profile fan speed. | no |
 | `switch.quick_clean` | switch |  | sleep | Quick clean before sleep. | no |
 | `number.quick_clean_minutes` | number |  | sleep | Quick clean minutes. | no |
 | `number.quick_clean_fan_level` | number |  | sleep | Quick clean fan level. | no |
+| `select.quick_clean_fan_speed` | select |  | sleep | Quick clean fan speed. | no |
+| `switch.white_noise` | switch |  | sleep | Fan noise before sleep. | no |
+| `number.white_noise_minutes` | number |  | sleep | White noise minutes. | no |
+| `select.white_noise_fan_speed` | select |  | sleep | White noise fan speed. | no |
 | `switch.daytime_enabled` | switch |  | sleep | Daytime after sleep. | no |
 | `select.daytime_fan_mode` | select |  | sleep | Daytime fan mode. | no |
 | `number.daytime_fan_level` | number |  | sleep | Daytime fan level. | no |
+| `select.daytime_work_mode` | select |  | sleep | Daytime work mode. | no |
 | `switch.quiet_period` | switch |  | quiet | Quiet period on or off. | no |
 | `select.quiet_trigger` | select |  | quiet | What starts the quiet period. | no |
 | `number.quiet_start` | number |  | quiet | Quiet period start, hours after midnight. | no |
@@ -170,7 +176,7 @@ device page, shown once its main role is filled.
 | Self clean | purifier | `switch.self_clean` | `sensor.self_clean_remaining`, `binary_sensor.self_clean_paused` | yes |
 | Vent angle | purifier | `number.vent_angle` |  | yes |
 | Automatic | purifier | `select.auto_mode` | `number.auto_profile_room_size_input`, `number.efficiency_room_size`, `switch.adaptive_start`, `switch.dynamic_manual` | no |
-| Sleep profile and quick clean | purifier | `select.sleep_preference` | `number.sleep_minutes`, `number.sleep_fan_level`, `switch.quick_clean`, `number.quick_clean_minutes`, `number.quick_clean_fan_level`, `switch.daytime_enabled`, `select.daytime_fan_mode`, `number.daytime_fan_level` | no |
+| Sleep profile and quick clean | purifier | `select.sleep_preference` | `number.sleep_minutes`, `number.sleep_fan_level`, `select.sleep_fan_speed`, `switch.quick_clean`, `number.quick_clean_minutes`, `number.quick_clean_fan_level`, `select.quick_clean_fan_speed`, `switch.white_noise`, `number.white_noise_minutes`, `select.white_noise_fan_speed`, `switch.daytime_enabled`, `select.daytime_fan_mode`, `number.daytime_fan_level`, `select.daytime_work_mode` | no |
 | Quiet period | purifier | `switch.quiet_period` | `select.quiet_trigger`, `number.quiet_start`, `number.quiet_end`, `binary_sensor.quiet_active`, `switch.dynamic_sleep` | no |
 | Warm mist | humidifier | `number.warm_level` |  | yes |
 | Drying | humidifier | `binary_sensor.dry_active` | `select.dry_level`, `switch.auto_dry_power_off`, `switch.auto_dry_water_empty` | yes |
