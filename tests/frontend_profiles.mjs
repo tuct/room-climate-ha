@@ -5,8 +5,9 @@ import { test } from "node:test";
 let Panel;
 globalThis.HTMLElement = class {};
 globalThis.customElements = { get: () => null, define: (_name, value) => { Panel = value; } };
-globalThis.confirm = () => true;
 await import("../custom_components/room_climate/frontend/room-climate-panel.js");
+// a confirmation dialog needs a page: say yes
+Panel.prototype._confirm = async () => true;
 
 function panel(page, others = []) {
   const p = Object.create(Panel.prototype);
