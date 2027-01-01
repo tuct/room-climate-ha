@@ -147,6 +147,14 @@ only it does: putting Levoit units on ESPHome and updating them.
     Home Assistant. Your theme changes them.
   - Warning, error and success text has more contrast and meets WCAG AA in
     light and dark themes.
+- **0.8.0: the sleep mode of the Vital 200S.** The device page has the sleep
+  settings of the VeSync app. They need firmware 1.12.0 of
+  [tuct/levoit](https://github.com/tuct/levoit).
+  - The stages are *Quick clean*, *White noise*, *Sleep* and *Daytime*, in
+    this order. White noise is the sound of the fan.
+  - The fan speed can be *Minimum*.
+  - You set each time in hours and minutes.
+  - Older firmware keeps its fan level controls.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).

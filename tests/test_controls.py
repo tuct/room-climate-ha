@@ -60,6 +60,26 @@ async def test_default_names(hass: HomeAssistant, hass_ws_client: WebSocketGener
     assert ids["switch.other"] not in controls.values()
 
 
+async def test_vital_200s_sleep(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """The custom sleep mode of firmware 1.12, and the older firmware's fan levels."""
+    add_esphome_device(
+        hass, "bedroom-purifier", MAC, "Bedroom", "1.12.0+abcdef1 esphome", model="VITAL200S"
+    )
+    names = {
+        "select.quick_clean_fan_speed": "Quick Clean Fan Speed",
+        "switch.white_noise": "White Noise Preset",
+        "number.white_noise_minutes": "White Noise Minutes",
+        "select.white_noise_fan_speed": "White Noise Fan Speed",
+        "select.sleep_fan_speed": "Sleep Fan Speed",
+        "select.daytime_work_mode": "Daytime Work Mode",
+        "number.sleep_fan_level": "Sleep Fan Level (5=auto)",
+        "select.daytime_fan_mode": "Daytime Fan Mode",
+    }
+    ids = add_entities(hass, MAC, names)
+    controls = (await _device(hass, hass_ws_client))["controls"]
+    assert {key: controls.get(key) for key in names} == ids
+
+
 async def test_eleva_aqi(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
     """On the Eleva "AQI" is the index and "Air Quality Level" the level."""
     add_esphome_device(hass, "eleva", MAC, "Eleva", "1.7.3+abcdef1 esphome", model="ELEVA300X")

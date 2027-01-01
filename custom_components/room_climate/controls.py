@@ -81,13 +81,21 @@ DEFAULT_NAMES: dict[str, tuple[str, ...]] = {
     # Sleep / quiet (Vital 200S, Eleva 300X)
     "select.sleep_preference": ("Sleep Mode Type", "Sleep Preference"),
     "number.sleep_minutes": ("Sleep Mode Minutes",),
+    # firmware 1.12 has selects in place of the fan level numbers and the daytime fan mode
     "number.sleep_fan_level": ("Sleep Fan Level (5=auto)", "Sleep Fan Level"),
+    "select.sleep_fan_speed": ("Sleep Fan Speed",),
     "switch.quick_clean": ("Quick Clean Preset", "Quick Clean"),
     "number.quick_clean_minutes": ("Quick Clean Minutes",),
     "number.quick_clean_fan_level": ("Quick Clean Fan Level",),
+    "select.quick_clean_fan_speed": ("Quick Clean Fan Speed",),
+    # the fan's noise for a set time, not a speaker
+    "switch.white_noise": ("White Noise Preset",),
+    "number.white_noise_minutes": ("White Noise Minutes",),
+    "select.white_noise_fan_speed": ("White Noise Fan Speed",),
     "switch.daytime_enabled": ("Daytime Preset", "Daytime Enabled"),
     "select.daytime_fan_mode": ("Daytime Fan Mode",),
     "number.daytime_fan_level": ("Daytime Fan Level",),
+    "select.daytime_work_mode": ("Daytime Work Mode",),
     "switch.quiet_period": ("Quiet Period",),
     "select.quiet_trigger": ("Quiet Trigger",),
     "number.quiet_start": ("Quiet Start",),
