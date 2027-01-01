@@ -12,8 +12,9 @@ the same ESPHome entities.
 
 A new target switches a running unit to the mode that follows it first, as the
 app does: Auto on the OasisMist 450S, Humidity on the Superior 6000S and the
-LV600S. The Classic 300S follows the target in Auto and in Sleep: it stays in
-either, and goes to Auto from Manual.
+LV600S. The Classic 300S and NeoClassic 650S follow the target in Auto and in
+Sleep: they stay in either, and go to Auto from Manual. The NeoClassic 650S
+takes no target while it is off.
 
 The OasisMist 450S reports an empty tank for about 9 seconds, switches itself
 off and then no longer reports it. The entity remembers it in its
@@ -63,7 +64,7 @@ from homeassistant.const import (
     STATE_UNKNOWN,
 )
 from homeassistant.core import Event, EventStateChangedData, State, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -90,10 +91,16 @@ PARALLEL_UPDATES = 0
 # one is switched to the first
 TARGET_MODES: dict[str, tuple[str, ...]] = {
     "CLASSIC300S": ("Auto", "Sleep"),
+    "NEOCLASSIC650S": ("Auto", "Sleep"),
     "OASISMIST450S": ("Auto",),
     "SUPERIOR6000S": ("Humidity",),
     "LV600S": ("Humidity",),
 }
+
+# Models whose firmware refuses a target while the unit is off. The cards turn a
+# unit on and set its target in a row, so wait this long for it to show on.
+TARGET_NEEDS_POWER_MODELS = frozenset({"NEOCLASSIC650S"})
+POWER_TIMEOUT = 2.0
 
 # Models that stop reporting the empty tank once they have switched themselves off
 REMEMBER_EMPTY_MODELS = frozenset({"OASISMIST450S"})
@@ -378,11 +385,22 @@ class RoomClimateHumidifier(HumidifierEntity, RestoreEntity):
         """Set the target; a running unit first goes to the mode that follows it.
 
         A unit that is off only gets the target, so moving the slider does not
-        start it.
+        start it. The NeoClassic 650S refuses it then: say so, instead of
+        letting the slider jump back.
         """
         target = self._require(self._controls.get(TARGET_KEY), "target humidity")
         device = self.device
         modes = TARGET_MODES.get(device.model or "", ()) if device else ()
+        if (
+            device
+            and device.model in TARGET_NEEDS_POWER_MODELS
+            and not self.is_on
+            and not await self._async_wait_on()
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="humidifier_target_needs_power",
+            )
         if (
             modes
             and self.is_on
@@ -396,6 +414,27 @@ class RoomClimateHumidifier(HumidifierEntity, RestoreEntity):
             {ATTR_ENTITY_ID: target, ATTR_VALUE: humidity},
             blocking=True,
         )
+
+    async def _async_wait_on(self) -> bool:
+        """Wait a moment for a unit that was just turned on to show it."""
+        fan = self._require(self._fan_id, "fan")
+        turned_on = asyncio.Event()
+
+        @callback
+        def _changed(event: Event[EventStateChangedData]) -> None:
+            new = event.data["new_state"]
+            if new is not None and new.state == STATE_ON:
+                turned_on.set()
+
+        unsub = async_track_state_change_event(self.hass, [fan], _changed)
+        try:
+            async with asyncio.timeout(POWER_TIMEOUT):
+                await turned_on.wait()
+        except TimeoutError:
+            return False
+        finally:
+            unsub()
+        return True
 
     async def _async_switch_mode(self, mode: str) -> None:
         """Set the preset and wait (a few seconds at most) until the fan shows it."""

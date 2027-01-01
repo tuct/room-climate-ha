@@ -16,7 +16,7 @@ Required: `fan.fan`.
 | Role | Domain | Required | Section | Meaning | Mappable |
 |---|---|---|---|---|---|
 | `fan.fan` | fan | yes | hero | The purifier's fan: power, speeds as percentage steps, preset modes. A Superior 6000S's mist fan. | yes |
-| `select.auto_mode` | select |  | auto | Auto mode: Default, Quiet, Efficient. | no |
+| `select.auto_mode` | select |  | auto | Auto mode: Default, Quiet, Efficient. A NeoClassic 650S's Auto preference, beside its target. | no |
 | `number.auto_profile_room_size_input` | number |  | auto | Auto mode room size preset. | no |
 | `number.efficiency_room_size` | number |  | auto | Auto mode room size, in m² or ft². | no |
 | `sensor.efficiency_counter` | sensor |  | auto | Efficient mode run counter. | no |
@@ -91,6 +91,7 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `fan.fan` | fan | yes | hero | The purifier's fan: power, speeds as percentage steps, preset modes. A Superior 6000S's mist fan. | yes |
 | `fan.humidifier` | fan | yes | hero | The humidifier's mist fan: power, mist levels as percentage steps, preset modes. | yes |
 | `humidifier.humidifier` | humidifier | yes | hero | A humidifier entity: power, target, current humidity, mode. | yes |
+| `select.auto_mode` | select |  | auto | Auto mode: Default, Quiet, Efficient. A NeoClassic 650S's Auto preference, beside its target. | no |
 | `number.timer` | number |  | timer | Sets a timer that turns the unit off, in minutes (0 cancels). | yes |
 | `text_sensor.timer_duration_initial` | sensor |  | timer | The timer as set: a duration, or a number with a unit (h, min, s). | yes |
 | `text_sensor.timer_duration_remaining` | sensor |  | timer | Time left on the timer: a duration, or a number with a unit (h, min, s). | yes |
@@ -119,6 +120,10 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `binary_sensor.water_tank_empty` | binary_sensor |  | water | On while the tank is empty. | yes |
 | `binary_sensor.tank_removed` | binary_sensor |  | water | On while the tank is out. | yes |
 | `light.nightlight` | light |  | night_light | Night light: on, brightness and colour as it supports them. | yes |
+| `number.nightlight_low` | number |  | night_light | Brightness of the panel button's first step, in %. | no |
+| `number.nightlight_high` | number |  | night_light | Brightness of the panel button's second step, in %. | no |
+| `select.scene` | select |  | night_light | The light scene that runs, or Off. | no |
+| `number.scene_minutes` | number |  | night_light | How long the next scene runs, in minutes. | no |
 | `select.auto_profile` | select |  | target | Auto profile. | no |
 | `select.humidity_subtype` | select |  | target | Humidity mode subtype. | no |
 | `text_sensor.reported_mode` | sensor |  | info | The mode the MCU reports (LV600S). | no |
@@ -129,6 +134,7 @@ Required: `humidifier.humidifier` or `fan.humidifier` with `number.humidity_targ
 | `number.cleaning_interval` | number |  | water | Cleaning reminder interval, in days. | yes |
 | `binary_sensor.cleaning_due` | binary_sensor |  | alerts | On when cleaning is due. | yes |
 | `button.cleaning_done` | button |  | water | Marks the cleaning as done. | yes |
+| `sensor.clean_progress` | sensor |  | water | The cleaning progress the unit reports, in %. | no |
 | `update.firmware` | update |  | firmware | An update entity (device_class firmware): installed and latest version, Install where supported. | yes |
 | `binary_sensor.update_available` | binary_sensor |  | firmware | On while an update is available (device_class update). | yes |
 | `sensor.firmware_version` | sensor |  | firmware | The installed firmware version. | yes |
@@ -190,7 +196,7 @@ Model behaviour that is no role. A profile sets them, or the mapping.
 | Option | Kind | Values | Default | Meaning |
 |---|---|---|---|---|
 | `top_speed_turbo` | both | on, off | off | The highest speed is named Turbo (Eleva 300X, Everest Air). |
-| `timer_needs_power` | both | on, off | off | A timer can be set only while the unit is on (OasisMist 450S, Classic 300S, Vital Pet Pro). |
+| `timer_needs_power` | both | on, off | off | A timer can be set only while the unit is on (OasisMist 450S, Classic 300S, NeoClassic 650S, Vital Pet Pro). |
 | `type` | thermostat | `heating`, `ac` | `heating` | How a room uses it: heating, or an A/C unit, which the room controls. A/C where the climate entity can cool, dry or fan, else heating. |
 | `room_level` | thermostat | on, off | off | It stands for a whole room (a room climate control, a wall thermostat), not one radiator. |
 | `target_step` | thermostat | none, `0.1`, `0.5`, `1` | none | The step of an A/C's - and +, in °C; none: the climate entity's own, else 0.5. |

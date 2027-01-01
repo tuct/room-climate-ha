@@ -46,6 +46,7 @@ SUPPORTED_MODELS = frozenset(
         "CLASSIC300S",
         "OASISMIST450S",
         "LV600S",
+        "NEOCLASSIC650S",
         "SUPERIOR6000S",
     }
 )
@@ -163,6 +164,13 @@ DEFAULT_NAMES: dict[str, tuple[str, ...]] = {
     "number.cleaning_interval": ("Cleaning Interval",),
     "binary_sensor.cleaning_due": ("Cleaning Due",),
     "button.cleaning_done": ("Cleaning Done",),
+    # the NeoClassic 650S: its panel button's two light steps, its light scenes
+    # and how far it is to the next cleaning
+    "number.nightlight_low": ("Night Light Low",),
+    "number.nightlight_high": ("Night Light High",),
+    "select.scene": ("Scene",),
+    "number.scene_minutes": ("Scene Length",),
+    "sensor.clean_progress": ("Cleaning Progress",),
 }
 
 # Where a model names an entity differently; tried before DEFAULT_NAMES.
@@ -187,6 +195,17 @@ MODEL_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "CLASSIC300S": {
         "fan.humidifier": ("Humidifier",),
+    },
+    # Its config as first proposed (tuct/levoit #277) says "Misting", "Mist
+    # Output" and "Water Tank Removed". The MCU keeps the cleaning reminder
+    # itself: one button resets it.
+    "NEOCLASSIC650S": {
+        "fan.humidifier": ("Humidifier",),
+        "select.auto_mode": ("Auto Preference", "Auto Mode"),
+        "binary_sensor.humidifying": ("Humidifying", "Misting"),
+        "sensor.mist_level": ("Mist Level", "Mist Output"),
+        "binary_sensor.tank_removed": ("Tank Removed", "Water Tank Removed"),
+        "button.cleaning_done": ("Reset Cleaning Reminder", "Cleaning Done"),
     },
     # The Superior 6000S's own names. Its "Timer Remaining" is a sensor in
     # hours, matched as text_sensor.timer_duration_remaining (the page reads

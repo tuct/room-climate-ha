@@ -125,7 +125,7 @@ const deviceShape = (model) => {
   if (m.startsWith("VITAL") || m === "EVERESTAIR") return "tower";
   if (m === "SPROUT") return "sprout";
   // "humidifier": a humidifier of no model of ours (mapped)
-  if (m === "SUPERIOR6000S" || m === "LV600S" || m === "OASISMIST450S" || m === "CLASSIC300S" || m === "humidifier")
+  if (["SUPERIOR6000S", "LV600S", "OASISMIST450S", "CLASSIC300S", "NEOCLASSIC650S", "humidifier"].includes(m))
     return "humidifier";
   if (m.startsWith("AC0")) return "philips";
   // a thermostat (no model of ours): by its type
@@ -1805,7 +1805,7 @@ class RoomClimatePanel extends HTMLElement {
       const args =
         light.dataset.lightAttr === "rgb_color"
           ? { rgb_color: [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16)) }
-          : { brightness_pct: Number(value) };
+          : { [light.dataset.lightAttr]: Number(value) };
       await this._callService("light", "turn_on", light.dataset.light, args);
       return;
     }
@@ -7261,12 +7261,14 @@ class RoomClimatePanel extends HTMLElement {
 
   // The mode that runs to the target (as for the humidifier entity): Auto on
   // the OasisMist 450S, Humidity on the LV600S and Superior 6000S, Auto or Sleep
-  // on the Classic 300S. Named after it.
+  // on the Classic 300S and NeoClassic 650S. Named after it.
   _targetSection() {
     if (!this._state("number.humidity_target") && this._state("humidifier.humidifier")) return this._entityTarget();
     const fan = this._pageFan();
     const mode = fan?.attributes?.preset_mode;
-    const classic = this._page.model === "CLASSIC300S";
+    const classic = ["CLASSIC300S", "NEOCLASSIC650S"].includes(this._page.model);
+    // the NeoClassic 650S refuses a target and an Auto preference while it is off
+    const needsOn = this._page.model === "NEOCLASSIC650S" && fan?.state === "off";
     let targetMode = this._page.model === "OASISMIST450S" || classic ? "Auto" : "Humidity";
     if (classic && mode === "Sleep") targetMode = "Sleep";
     const autoOff = mode === "Auto" || (classic && mode === "Sleep");
@@ -7275,8 +7277,12 @@ class RoomClimatePanel extends HTMLElement {
       this._slider(
         "number.humidity_target",
         "Target humidity",
-        mode === targetMode ? `${targetMode} mists to this` : `Setting it switches a running unit to ${targetMode}`,
-        { preset: fan ? { fan: fan.entity_id, mode: targetMode } : undefined },
+        needsOn
+          ? "Turn the humidifier on to set it"
+          : mode === targetMode
+            ? `${targetMode} mists to this`
+            : `Setting it switches a running unit to ${targetMode}`,
+        { dim: needsOn, preset: fan ? { fan: fan.entity_id, mode: targetMode } : undefined },
       ),
       // the levoit component sends auto-off in Auto only (Classic 300S: and Sleep)
       this._toggle(
@@ -7285,6 +7291,7 @@ class RoomClimatePanel extends HTMLElement {
         autoOff ? "Stop misting at the target, the humidifier stays on" : autoOffOnly,
         { dim: !autoOff },
       ),
+      this._choices("select.auto_mode", "Auto preference", "How Auto picks the mist level", { dim: needsOn }),
       this._choices("select.humidity_subtype", "Humidity mode", ""),
       this._choices("select.auto_profile", "Auto profile", ""),
     ]);
@@ -7338,7 +7345,8 @@ class RoomClimatePanel extends HTMLElement {
     ]);
   }
 
-  // an RGB light: on / off, brightness and colour, as far as the light supports them
+  // on / off, brightness, color temperature and color, as far as the light
+  // supports them; then the NeoClassic 650S's button steps and scenes
   _nightLightSection() {
     const st = this._state("light.nightlight");
     if (!st) return "";
@@ -7373,6 +7381,23 @@ class RoomClimatePanel extends HTMLElement {
           !on,
         ),
       );
+    if (modes.includes("color_temp")) {
+      const low = Number(a.min_color_temp_kelvin) || 2000;
+      const high = Number(a.max_color_temp_kelvin) || 6500;
+      const kelvin = on && a.color_temp_kelvin != null ? Math.round(a.color_temp_kelvin) : null;
+      rows.push(
+        this._setting(
+          "Color temperature",
+          "",
+          `<div class="slider"><input type="range" min="${esc(low)}" max="${esc(high)}" step="50" value="${esc(
+            kelvin ?? low,
+          )}" data-light="${esc(st.entity_id)}" data-light-attr="color_temp_kelvin" aria-label="Color temperature" ${
+            off ? "disabled" : ""
+          }><span class="val">${kelvin === null ? "—" : `${esc(kelvin)} K`}</span></div>`,
+          !on,
+        ),
+      );
+    }
     if (colour) {
       // the colours the panel's light button cycles through (OasisMist 450S)
       const swatches = [
@@ -7397,6 +7422,16 @@ class RoomClimatePanel extends HTMLElement {
         ),
       );
     }
+    rows.push(
+      this._slider("number.nightlight_low", "Button, first step", "Brightness after the first press on the unit"),
+      this._slider("number.nightlight_high", "Button, second step", "Brightness after the second press"),
+      this._choices(
+        "select.scene",
+        "Scene",
+        "Wake Up brightens the light, Sleep Aid dims it, Rhythm pulses it. The mist goes on as it is",
+      ),
+      this._slider("number.scene_minutes", "Scene length", "For the next scene. Afterwards, the light goes back to how it was"),
+    );
     return this._section("Night light", rows);
   }
 
@@ -7421,6 +7456,7 @@ class RoomClimatePanel extends HTMLElement {
         format: (v) => `${formatNumber(v)} day${v === 1 ? "" : "s"}`,
       }),
       this._readout("binary_sensor.cleaning_due", "Cleaning", { format: word("Due", "Not due") }),
+      this._readout("sensor.clean_progress", "Cleaning progress"),
       done
         ? this._setting(
             "Tank cleaned?",

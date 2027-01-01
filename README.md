@@ -96,7 +96,7 @@ light with its colour, timer, tank and cleaning reminder, and the humidity
 history. [More](docs/pages.md#humidifiers)
 
 ESPHome has no humidifier entity. The Levoit humidifiers (Classic 300S,
-OasisMist 450S, LV600S, Superior 6000S) get a Home Assistant **humidifier**
+NeoClassic 650S, OasisMist 450S, LV600S, Superior 6000S) get a Home Assistant **humidifier**
 entity: on / off, target and current humidity, the modes, and whether it is
 humidifying. A new target switches a running unit to the mode that follows it
 (Auto or Humidity), as the app does. It works with Home Assistant's own
@@ -315,6 +315,7 @@ there for every user.
 | Levoit Everest Air | ✓ | ✓ | |
 | Levoit Eleva 300X | ✓ | ✓ | |
 | Levoit Classic 300S | ✓ | humidifier and list card | ✓ |
+| Levoit NeoClassic 650S (not tried on a unit yet) | ✓ | humidifier and list card | ✓ |
 | Levoit OasisMist 450S | ✓ | humidifier and list card | ✓ |
 | Levoit LV600S | ✓ | humidifier and list card | ✓ |
 | Levoit Superior 6000S | ✓ | humidifier and list card | ✓ |

@@ -12,6 +12,9 @@
     }
   },
   "exceptions": {
+    "humidifier_target_needs_power": {
+      "message": "This humidifier takes a target humidity only while it is on. Turn it on first."
+    },
     "humidifier_entity_missing": {
       "message": "The {entity} entity of this humidifier was not found on its ESPHome device."
     },

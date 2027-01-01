@@ -73,11 +73,13 @@ async def test_found_by_model_or_version(
     assert devices["office"]["supported"] is True
 
 
-@pytest.mark.parametrize("model", ["CLASSIC300S", "LV600S", "OASISMIST450S", "SUPERIOR6000S"])
+@pytest.mark.parametrize(
+    "model", ["CLASSIC300S", "LV600S", "NEOCLASSIC650S", "OASISMIST450S", "SUPERIOR6000S"]
+)
 async def test_humidifiers(
     hass: HomeAssistant, hass_ws_client: WebSocketGenerator, model: str
 ) -> None:
-    """The four humidifiers are humidifiers, by their model."""
+    """The humidifiers are humidifiers, by their model."""
     add_esphome_device(hass, "humidifier", MAC, "Bedroom", "1.9.0 esphome", model=model)
     await setup_room_climate(hass)
     client = await hass_ws_client(hass)

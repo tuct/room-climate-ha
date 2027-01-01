@@ -163,7 +163,7 @@ device page.
 | Quiet period | purifier | `switch.quiet_period` | trigger, start, end, `binary_sensor.quiet_active`, `switch.dynamic_sleep` | Eleva 300X | no |
 | Warm mist | humidifier | `number.warm_level` | | OasisMist 450S, LV600S | yes |
 | Drying | humidifier | `binary_sensor.dry_active` | `select.dry_level`, `switch.auto_dry_power_off`, `switch.auto_dry_water_empty` | Superior 6000S | yes |
-| Night light (a `light`: on, brightness, colour as it supports them) | humidifier | `light.nightlight` | | OasisMist 450S | yes |
+| Night light (a `light`: on, brightness, colour as it supports them) | humidifier | `light.nightlight` | | OasisMist 450S, NeoClassic 650S | yes |
 | Cleaning reminder | humidifier | `switch.cleaning_reminder` | `number.cleaning_interval`, `binary_sensor.cleaning_due`, `button.cleaning_done` | OasisMist 450S | yes |
 | Firmware update (see [Updates](#updates)) | both | `update.firmware`, or `binary_sensor.update_available` | `sensor.firmware_version`, `sensor.firmware_latest`, `button.firmware_install` | all, through Levoit ESPHome's update entity | yes |
 
@@ -175,7 +175,7 @@ options on the device record, which a mapping can set:
 - `top_speed_turbo`: the highest speed is named Turbo (Eleva 300X, Everest
   Air).
 - `timer_needs_power`: a timer can be set only while the unit is on
-  (OasisMist 450S, Classic 300S, Vital Pet Pro).
+  (OasisMist 450S, Classic 300S, NeoClassic 650S, Vital Pet Pro).
 
 For Levoit devices they come from the model, as today.
 

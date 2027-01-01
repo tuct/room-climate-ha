@@ -1700,8 +1700,8 @@ const isOn = (hass, id) => Boolean(id) && hass.states[id]?.state === "on";
 
 // A humidifier as the cards show it: its humidifier entity (power, mode,
 // target, humidity) and its fan (the mist level). The target's mode runs to
-// the target: Auto on the OasisMist 450S, Auto or Sleep on the Classic 300S,
-// Humidity on the LV600S and Superior.
+// the target: Auto on the OasisMist 450S, Auto or Sleep on the Classic 300S and
+// NeoClassic 650S, Humidity on the LV600S and Superior.
 const humView = (hass, h, entityId) => {
   const st = hass.states[entityId];
   const a = st?.attributes || {};
@@ -1709,7 +1709,7 @@ const humView = (hass, h, entityId) => {
   const on = st?.state === "on";
   const modes = a.available_modes || [];
   const mode = a.mode || "";
-  const classic = h?.model === "CLASSIC300S";
+  const classic = ["CLASSIC300S", "NEOCLASSIC650S"].includes(h?.model);
   let targetMode = h?.model === "OASISMIST450S" || classic ? "Auto" : "Humidity";
   if (classic && mode === "Sleep") targetMode = "Sleep";
   const fan = h?.fan ? hass.states[h.fan] : null;
