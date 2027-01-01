@@ -143,6 +143,10 @@ only it does: putting Levoit units on ESPHome and updating them.
   - *Loading…* shows only when loading takes more than half a second.
   - An empty page says what is missing and what to do next.
   - The text uses American English, and the page is at most 1280 px wide.
+  - The panel and the cards use the sizes, spacing, corners and colors of
+    Home Assistant. Your theme changes them.
+  - Warning, error and success text has more contrast and meets WCAG AA in
+    light and dark themes.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
