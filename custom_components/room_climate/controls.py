@@ -289,6 +289,7 @@ def match_controls(
     """
     configured = configured or {}
     entities: list[tuple[str, str, str, str]] = []
+    unnamed_fans: list[str] = []
     for entry in er.async_entries_for_device(er.async_get(hass), device_id):
         if entry.platform != ESPHOME_DOMAIN or entry.disabled_by is not None:
             continue
@@ -296,6 +297,8 @@ def match_controls(
             entities.append(
                 (entry.domain, _norm(entry.original_name), entry.entity_id, entry.unique_id)
             )
+        elif entry.domain == "fan":
+            unnamed_fans.append(entry.entity_id)
 
     # keys with a specific source first: config names, then model exceptions
     model_names = MODEL_NAMES.get(model or "", {})
@@ -351,4 +354,18 @@ def match_controls(
     for key in keys:
         if key not in found:
             match(key, suffix=True)
+
+    _add_unnamed_fan(found, model, unnamed_fans)
     return found
+
+
+def _add_unnamed_fan(found: dict[str, str], model: str | None, unnamed_fans: list[str]) -> None:
+    """Take the fan without a name as the main fan, if no named one matched.
+
+    A config can leave it without one (`name: None`): it is the device's main
+    entity then. Only for a known model, as any ESPHome fan can have no name.
+    """
+    if model is None or len(unnamed_fans) != 1:
+        return
+    key = "fan.humidifier" if "fan.humidifier" in MODEL_NAMES.get(model, {}) else "fan.fan"
+    found.setdefault(key, unnamed_fans[0])
