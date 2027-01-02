@@ -89,6 +89,19 @@ async def test_eleva_aqi(hass: HomeAssistant, hass_ws_client: WebSocketGenerator
     assert controls["sensor.aqi"] == ids["sensor.level"]
 
 
+async def test_fan_without_a_name(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
+    """`name: None` in the config: the fan without a name is the device's main fan."""
+    add_esphome_device(hass, "humid", MAC, "Bedroom", "1.12.0 esphome", model="NEOCLASSIC650S")
+    ids = add_entities(hass, MAC, {"fan.main": None, "number.humidity_target": "Target Humidity"})
+    assert (await _device(hass, hass_ws_client))["controls"]["fan.humidifier"] == ids["fan.main"]
+
+    # any ESPHome fan can have no name: not without a model, and not with two such fans
+    device_id = er.async_get(hass).async_get(ids["fan.main"]).device_id
+    assert "fan.fan" not in match_controls(hass, device_id, None)
+    add_entities(hass, MAC, {"fan.second": None})
+    assert "fan.humidifier" not in match_controls(hass, device_id, "NEOCLASSIC650S")
+
+
 async def test_neoclassic650s(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:
     """The NeoClassic 650S, by the names in its tuct/levoit common.yaml."""
     add_esphome_device(hass, "humid", MAC, "Bedroom", "1.11.0 esphome", model="NEOCLASSIC650S")

@@ -103,7 +103,7 @@ def add_esphome_device(
     return device.id
 
 
-def add_entities(hass: HomeAssistant, mac: str, entities: dict[str, str]) -> dict[str, str]:
+def add_entities(hass: HomeAssistant, mac: str, entities: dict[str, str | None]) -> dict[str, str]:
     """ESPHome entities on the device with that MAC: 'domain.object_id' -> name."""
     dev_reg = dr.async_get(hass)
     entry, device = next(

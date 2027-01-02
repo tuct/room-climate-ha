@@ -160,6 +160,9 @@ only it does: putting Levoit units on ESPHome and updating them.
   The Levoit NeoClassic 650S humidifier gets a humidifier entity, a device page
   and the cards, and a room can control it. Its page has the Auto preference,
   the night light with its scenes, and the cleaning progress.
+- **0.8.1:** a fan without a name (`name: None` in the ESPHome config) is the
+  main fan of its device. Before, the humidifier entity of such a device was
+  not available.
 
 Moving from Levoit ESPHome: see
 [Coming from Levoit ESPHome](../README.md#coming-from-levoit-esphome).
