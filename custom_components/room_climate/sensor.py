@@ -21,10 +21,9 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     ATTR_UNIT_OF_MEASUREMENT,
-    CONCENTRATION_PARTS_PER_BILLION,
-    CONCENTRATION_PARTS_PER_MILLION,
     PERCENTAGE,
     UnitOfDensity,
+    UnitOfRatio,
     UnitOfVolumeFlowRate,
 )
 from homeassistant.core import HomeAssistant
@@ -150,7 +149,7 @@ ROOM_VALUES: dict[str, SensorEntityDescription] = {
         key=CO2,
         translation_key="room_co2",
         device_class=SensorDeviceClass.CO2,
-        native_unit_of_measurement=CONCENTRATION_PARTS_PER_MILLION,
+        native_unit_of_measurement=UnitOfRatio.PARTS_PER_MILLION,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
     ),
@@ -173,8 +172,8 @@ ROOM_VALUES: dict[str, SensorEntityDescription] = {
 UNIT_FROM_SENSORS = (TEMPERATURE, PRESSURE, VOC)
 VOC_DEVICE_CLASSES = {
     UnitOfDensity.MICROGRAMS_PER_CUBIC_METER: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS,
-    CONCENTRATION_PARTS_PER_BILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
-    CONCENTRATION_PARTS_PER_MILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+    UnitOfRatio.PARTS_PER_BILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
+    UnitOfRatio.PARTS_PER_MILLION: SensorDeviceClass.VOLATILE_ORGANIC_COMPOUNDS_PARTS,
 }
 
 
